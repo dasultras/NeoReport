@@ -1,5 +1,10 @@
-# Integrations-Strategie: Adapter-Pattern
+# DMS-Integrationen (Adapter-Pattern)
 
-- **DMS-agnostischer Core:** Das Rendering (`typst`-CLI, `typst.ts`), `extractEnvelope()` sowie die Schema-UI (Zod + RJSF) bleiben vollständig unabhängig vom Ziel-DMS.
-- **Gekapselte Zielsystem-Adapter:** DMS-spezifische Logik liegt isoliert in dünnen Adapter-Paketen (z. B. `packages/adapter-dvelop`), die Rückspeicherung läuft synchron im Kontext des angemeldeten Sachbearbeiters. `pg-boss` übernimmt nur Massen-Renders und DMS-Webhooks.
-- **Kein eigenes LDAP-Handling:** Authentifizierung und Aktenberechtigungen werden über den bestehenden Identity Provider des Kunden/DMS delegiert (Silent SSO + Rechtevererbung im Kontext des angemeldeten Sachbearbeiters).
+- **DMS-agnostischer Core:** Rendering (`typst`-CLI, `typst.ts`), `extractEnvelope()` und die Schema-UI (RJSF + `@rjsf/validator-ajv8`) kennen kein Ziel-DMS.
+- **Dünne Adapter-Pakete:** Zielsystem-Logik liegt isoliert pro DMS (z. B. `packages/adapter-dvelop`). Adapter starten die Erstellung aus dem DMS-Kontext, speichern das PDF/A-3 synchron im Kontext des angemeldeten Benutzers zurück und bilden Felder aus `payload.json` auf DMS-Indexfelder ab. `pg-boss` übernimmt nur Massen-Renders und DMS-Webhooks.
+- **Kein eigenes LDAP-Handling:** Authentifizierung und Aktenberechtigungen werden an den bestehenden Kunden-/DMS-IdP delegiert (Silent SSO + Rechtevererbung im Benutzerkontext).
+
+## Adapter
+
+- [d.velop documents](dvelop.md)
+- Geplant / vorgesehen: SharePoint, ELO, DocuWare, Paperless-ngx

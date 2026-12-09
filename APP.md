@@ -1,44 +1,92 @@
 # Git-basiertes Template Management (Typst + PDF/A-3)
 
-Leichtgewichtige Alternative zu klassischen Office-Server-Lösungen (wie Omnidocs) auf Basis von **Typst**, **Git** und **PDF/A-3** mit eingebetteter JSON-Datenschicht.
+Leichtgewichtige, self-hosting-fähige (BaaS-freie) Alternative zu Office-Server-Lösungen wie Omnidocs auf Basis von **Typst**, **Git** und **PDF/A-3b** mit eingebetteter JSON-Datenschicht.
 
-## 1. Kernkomponenten
+## 1. Infrastruktur (1 Instanz pro Kunde)
 
-- **Git als Single Source of Truth (eine Instanz pro Kunde):**
-  - Jeder Kunde betreibt eine eigene Instanz mit eigenem Git-Repository für Templates, `schema.json`, Corporate Design (`@corp/design`), Textbausteine und Fonts.
-  - Optional lassen sich weitere Repositories einbinden (z. B. ein konzernweites Design-Paket oder die Textbaustein-Bibliothek einer Abteilung), jeweils per Tag unter eigenem Pfad bzw. Package-Namespace.
-  - Kein eigener Editor: Die Pflege läuft über den Git-Host (Web-UI, Merge Requests) und KI-Agents.
-- **Textbausteine für alle:**
-  - Textbausteine liegen wahlweise als Typst-Code oder als Markdown vor (gerendert über `cmarker`), damit auch Fachabteilungen sie ohne Typst-Kenntnisse pflegen können.
-  - KI-Agents ändern Templates und Textbausteine auf eigenen Branches: Entwickler direkt im Repository, alle anderen über den MCP-Server. Kompilierung und `veraPDF`-Prüfung laufen in der CI vor dem Merge.
-- **Schema-Driven UI:** Jedes Template besitzt eine `schema.json`, aus der das Frontend automatisch Eingabemasken für Fachabteilungen generiert.
-- **Rendering:**
-  - Im **Browser** rendert `typst.ts` (WASM) die Live-Vorschau ohne Server-Roundtrip; im **App-Service** erzeugt die offizielle `typst`-CLI das finale PDF/A-3b (~60 ms pro Dokument).
-  - Beide laufen auf derselben gepinnten Typst-Version und liefern identisches Layout. Templates, Packages und Fonts kommen aus dem lokalen Git-Klon.
-- **PDF/A-3 + JSON-Datenschicht:**
-  - Das erzeugte Dokument ist ein langzeitarchivierbares PDF/A-3b (ISO 19005-3) mit drei eingebetteten Dateien:
-    - `payload.json` (`AFRelationship: /Data`) – Strukturierte Geschäftsdaten
-    - `schema.json` (`AFRelationship: /Supplement`) – Validierungsschema
-    - `manifest.json` (`AFRelationship: /Source`) – Template-ID, Commit-SHA je eingebundenem Repository und Typst-Version
-- **Verlustfreies Round-Trip-Editing:**
-  - Ein fertiges PDF/A-3 kann jederzeit wieder in die Formular-UI geladen werden: `manifest.json` und `payload.json` stellen die passende Template-Version und alle Eingaben ohne OCR oder Text-Scraping wieder her.
+Konfiguration per Env-Vars (`GIT_REPO_URL`, Deploy Key, Branch, Webhook Secret, …), zwei Laufzeitkomponenten:
 
-## 2. DMS-Integration (Adapter-Pattern)
+- **App-Service (Bun + Hono + Typst-CLI):** hält lokale Git-Klone (Sync per Deploy Key & Webhook, ohne S3), liefert Templates/Fonts aus und bündelt Rendering, Formular-UI, MCP-Server und DMS-Adapter.
+- **PostgreSQL:** persistiert Better Auth (SSO, RBAC, MCP-OAuth), Audit-Logs und `pg-boss` (transaktionale Job-Queue für Massen-Renders & DMS-Webhooks; keine Template-Duplikate in der DB).
 
-- **DMS-agnostischer Core:** Rendering und Schema-UI kennen kein Ziel-DMS.
-- **Dünne Adapter:** Zielsystem-Adapter (d.velop, SharePoint, ELO, DocuWare, Paperless-ngx) starten die Erstellung aus dem DMS-Kontext, speichern das PDF/A-3 im Namen des angemeldeten Benutzers zurück und mappen die Felder aus `payload.json` auf die DMS-Indexfelder. Details: [docs/integration](docs/integration/README.md).
+## 2. Vorlagenpflege & Nutzung
 
-## 3. Relevante Open-Source-Bausteine
+- **Git als Single Source of Truth:** Ein Kunden-Repo enthält Templates (`main.typ`, `schema.json`), Textbausteine, Corporate Design (`@corp/design`) und Fonts (`fonts/`). Weitere Repos (z. B. konzernweites Design-Paket, Abteilungs-Textbausteine) lassen sich optional per Tag unter eigenem Pfad bzw. Package-Namespace einbinden.
+- **Kein eigener Editor:** Pflege über den Git-Host (Web-UI, Merge Requests). Kompilierung und `veraPDF`-Prüfung laufen in der CI vor dem Merge; Merge nur mit Approval der Fachverantwortlichen (`CODEOWNERS` pro Textbaustein-Ordner).
+- **Textbausteine für Fachabteilungen:** Wahlweise Typst oder Markdown (gerendert via `cmarker`, nie `eval()`), nutzbar ohne Typst-Kenntnisse.
+- **KI-Agents (MCP):** Entwickler arbeiten direkt im Repo, alle anderen per MCP-Server (z. B. Claude Code, Cursor) auf eigenen Projekt-Branches — inkl. 1:1-Migration von Altlasten nach Typst und Vorschau über die Typst-CLI.
+- **Headless API & Web-UI:** `POST /render` erzeugt aus `templateId` + JSON-Payload ein PDF/A-3b. Das Frontend generiert Eingabemasken automatisch aus `schema.json` und startet leer, per API/Link vorausgefüllt oder per Drag & Drop eines bestehenden PDF/A-3.
 
-- **Engine:** `typst/typst` (CLI, Server), `Myriad-Dreamin/typst.ts` (Browser)
-- **PDF-Extraktion:** `Hopding/pdf-lib`
-- **Markdown in Typst:** `cmarker` (Typst Universe)
-- **PDF/A-3 & Validierung:** `veraPDF` (CI/CD-Konformitätsprüfung), `ZUGFeRD/mustangproject` (Referenz für `AFRelationship`-Handling)
+## 3. Rendering, Fonts & PDF/A-3-Envelope
 
-## 4. Offene Punkte
+Zwei fertige Compiler:
 
-- **Nachbearbeitung im fertigen Dokument:** Omnidocs-Nutzer ändern das fertige Word-Dokument frei. Ob Formular + Markdown-Freitextfelder reichen, mit 2–3 Pilotkunden validieren.
-- **Barrierefreiheit:** Früh entscheiden, ob PDF/UA bzw. PDF/A-3a nötig ist (öffentliche Hand) – Templates müssen dafür getaggt aufgebaut sein.
-- **Font-Lizenzen:** Pro Kunde prüfen, ob Corporate-Fonts an den Browser ausgeliefert werden dürfen; sonst Vorschau serverseitig.
+- **Live-Vorschau (Browser):** `typst.ts` (WASM) rendert inkrementell SVG ohne Server-Roundtrip und ohne `pdf.js` (warm ~10 ms)
+- **Finalisierung (Server):** Offizielle `typst`-CLI erzeugt PDF/A-3b (`--pdf-standard a-3b`, ~60 ms, ein Prozess pro Render via `Bun.$`), immer mit `--ignore-system-fonts --ignore-embedded-fonts --font-path <repo>/fonts`
+- **Versions-Pinning:** CLI und `typst.ts` laufen auf derselben fixierten Version (aktuell Typst 0.14.2 + typst.ts 0.7.0; 0.15 erst mit stabilem typst.ts 0.8) für byte-identische Seiteninhalte. Upgrade erst, wenn die CI alle aktuellen Templates mit alter und neuer Version ohne Layout-Drift kompiliert
+- **Fonts:** Immer aus `fonts/` im Repo — lokal in VS Code (Tinymist `fontPaths`), im Browser über einen Font-Endpunkt hinter Login. Verbietet die Font-Lizenz die Browser-Auslieferung, rendert der Server die Vorschau per CLI (`--format svg`; nur Glyphen-Umrisse, keine Font-Dateien).
+
+### Eingebettete PDF/A-3b-Datenschicht (ISO 19005-3)
+
+Beim Kompilieren per `pdf.attach` eingebettet (`AFRelationship`-Referenz: `ZUGFeRD/mustangproject`) und per `pdf-lib` (`extractEnvelope()`) in Browser, Server und DMS-Adapter verlustfrei auslesbar:
+
+| Datei           | `AFRelationship` | Inhalt                                                                                   |
+| :-------------- | :--------------- | :--------------------------------------------------------------------------------------- |
+| `payload.json`  | `/Data`          | Strukturierte Geschäftsdaten (ohne `x-internal`-Felder, da das PDF auch an Externe geht) |
+| `schema.json`   | `/Supplement`    | Validierungsschema inkl. Schema-Version (konform für `veraPDF` Profil `3b`)              |
+| `manifest.json` | `/Source`        | `templateId`, Git-Commit-SHA je eingebundenem Repo, Typst-Version & Metadaten            |
+
+### Round-Trip-Regeln
+
+- Verlustfreie Wiederherstellung in die Formular-UI ohne OCR oder Text-Scraping; das Payload wird immer in die **aktuelle** Template-Version geladen, das alte PDF bleibt unverändert im Archiv
+- Commit-SHA und Typst-Version im Manifest dienen nur der Nachvollziehbarkeit — historische Template-Stände werden nie neu kompiliert
+- Kompatible Schema-Änderungen (neue optionale Felder) brauchen keine Migration; inkompatible erhöhen die Schema-Version und migrieren deklarativ (`default`, `x-renamed-from`), Code-Migrationen nur bei echtem Bedarf
+- Felder mit `x-internal` dürfen nicht `required` sein, da sie im eingebetteten Payload fehlen
+- Eingelesene PDFs gelten als Fremdeingabe: Payload mit demselben Validator wie im Formular (`customizeValidator()`, draft-07) gegen das Schema prüfen, `templateId` gegen das Repo prüfen, Index-Werte nie ungeprüft übernehmen
+
+## 4. DMS-Integration
+
+Der Core bleibt DMS-agnostisch; Zielsysteme (d.velop, SharePoint, ELO, DocuWare, Paperless-ngx) werden über dünne Adapter angebunden.
+
+- Strategie & Adapter-Vertrag: [docs/integration/README.md](docs/integration/README.md)
+- Konkrete Adapter: [d.velop documents](docs/integration/dvelop.md)
+
+## 5. Tech-Stack
+
+| Schicht            | Tool & Repo (Lizenz)                                                                                                      | Zweck                                                                                                     |
+| :----------------- | :------------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------- |
+| Monorepo           | **Bun Workspaces** (MIT)                                                                                                  | Einheitlicher TS-Workspace (API, UI, Adapter) ohne Build-Overhead                                         |
+| Runtime & Git      | **Bun** (`oven-sh/bun`, MIT) + `git`-CLI (`Bun.$`)                                                                        | TS-Runtime, Typst-CLI-Aufruf, lokale Git-Klone                                                            |
+| Template-SSOT      | **Git** (GitHub / GitLab / Gitea)                                                                                         | Repo pro Kunde für Templates, Schemas, Bausteine, Design, Fonts                                           |
+| API & OpenAPI      | **Hono** (`honojs/hono`, MIT) + `@hono/zod-openapi` + `hono/client`                                                       | HTTP-API inkl. automatischer OpenAPI-3.1-Spec                                                             |
+| Validierung        | **Zod** (`colinhacks/zod`, MIT) + **`@rjsf/validator-ajv8`** (MIT)                                                        | Zod für API/OpenAPI; `customizeValidator()` (draft-07) für Payloads; striktes Ajv in CI für `schema.json` |
+| Formatting         | **Oxc** (`oxlint` / `oxfmt`, MIT)                                                                                         | Code-Formatierung                                                                                         |
+| API-Portal         | **Scalar** (`scalar/scalar`, MIT)                                                                                         | Interaktive OpenAPI-Doku & Test-Client                                                                    |
+| AI-Zugang          | **MCP-Server** (Hono + Better Auth MCP-Plugin, MIT)                                                                       | Agent-Pflege & Migration auf Projekt-Branches                                                             |
+| Auth & RBAC        | **Better Auth** (`better-auth/better-auth`, MIT)                                                                          | `organization` (Abteilungen), RBAC, SSO (OIDC/SAML), MCP-OAuth                                            |
+| ORM                | **Drizzle ORM** (`drizzle-team/drizzle-orm`, `drizzle-zod`, Apache-2.0)                                                   | Typsicherer SQL-Layer inkl. Better-Auth-Adapter                                                           |
+| Datenbank          | **PostgreSQL** (PostgreSQL)                                                                                               | Auth, Audit-Logs, Job-Queue                                                                               |
+| Job-Queue          | **pg-boss** (`timgit/pg-boss`, MIT)                                                                                       | Retries, Backoff, Dead-Letter für Massen-Renders & DMS-Webhooks                                           |
+| Nutzungs-UI        | **Vite** + **React** + **RJSF** (`rjsf-team/react-jsonschema-form`) + **Tailwind CSS** + **shadcn/ui** (MIT / Apache-2.0) | Auto-Formulare aus `schema.json` + PDF/A-3-Dropzone                                                       |
+| Markdown           | **cmarker** (`SabrinaJewson/cmarker.typ`, MIT)                                                                            | Markdown-Textbausteine & Freitext-Felder in Typst                                                         |
+| Rendering (Server) | **Typst-CLI** (`typst/typst`, Apache-2.0)                                                                                 | PDF/A-3b-Erzeugung, Version fixiert                                                                       |
+| Vorschau (Browser) | **typst.ts** (`Myriad-Dreamin/typst.ts`, Apache-2.0)                                                                      | Inkrementelle WASM-SVG-Vorschau, Version an CLI fixiert                                                   |
+| PDF-Extraktion     | **pdf-lib** (`Hopding/pdf-lib`, MIT)                                                                                      | `extractEnvelope()` in TS (Browser, Server, Adapter)                                                      |
+| PDF/A-3-QS         | **veraPDF** (`veraPDF/veraPDF-library`, GPLv3+ / MPLv2+)                                                                  | CI-Konformitätsprüfung vor Merge auf `main`                                                               |
+
+**Optionale Upgrades (erst bei Bedarf):**
+
+- **Temporal** (`temporalio/temporal`, MIT): ersetzt `pg-boss` bei mehrtägigen Human-in-the-Loop-Freigaben oder komplexen Saga-Workflows über instabile DMS-Schnittstellen.
+- **OpenFGA** (`openfga/openfga`, Apache-2.0): ergänzt Better Auth für feingranulare ReBAC-Rechte auf Klausel- oder Einzeldokument-Ebene.
+- **JSON Forms** (`eclipsesource/jsonforms`, MIT): Alternative zu RJSF bei komplexen Multi-Tab- oder bedingten Layout-Masken per separatem UI-Schema.
+- **typst.ts Node-Compiler** (`@myriaddreamin/typst-ts-node-compiler`, Apache-2.0): ersetzt den CLI-Prozess pro Render bei hoher Server-Last.
+- **Eigener Rust/WASM-Core** (`typst-as-lib` + `lopdf`): nur falls der Browser offline ein echtes PDF/A-3b erzeugen muss (im Spike gebaut und von `veraPDF` bestätigt).
+
+Marktvergleich mit Open-Source-Alternativen: [docs/marktanalyse.md](docs/marktanalyse.md).
+
+## 6. Offene Punkte
+
+- **Nachbearbeitung im fertigen Dokument:** Omnidocs-Nutzer ändern fertige Word-Dokumente frei — mit 2–3 Pilotkunden validieren, ob Formular + Markdown-Freitextfelder reichen.
+- **Barrierefreiheit:** Früh klären, ob PDF/UA bzw. PDF/A-3a nötig ist (öffentliche Hand) — Templates müssen dafür als Tagged PDF aufgebaut sein.
+- **Font-Lizenzen:** Pro Kunde prüfen, ob Corporate-Fonts an den Browser ausgeliefert werden dürfen (sonst `--format svg`-Fallback).
 - **d.velop Cloud:** Eine Instanz pro Kunde vs. mandantenfähiges Cloud-App-Modell mit d.velop klären; bis dahin On-Prem.
-- **d.velop Ablage:** Prüfen, dass d.velop das PDF/A-3 unverändert speichert und die Anhänge erhalten bleiben.
