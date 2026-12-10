@@ -33,4 +33,6 @@ Bun monorepo, early development: breaking changes allowed. Architecture and stac
 - One PR per cohesive feature or fix. Merges are squash-only with linear history, so avoid stacked PRs; split only truly independent changes.
 - Keep unfinished work unreachable through navigation.
 - Conventional Commits for commits and PR titles; the PR title becomes the squash commit subject.
+- Follow `.github/pull_request_template.md` for the PR body.
+- Capture screenshots and videos only from E2E or dev fixtures, never from a checkout with real customer templates or data. In E2E specs, call `capturePrMedia(page, "kebab-case-name")` from `e2e/pr-media.ts`, run `CAPTURE_PR_MEDIA=1 bun run test:e2e`, and attach `test-results/*/pr-media-*.png` plus the sibling `video.webm` with `gh pr create|edit --attach <file>` (gh ≥ 2.99).
 - Required checks: `verify` (check, test, build), `docker`, `e2e`. `pr-title` lints the title.
