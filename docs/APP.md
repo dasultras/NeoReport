@@ -4,7 +4,7 @@ Leichtgewichtige, self-hosting-fähige (BaaS-freie) Alternative zu Office-Server
 
 ## 1. Infrastruktur (1 Instanz pro Kunde)
 
-Konfiguration per Env-Vars (`GIT_REPO_URL`, Deploy Key, Branch, Webhook Secret, …), zwei Laufzeitkomponenten:
+Konfiguration per Env-Vars (`GIT_REPO_URL`, `GIT_BRANCH`, Deploy Key per `GIT_SSH_KEY_FILE`, Webhook Secret, …), zwei Laufzeitkomponenten:
 
 - **App-Service (Bun + Hono + Typst-CLI):** hält lokale Git-Klone (Sync per Deploy Key & Webhook, ohne S3), liefert Templates/Fonts aus und bündelt Rendering, Formular-UI, MCP-Server und DMS-Adapter.
 - **PostgreSQL:** persistiert Better Auth (SSO, RBAC, MCP-OAuth), Audit-Logs und `pg-boss` (transaktionale Job-Queue für Massen-Renders & DMS-Webhooks; keine Template-Duplikate in der DB).
@@ -15,7 +15,7 @@ Konfiguration per Env-Vars (`GIT_REPO_URL`, Deploy Key, Branch, Webhook Secret, 
 - **Kein eigener Editor:** Pflege über den Git-Host (Web-UI, Merge Requests). Kompilierung und `veraPDF`-Prüfung laufen in der CI vor dem Merge; Merge nur mit Approval der Fachverantwortlichen (`CODEOWNERS` pro Textbaustein-Ordner).
 - **Textbausteine für Fachabteilungen:** Wahlweise Typst oder Markdown (gerendert via `cmarker`, nie `eval()`), nutzbar ohne Typst-Kenntnisse.
 - **KI-Agents (MCP):** Entwickler arbeiten direkt im Repo, alle anderen per MCP-Server (z. B. Claude Code, Cursor) auf eigenen Projekt-Branches — inkl. 1:1-Migration von Altlasten nach Typst und Vorschau über die Typst-CLI.
-- **Headless API & Web-UI:** `POST /render` erzeugt aus `templateId` + JSON-Payload ein PDF/A-3b. Das Frontend generiert Eingabemasken automatisch aus `schema.json` und startet leer, per API/Link vorausgefüllt oder per Drag & Drop eines bestehenden PDF/A-3.
+- **Headless API & Web-UI:** `POST /api/v1/render` erzeugt aus `templateId` + JSON-Payload ein PDF/A-3b. Das Frontend generiert Eingabemasken automatisch aus `schema.json` und startet leer, per API/Link vorausgefüllt oder per Drag & Drop eines bestehenden PDF/A-3.
 
 ## 3. Rendering, Fonts & PDF/A-3-Envelope
 
@@ -28,7 +28,7 @@ Zwei fertige Compiler:
 
 ### Eingebettete PDF/A-3b-Datenschicht (ISO 19005-3)
 
-Beim Kompilieren per `pdf.attach` eingebettet (`AFRelationship`-Referenz: `ZUGFeRD/mustangproject`) und per `pdf-lib` (`extractEnvelope()`) in Browser, Server und DMS-Adapter verlustfrei auslesbar:
+Ein Wrapper des Servers bindet `templates/<id>/main.typ` per `include` ein und hängt beim Kompilieren per `pdf.attach` an (`AFRelationship`-Referenz: `ZUGFeRD/mustangproject`). Vorlagen lesen das Payload aus `sys.inputs.payload` ([ADR 0007](decisions/0007-envelope-per-wrapper.md), [Demo-Repo](https://github.com/dasultras/NeoReport-Vorlagen)). Per `pdf-lib` (`extractEnvelope()`) in Browser, Server und DMS-Adapter verlustfrei auslesbar:
 
 | Datei           | `AFRelationship` | Inhalt                                                                                   |
 | :-------------- | :--------------- | :--------------------------------------------------------------------------------------- |

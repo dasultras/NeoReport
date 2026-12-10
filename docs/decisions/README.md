@@ -26,6 +26,7 @@ Nicht rein gehören Fachregeln und Abläufe (sie stehen in [APP.md](../APP.md)),
 | [0004](0004-zwei-compiler-mit-gepinnter-version.md) | Zwei fertige Typst-Compiler auf derselben Version                    |
 | [0005](0005-eine-instanz-pro-kunde.md)              | Eine Instanz pro Kunde                                               |
 | [0006](0006-pg-boss-als-job-queue.md)               | pg-boss in PostgreSQL als Job-Queue                                  |
+| [0007](0007-envelope-per-wrapper.md)                | Ein Wrapper des Servers hängt den Envelope an                        |
 
 ## Vorlage
 

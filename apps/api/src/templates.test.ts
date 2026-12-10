@@ -1,0 +1,68 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { extractEnvelope } from "@neoreport/shared/envelope";
+import { parseEnv } from "@neoreport/shared/env";
+import { $ } from "bun";
+import { type TemplateRepo, loadTemplateRepo, render, validatePayload } from "./templates";
+
+let workDir: string;
+let repo: TemplateRepo;
+
+function template(id: string) {
+  const found = repo.templates.get(id);
+  if (!found) throw new Error(`missing template ${id}`);
+  return found;
+}
+
+beforeAll(async () => {
+  workDir = await mkdtemp(join(tmpdir(), "neoreport-templates-"));
+  repo = await loadTemplateRepo(parseEnv({}), join(workDir, "repo"));
+}, 60_000);
+
+afterAll(() => rm(workDir, { recursive: true, force: true }));
+
+describe("template repository", () => {
+  test("lists the demo templates from a fresh clone", () => {
+    expect([...repo.templates.keys()].toSorted()).toEqual(["arbeitszeugnis", "brief", "rechnung"]);
+    expect(template("rechnung")).toMatchObject({ title: "Rechnung", schema: { type: "object" } });
+    expect(repo.commitSha).toMatch(/^[0-9a-f]{40}$/);
+    expect(repo.typstVersion).toBe("0.14.2");
+  });
+
+  test("rejects payloads that violate the schema", () => {
+    expect(validatePayload(template("rechnung"), { kunde: {} })).toContainEqual({
+      property: ".kunde.name",
+      message: "must have required property 'Firma oder Name'",
+    });
+  });
+
+  test("renders every example as PDF/A-3b with a lossless envelope", async () => {
+    const pdfDir = join(workDir, "pdf");
+    await mkdir(pdfDir);
+    await Promise.all(
+      [...repo.templates.values()].map(async ({ id, schema }) => {
+        const example = await Bun.file(join(repo.dir, "templates", id, "example.json")).json();
+        const pdf = await render(repo, template(id), example);
+        await Bun.write(join(pdfDir, `${id}.pdf`), pdf);
+
+        const embedded = structuredClone(example);
+        if (id === "rechnung") delete embedded.rechnung.kostenstelle;
+        expect(await extractEnvelope(pdf)).toEqual({
+          payload: embedded,
+          schema,
+          manifest: { templateId: id, commitSha: repo.commitSha, typstVersion: repo.typstVersion },
+        });
+      }),
+    );
+
+    const report =
+      await $`docker run --rm -v ${pdfDir}:/data:ro verapdf/cli:v1.30.4 --format text --recurse /data`.text();
+    expect(report.trim().split("\n").toSorted()).toEqual([
+      "PASS /data/arbeitszeugnis.pdf 3b",
+      "PASS /data/brief.pdf 3b",
+      "PASS /data/rechnung.pdf 3b",
+    ]);
+  }, 120_000);
+});

@@ -15,6 +15,10 @@ const envSchema = z
     OIDC_DISCOVERY_URL: httpUrlSchema.optional(),
     OIDC_CLIENT_ID: z.string().min(1).default("neoreport-dev"),
     OIDC_CLIENT_SECRET: z.string().min(1).optional(),
+    GIT_REPO_URL: z.string().min(1).default("https://github.com/dasultras/NeoReport-Vorlagen.git"),
+    GIT_BRANCH: z.string().min(1).default("main"),
+    GIT_SSH_KEY_FILE: z.string().min(1).optional(),
+    GIT_SSH_KNOWN_HOSTS_FILE: z.string().min(1).optional(),
   })
   .transform((env) => ({
     ...env,
