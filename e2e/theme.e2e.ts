@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { capturePrMedia } from "./pr-media";
 
 test("cycles the color scheme and keeps an explicit choice after reload", async ({ page }) => {
   const toggle = page.getByRole("button", { name: /^Farbschema/ });
@@ -20,6 +21,7 @@ test("cycles the color scheme and keeps an explicit choice after reload", async 
   await page.reload();
   await expect(toggle).toHaveAccessibleName("Farbschema: Dunkel");
   await expect(body).toHaveCSS("background-color", "rgb(22, 22, 24)");
+  await capturePrMedia(page, "farbschema-dunkel");
 
   await toggle.click();
   await expect(toggle).toHaveAccessibleName("Farbschema: System");

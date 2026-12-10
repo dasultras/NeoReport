@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { capturePrMedia } from "./pr-media";
 
 test("signs in via single sign-on and signs out again", async ({ page }) => {
   const signIn = page.getByRole("button", { name: "Mit Single Sign-on anmelden" });
@@ -7,6 +8,7 @@ test("signs in via single sign-on and signs out again", async ({ page }) => {
 
   await signIn.click();
   await expect(page.getByText("Angemeldet als Alice Example")).toBeVisible();
+  await capturePrMedia(page, "angemeldet");
   expect(await (await page.request.get("/api/v1/me")).json()).toEqual({
     name: "Alice Example",
     email: "alice@neoreport.local",
