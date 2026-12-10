@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const baseURL = "http://127.0.0.1:3000";
+export const webhookSecret = "e2e-webhook-secret";
 
 export default defineConfig({
   testMatch: "*.e2e.ts",
@@ -17,6 +18,6 @@ export default defineConfig({
     command: "bun run --cwd apps/web build && bun --no-env-file apps/api/src/index.ts",
     cwd: "..",
     url: `${baseURL}/health`,
-    env: { BETTER_AUTH_URL: baseURL },
+    env: { BETTER_AUTH_URL: baseURL, GIT_WEBHOOK_SECRET: webhookSecret },
   },
 });

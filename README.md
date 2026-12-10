@@ -18,7 +18,7 @@ bun run dev
 
 `bun run dev` startet PostgreSQL und Dev-OIDC aus `compose.dev.yml`, danach API (`http://localhost:3000`) und Web-App (`http://localhost:5173`). Die Anmeldung per Single Sign-on meldet dich als **Alice** an. Die API-Doku liegt unter `/api/docs`.
 
-Die API klont beim Start die Vorlagen aus `GIT_REPO_URL`, standardmäßig das Demo-Repo [NeoReport-Vorlagen](https://github.com/dasultras/NeoReport-Vorlagen). Für eigene Änderungen an Vorlagen zeigt `GIT_REPO_URL` auf einen lokalen Klon. Die API rendert nur committete Stände.
+Die API klont beim Start die Vorlagen aus `GIT_REPO_URL`, standardmäßig das Demo-Repo [NeoReport-Vorlagen](https://github.com/dasultras/NeoReport-Vorlagen). Für eigene Änderungen an Vorlagen zeigt `GIT_REPO_URL` auf einen lokalen Klon. Die API rendert nur committete Stände. Mit `GIT_WEBHOOK_SECRET` lädt ein Push-Webhook auf `/api/webhooks/git` die Vorlagen ohne Neustart nach.
 
 | Befehl             | Zweck                                                     |
 | ------------------ | --------------------------------------------------------- |
