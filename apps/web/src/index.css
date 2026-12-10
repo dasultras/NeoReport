@@ -39,6 +39,12 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-category-1: var(--category-1);
+  --color-category-2: var(--category-2);
+  --color-category-3: var(--category-3);
+  --color-category-4: var(--category-4);
 
   --radius-sm: 8px;
   --radius-md: 10px;
@@ -51,6 +57,11 @@
 
 :root {
   color-scheme: light dark;
+}
+
+/* WORKAROUND: the built light-dark() polyfill resolves tokens where declared, so forced-light subtrees redeclare them */
+:root,
+.scheme-light {
   --background: light-dark(#ffffff, #161618);
   --foreground: light-dark(#18181b, #f4f4f5);
   --card: light-dark(#ffffff, #1e1e21);
@@ -69,6 +80,12 @@
   --border: light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.08));
   --input: light-dark(#8e8e97, #6b6b74);
   --ring: light-dark(#7c3aed, #8b5cf6);
+  --success: light-dark(#047857, #6ee7b7);
+  --warning: light-dark(#a16207, #fcd34d);
+  --category-1: light-dark(#d97706, #fbbf24);
+  --category-2: light-dark(#2563eb, #60a5fa);
+  --category-3: light-dark(#e11d48, #fb7185);
+  --category-4: light-dark(#059669, #34d399);
   --radius: 0.75rem;
 }
 

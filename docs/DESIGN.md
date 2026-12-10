@@ -16,6 +16,12 @@ colors:
   input: "#8E8E97"
   ring: "#7C3AED"
   destructive: "#BE123C"
+  success: "#047857"
+  warning: "#A16207"
+  category-1: "#D97706"
+  category-2: "#2563EB"
+  category-3: "#E11D48"
+  category-4: "#059669"
 colors-dark:
   primary: "#7C3AED"
   primary-foreground: "#FFFFFF"
@@ -28,6 +34,12 @@ colors-dark:
   input: "#6B6B74"
   ring: "#8B5CF6"
   destructive: "#FDA4AF"
+  success: "#6EE7B7"
+  warning: "#FCD34D"
+  category-1: "#FBBF24"
+  category-2: "#60A5FA"
+  category-3: "#FB7185"
+  category-4: "#34D399"
 typography:
   font-family-sans: '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif'
   font-family-mono: '"JetBrains Mono", "SF Mono", Menlo, monospace'
@@ -109,6 +121,8 @@ Palette aus Polycure: Electric Violet (`#8B5CF6`) als Markenakzent auf Zinc-Neut
 - `#8B5CF6` bleibt Fokusring (`ring`) im Dunkelmodus.
 - `secondary`, `muted` und `accent` teilen sich eine Fläche (`secondary`); `accent` ist nach shadcn-Konvention die Hover-Fläche, nicht die Markenfarbe.
 - `input` nutzt die `subtle`-Grautöne aus Polycure, damit Eingaberahmen 3:1 Kontrast erreichen.
+- `success` und `warning` sind die `ok`- und `warn`-Töne aus Polycure, für Status-Badges wie „Aktuell“ oder „Wird wiederholt“. Fehler bleiben `destructive`.
+- `category-1` bis `category-4` (Amber, Blau, Rose, Smaragd aus Polycure) markieren Vorlagen-Kategorien, nur als Farbfeld neben dem Kategorienamen, nie als alleiniger Bedeutungsträger.
 
 # Brand & Logo
 
