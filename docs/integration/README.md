@@ -7,6 +7,7 @@
 ## Adapter
 
 - [d.velop documents](dvelop.md)
+- [Alfresco Community Edition](alfresco.md)
 
 ## Ziel-DMS nach Rolle
 
