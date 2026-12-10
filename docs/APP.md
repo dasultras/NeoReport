@@ -4,9 +4,9 @@ Leichtgewichtige, self-hosting-fähige (BaaS-freie) Alternative zu Office-Server
 
 ## 1. Infrastruktur (1 Instanz pro Kunde)
 
-Konfiguration per Env-Vars (`GIT_REPO_URL`, `GIT_BRANCH`, Deploy Key per `GIT_SSH_KEY_FILE`, Webhook Secret, …), zwei Laufzeitkomponenten:
+Konfiguration per Env-Vars (`GIT_REPO_URL`, `GIT_BRANCH`, Deploy Key per `GIT_SSH_KEY_FILE`, `GIT_WEBHOOK_SECRET`, …), zwei Laufzeitkomponenten:
 
-- **App-Service (Bun + Hono + Typst-CLI):** hält lokale Git-Klone (Sync per Deploy Key & Webhook, ohne S3), liefert Templates/Fonts aus und bündelt Rendering, Formular-UI, MCP-Server und DMS-Adapter.
+- **App-Service (Bun + Hono + Typst-CLI):** hält lokale Git-Klone (Sync per Deploy Key & Push-Webhook `POST /api/webhooks/git`, signiert per HMAC oder GitLab-Token, ohne S3), liefert Templates/Fonts aus und bündelt Rendering, Formular-UI, MCP-Server und DMS-Adapter.
 - **PostgreSQL:** persistiert Better Auth (SSO, RBAC, MCP-OAuth), Audit-Logs und `pg-boss` (transaktionale Job-Queue für Massen-Renders & DMS-Webhooks; keine Template-Duplikate in der DB).
 
 ## 2. Vorlagenpflege & Nutzung

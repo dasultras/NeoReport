@@ -1,11 +1,15 @@
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
+import { parseEnv } from "@neoreport/shared/env";
 import { Scalar } from "@scalar/hono-api-reference";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
 import { auth } from "./auth";
-import { render, templateRepo, validatePayload } from "./templates";
+import { loadTemplateRepo, render, templateRepo, validatePayload } from "./templates";
+import { verifyWebhook } from "./webhook";
 
+const env = parseEnv(process.env);
 const webDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
 
 const healthRoute = createRoute({
@@ -99,6 +103,27 @@ const renderRoute = createRoute({
   },
 });
 
+const webhookRoute = createRoute({
+  method: "post",
+  path: "/api/webhooks/git",
+  // UPSTREAM: GitHub caps webhook payloads at 25 MB
+  middleware: [bodyLimit({ maxSize: 25 * 1024 * 1024 })] as const,
+  responses: {
+    200: {
+      description: "Template repository cloned again; any signed delivery triggers a sync",
+      content: { "application/json": { schema: z.object({ commitSha: z.string() }) } },
+    },
+    401: {
+      description: "X-Hub-Signature-256 or X-Gitlab-Token does not match GIT_WEBHOOK_SECRET",
+      content: { "application/json": { schema: errorSchema } },
+    },
+    404: {
+      description: "GIT_WEBHOOK_SECRET is not set",
+      content: { "application/json": { schema: errorSchema } },
+    },
+  },
+});
+
 export const app = new OpenAPIHono<{ Variables: { user: typeof auth.$Infer.Session.user } }>();
 
 app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
@@ -111,6 +136,14 @@ app.use("/api/v1/*", async (c, next) => {
 
 const routes = app
   .openapi(healthRoute, (c) => c.json({ status: "ok" as const }, 200))
+  .openapi(webhookRoute, async (c) => {
+    if (!env.GIT_WEBHOOK_SECRET) return c.json({ error: "Not found" }, 404);
+    if (!verifyWebhook(env.GIT_WEBHOOK_SECRET, await c.req.text(), c.req.raw.headers)) {
+      return c.json({ error: "Invalid signature" }, 401);
+    }
+    const { commitSha } = await loadTemplateRepo(env, dirname(templateRepo().dir));
+    return c.json({ commitSha }, 200);
+  })
   .openapi(meRoute, (c) => {
     const { name, email } = c.get("user");
     return c.json({ name, email }, 200);

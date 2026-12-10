@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { extractEnvelope } from "@neoreport/shared/envelope";
 import { parseEnv } from "@neoreport/shared/env";
 import { $ } from "bun";
-import { type TemplateRepo, loadTemplateRepo, render, validatePayload } from "./templates";
+import { type TemplateRepo, loadTemplateRepo, render, templateRepo, validatePayload } from "./templates";
 
 let workDir: string;
 let repo: TemplateRepo;
@@ -65,4 +65,12 @@ describe("template repository", () => {
       "PASS /data/rechnung.pdf 3b",
     ]);
   }, 120_000);
+
+  test("a reload swaps in a fresh clone and keeps the previous one for running renders", async () => {
+    const reloaded = await loadTemplateRepo(parseEnv({}), join(workDir, "repo"));
+
+    expect(templateRepo()).toBe(reloaded);
+    expect(reloaded.dir).not.toBe(repo.dir);
+    expect(await Bun.file(join(repo.dir, "templates/rechnung/main.typ")).exists()).toBe(true);
+  }, 60_000);
 });
