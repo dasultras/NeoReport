@@ -33,3 +33,21 @@ export function formatRelative(iso: string, now = Date.now()): string {
   }
   return "gerade eben";
 }
+
+const dayTime = new Intl.DateTimeFormat("de-DE", {
+  day: "2-digit",
+  month: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+export function formatDateTime(iso: string): string {
+  return dayTime.format(new Date(iso));
+}
+
+const number = new Intl.NumberFormat("de-DE");
+
+export function formatNumber(value: number): string {
+  return number.format(value);
+}

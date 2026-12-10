@@ -22,6 +22,8 @@ export type Template = {
   fieldCount: number;
   changedAt: string;
   offeredFor: "alle" | string[];
+  schemaVersion: number;
+  approvedBy: string;
 };
 
 function daysAgo(days: number, hour = 9): string {
@@ -41,6 +43,8 @@ export const templates: Template[] = [
     fieldCount: 14,
     changedAt: daysAgo(2),
     offeredFor: ["Bauakte"],
+    schemaVersion: 4,
+    approvedBy: "Team Bauaufsicht",
   },
   {
     id: "gebuehrenbescheid",
@@ -51,6 +55,8 @@ export const templates: Template[] = [
     fieldCount: 11,
     changedAt: daysAgo(0, 8),
     offeredFor: ["Bauakte", "Kassenakte"],
+    schemaVersion: 6,
+    approvedBy: "Team Kasse",
   },
   {
     id: "ablehnungsbescheid",
@@ -61,6 +67,8 @@ export const templates: Template[] = [
     fieldCount: 9,
     changedAt: daysAgo(21),
     offeredFor: ["Bauakte"],
+    schemaVersion: 2,
+    approvedBy: "Team Bauaufsicht",
   },
   {
     id: "anhoerung",
@@ -71,6 +79,8 @@ export const templates: Template[] = [
     fieldCount: 8,
     changedAt: daysAgo(5),
     offeredFor: ["Bauakte", "Ordnungsakte"],
+    schemaVersion: 3,
+    approvedBy: "Rechtsamt",
   },
   {
     id: "eingangsbestaetigung",
@@ -81,6 +91,8 @@ export const templates: Template[] = [
     fieldCount: 6,
     changedAt: daysAgo(62),
     offeredFor: "alle",
+    schemaVersion: 2,
+    approvedBy: "Hauptamt",
   },
   {
     id: "nachforderung",
@@ -91,6 +103,8 @@ export const templates: Template[] = [
     fieldCount: 10,
     changedAt: daysAgo(8),
     offeredFor: ["Bauakte"],
+    schemaVersion: 3,
+    approvedBy: "Team Bauaufsicht",
   },
   {
     id: "dienstleistungsvertrag",
@@ -101,6 +115,8 @@ export const templates: Template[] = [
     fieldCount: 18,
     changedAt: daysAgo(34),
     offeredFor: ["Vergabeakte"],
+    schemaVersion: 2,
+    approvedBy: "Vergabestelle",
   },
   {
     id: "aktenvermerk",
@@ -111,6 +127,8 @@ export const templates: Template[] = [
     fieldCount: 5,
     changedAt: daysAgo(121),
     offeredFor: "alle",
+    schemaVersion: 1,
+    approvedBy: "Hauptamt",
   },
 ];
 
