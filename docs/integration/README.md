@@ -7,4 +7,16 @@
 ## Adapter
 
 - [d.velop documents](dvelop.md)
-- Geplant / vorgesehen: SharePoint, ELO, DocuWare, Paperless-ngx
+
+## Ziel-DMS nach Rolle
+
+| DMS                | Rolle                                                  | Adapter                                          |
+| ------------------ | ------------------------------------------------------ | ------------------------------------------------ |
+| d.velop documents  | Erste Enterprise-Integration                           | Ja; entwickeln aber nur manuelle Tests möglich   |
+| Paperless-ngx      | Dev und CI (Docker Compose, REST)                      | Ja; als Standardprodukt für CI Tests             |
+| Alfresco Community | Feature-Analyse (CMIS, Kontextmenü-Extensions, Rechte) | Nein; Referenz für den DMS-neutrale Entwickelung |
+| Sharepoint         | Feature-Analyse                                        | Nein; Referenz für den DMS-neutrale Entwickelung |
+
+## Migration
+
+- [Migrate Xential templates to Typst](xential-typst-migration.md)
