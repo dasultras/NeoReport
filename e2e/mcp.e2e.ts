@@ -93,5 +93,8 @@ test("an agent signs in via single sign-on, gets consent and calls a tool", asyn
     headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json, text/event-stream" },
   });
   expect(response.status()).toBe(200);
-  expect(await response.text()).toContain('\\"id\\": \\"rechnung\\"');
+  const body = await response.text();
+  const message = JSON.parse(body.startsWith("{") ? body : body.split("\ndata: ")[1]!.split("\n")[0]!);
+  const catalog = JSON.parse(message.result.content[0].text);
+  expect(catalog.templates).toContainEqual(expect.objectContaining({ id: "rechnung", title: "Rechnung" }));
 });

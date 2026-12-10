@@ -11,15 +11,19 @@ import { type TemplateRepo, loadTemplateRepo } from "./templates";
 
 type ToolResult = {
   isError?: boolean;
-  content: { type: string; text?: string; resource?: { uri: string; mimeType: string; text: string } }[];
+  content: { type: string; text?: string; data?: string; mimeType?: string }[];
 };
 
 const origin = new URL(mcpResource).origin;
+const alice = { userId: "user-alice", name: "Alice", email: "alice@example.test" };
+const bob = { userId: "user-bob", name: "Bob", email: "bob@example.test" };
+const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 let workDir: string;
+let remote: string;
 let repo: TemplateRepo;
 let handler: ReturnType<typeof mcpHandler>;
 
-async function rpc(method: string, params: Record<string, unknown> = {}) {
+async function rpc(method: string, params: Record<string, unknown> = {}, user = alice) {
   const response = await handler.fetch(
     new Request(mcpResource, {
       method: "POST",
@@ -27,7 +31,7 @@ async function rpc(method: string, params: Record<string, unknown> = {}) {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     }),
     {
-      authInfo: { token: "test", clientId: "test", scopes: [], extra: { name: "Alice", email: "alice@example.test" } },
+      authInfo: { token: "test", clientId: "test", scopes: [], extra: user },
     },
   );
   expect(response.status).toBe(200);
@@ -37,25 +41,25 @@ async function rpc(method: string, params: Record<string, unknown> = {}) {
   return message.result;
 }
 
-async function call(name: string, args: Record<string, unknown>): Promise<ToolResult> {
-  return rpc("tools/call", { name, arguments: args });
+async function call(name: string, args: Record<string, unknown>, user = alice): Promise<ToolResult> {
+  return rpc("tools/call", { name, arguments: args }, user);
 }
 
-async function callJson(name: string, args: Record<string, unknown>) {
-  const result = await call(name, args);
+async function callJson(name: string, args: Record<string, unknown>, user = alice) {
+  const result = await call(name, args, user);
   expect(result.isError).toBeFalsy();
   return JSON.parse(result.content[0]!.text!);
 }
 
-async function callError(name: string, args: Record<string, unknown>): Promise<string> {
-  const result = await call(name, args);
+async function callError(name: string, args: Record<string, unknown>, user = alice): Promise<string> {
+  const result = await call(name, args, user);
   expect(result.isError).toBe(true);
   return result.content.map(({ text }) => text).join("\n");
 }
 
 beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), "neoreport-mcp-"));
-  const remote = join(workDir, "remote.git");
+  remote = join(workDir, "remote.git");
   await $`git clone --quiet --bare ${parseEnv({}).GIT_REPO_URL} ${remote}`;
   const env = parseEnv({ GIT_REPO_URL: remote });
   repo = await loadTemplateRepo(env, join(workDir, "repo"));
@@ -72,6 +76,12 @@ describe("MCP authorization", () => {
     expect(response.headers.get("WWW-Authenticate")).toContain(
       `resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp"`,
     );
+  });
+
+  test("POST /api/mcp rejects bodies larger than 1 MiB", async () => {
+    const response = await app.request("/api/mcp", { method: "POST", body: "x".repeat(1024 * 1024 + 1) });
+
+    expect(response.status).toBe(413);
   });
 
   test("serves RFC 9728 protected resource metadata", async () => {
@@ -179,19 +189,23 @@ describe("MCP tools", () => {
     });
   });
 
-  test("preview_template compiles the example as SVG and checks PDF/A-3b", async () => {
+  test("preview_template compiles the example as PNG image blocks and checks PDF/A-3b", async () => {
     const result = await call("preview_template", { templateId: "rechnung", pdfStandardCheck: true });
 
     expect(result.isError).toBeFalsy();
     expect(result.content[0]!.text).toContain("PDF/A-3b: ok");
-    expect(result.content[1]!.resource).toMatchObject({
-      uri: "neoreport://preview/rechnung/1.svg",
-      mimeType: "image/svg+xml",
-      text: expect.stringMatching(/^<svg/),
-    });
+    expect(result.content[1]).toMatchObject({ type: "image", mimeType: "image/png" });
+    expect(Buffer.from(result.content[1]!.data!, "base64").subarray(0, 8)).toEqual(pngMagic);
   }, 60_000);
 
-  test("project branch tools preview and diff changes before they are committed", async () => {
+  test("preview_template rejects payloads larger than the 100 KiB CLI limit", async () => {
+    const example = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();
+    const oversized = { ...example, konditionen: { ...example.konditionen, bemerkung: "x".repeat(110 * 1024) } };
+
+    expect(await callError("preview_template", { templateId: "rechnung", payload: oversized })).toContain("100 KiB");
+  });
+
+  test("project branch tools isolate users, hide git remotes from Typst, and preview PNGs", async () => {
     const branch = "mcp/notiz";
     await callJson("create_project_branch", { branch });
     const write = (path: string, content: string) =>
@@ -210,18 +224,22 @@ describe("MCP tools", () => {
 
     expect((await callJson("list_templates", { branch })).templates).toContainEqual({ id: "notiz", title: "Notiz" });
     expect((await callJson("list_templates", {})).templates).not.toContainEqual({ id: "notiz", title: "Notiz" });
+    expect(await callError("list_templates", { branch }, bob)).toContain("Unknown project branch");
     expect(await callJson("validate_payload", { branch, templateId: "notiz", payload: {} })).toMatchObject({
       valid: false,
     });
     const preview = await call("preview_template", { branch, templateId: "notiz", payload: { titel: "Vorschau" } });
-    expect(preview.content[1]!.resource!.text).toStartWith("<svg");
+    expect(preview.content[1]).toMatchObject({ type: "image", mimeType: "image/png" });
+    expect(Buffer.from(preview.content[1]!.data!, "base64").subarray(0, 8)).toEqual(pngMagic);
 
-    await write("main.typ", "#let data = json(bytes(sys.inputs.payload))\n= #data.unbekannt\n");
-    expect(await callError("preview_template", { branch, templateId: "notiz" })).toContain("error:");
+    await write("main.typ", '#panic(read("/.git/config"))\n');
+    const leaked = await callError("preview_template", { branch, templateId: "notiz" });
+    expect(leaked).toContain("panicked");
+    expect(leaked).not.toContain(remote);
 
     const { status, diff } = await callJson("diff_project_branch", { branch });
     expect(status).toContain("templates/notiz/main.typ");
-    expect(diff).toContain("+= #data.unbekannt");
-    expect(await callError("read_repo_file", { branch, path: "../../repo" })).toBeTruthy();
+    expect(diff).toContain('+#panic(read("/.git/config"))');
+    expect(await callError("read_repo_file", { branch, path: "../../repo" })).toContain("Invalid path");
   }, 60_000);
 });

@@ -142,7 +142,7 @@ export const app = new OpenAPIHono<{ Variables: { user: typeof auth.$Infer.Sessi
 
 app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 app.on(["GET", "HEAD"], "/.well-known/*", (c) => auth.handler(c.req.raw));
-app.all("/api/mcp", (c) => mcp(c.req.raw));
+app.all("/api/mcp", bodyLimit({ maxSize: 1024 * 1024 }), (c) => mcp(c.req.raw));
 app.use("/api/v1/*", async (c, next) => {
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
   if (!session) return c.json({ error: "Unauthorized" }, 401);

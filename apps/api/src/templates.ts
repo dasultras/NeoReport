@@ -13,9 +13,10 @@ export type TemplateRepo = {
   typstVersion: string;
   templates: Map<string, Template>;
   files: Set<string>;
+  validator: ReturnType<typeof customizeValidator>;
 };
 
-const validator = customizeValidator();
+const defaultValidator = customizeValidator();
 
 // WHY: Typst attaches files only from source, so this wrapper adds the envelope and keeps templates unaware of it
 const envelope = `
@@ -46,6 +47,8 @@ async function cloneTemplateRepo(env: Environment, baseDir: string): Promise<Tem
   await $`git clone --quiet --depth 1 --branch ${env.GIT_BRANCH} ${env.GIT_REPO_URL} ${dir}`.env(
     await gitEnv(env, baseDir),
   );
+  // WHY: Typst can read /.git/config under --root, so drop the remote URL with any embedded token
+  await $`git -C ${dir} remote remove origin`.quiet();
 
   const previous = loaded;
   loaded = await scanTemplateRepo(dir);
@@ -79,6 +82,7 @@ export async function scanTemplateRepo(dir: string): Promise<TemplateRepo> {
     files: new Set(
       (await $`git -C ${dir} ls-files -z`.text()).split("\0").filter((path) => path && !/(^|\/)\./.test(path)),
     ),
+    validator: customizeValidator(),
   };
 }
 
@@ -92,7 +96,11 @@ async function sshCommand(keyFile: string, knownHostsFile: string | undefined, b
   return `ssh -i '${key}' -o IdentitiesOnly=yes -o BatchMode=yes${knownHosts}`;
 }
 
-export function validatePayload(template: Template, payload: unknown): { property?: string; message?: string }[] {
+export function validatePayload(
+  template: Template,
+  payload: unknown,
+  validator = defaultValidator,
+): { property?: string; message?: string }[] {
   return validator
     .validateFormData(payload, template.schema)
     .errors.map(({ property, message }) => ({ property, message }));
@@ -125,6 +133,11 @@ async function compile(
   format: string[],
   output: string,
 ): Promise<ArrayBuffer> {
+  const encodedPayload = JSON.stringify(withoutInternal(payload, template.schema, template.schema));
+  // WHY: Typst receives the payload as one CLI argument, which Linux caps at 128 KiB
+  if (Buffer.byteLength(encodedPayload) > 100 * 1024) {
+    throw new Error("Payload exceeds the 100 KiB limit");
+  }
   const manifest = { templateId: template.id, commitSha: repo.commitSha, typstVersion: repo.typstVersion };
   const typst = Bun.spawn(
     [
@@ -142,7 +155,7 @@ async function compile(
       "--input",
       `template=${template.id}`,
       "--input",
-      `payload=${JSON.stringify(withoutInternal(payload, template.schema, template.schema))}`,
+      `payload=${encodedPayload}`,
       "--input",
       `manifest=${JSON.stringify(manifest)}`,
       "-",
@@ -166,10 +179,12 @@ export function render(repo: TemplateRepo, template: Template, payload: unknown)
 export async function preview(repo: TemplateRepo, template: Template, payload: unknown): Promise<string[]> {
   const dir = await mkdtemp(join(tmpdir(), "neoreport-preview-"));
   try {
-    // WHY: Typst writes multi-page SVG only to files, one per page
-    await compile(repo, template, payload, ["--format", "svg"], join(dir, "{0p}.svg"));
+    // WHY: Typst writes multi-page PNG only to files, one per page
+    await compile(repo, template, payload, ["--format", "png", "--ppi", "96"], join(dir, "{0p}.png"));
     const pages = (await readdir(dir)).toSorted();
-    return await Promise.all(pages.map((page) => Bun.file(join(dir, page)).text()));
+    return await Promise.all(
+      pages.map(async (page) => Buffer.from(await Bun.file(join(dir, page)).arrayBuffer()).toString("base64")),
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -35,7 +35,9 @@ const anmeldenRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "anmelden",
   beforeLoad: async () => {
-    if (await me) throw redirect({ to: "/", replace: true });
+    if (!new URLSearchParams(window.location.search).has("sig") && (await me)) {
+      throw redirect({ to: "/", replace: true });
+    }
   },
   component: lazyRouteComponent(() => import("@/routes/anmelden"), "AnmeldenPage"),
 });

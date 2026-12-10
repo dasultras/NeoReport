@@ -14,15 +14,16 @@ function branchesDir(): string {
   return join(dirname(templateRepo().dir), "branches");
 }
 
-function branchPath(branch: string): string {
+function branchPath(userId: string, branch: string): string {
+  if (!userId.trim()) throw new Error("Missing user id");
   if (branch.length > 64 || !branchPattern.test(branch) || branch.endsWith(".lock")) {
     throw new Error(`Invalid branch name ${JSON.stringify(branch)}, expected e.g. mcp/kunde-a`);
   }
-  return join(branchesDir(), encodeURIComponent(branch));
+  return join(branchesDir(), encodeURIComponent(userId), encodeURIComponent(branch));
 }
 
-export async function projectBranchDir(branch: string): Promise<string> {
-  const dir = branchPath(branch);
+export async function projectBranchDir(userId: string, branch: string): Promise<string> {
+  const dir = branchPath(userId, branch);
   if (!(await stat(dir).catch(() => undefined))) {
     throw new Error(`Unknown project branch ${branch}, create it with create_project_branch first`);
   }
@@ -52,23 +53,34 @@ async function git(dir: string, args: string[], env?: Record<string, string | un
 
 export async function createProjectBranch(
   env: Environment,
+  userId: string,
   branch: string,
-): Promise<{ branch: string; baseCommitSha: string }> {
-  const dir = branchPath(branch);
+): Promise<{ branch: string; baseCommitSha: string; resumed: boolean }> {
+  const dir = branchPath(userId, branch);
   if (await stat(dir).catch(() => undefined)) throw new Error(`Project branch ${branch} already exists`);
-  await mkdir(branchesDir(), { recursive: true });
+  await mkdir(dirname(dir), { recursive: true });
+  const gitOptions = await gitEnv(env, branchesDir());
+  const pushRemote = env.GIT_MCP_PUSH_URL ?? env.GIT_REPO_URL;
+  const remoteExists =
+    (await $`git ls-remote --exit-code --heads ${pushRemote} ${branch}`.env(gitOptions).quiet().nothrow()).exitCode ===
+    0;
+  const cloneRemote = remoteExists ? pushRemote : env.GIT_REPO_URL;
+  const cloneBranch = remoteExists ? branch : env.GIT_BRANCH;
   await git(
-    branchesDir(),
-    ["clone", "--quiet", "--single-branch", "--branch", env.GIT_BRANCH, env.GIT_REPO_URL, dir],
-    await gitEnv(env, branchesDir()),
-    env.GIT_REPO_URL,
+    dirname(dir),
+    ["clone", "--quiet", "--depth", "1", "--single-branch", "--branch", cloneBranch, cloneRemote, dir],
+    gitOptions,
+    cloneRemote,
   );
-  await git(dir, ["switch", "--quiet", "--create", branch]);
-  return { branch, baseCommitSha: (await git(dir, ["rev-parse", "HEAD"])).trim() };
+  // WHY: Typst can read /.git/config under --root, so drop the remote URL with any embedded token
+  await git(dir, ["remote", "remove", "origin"]);
+  await git(dir, ["update-ref", "refs/neoreport/base", "HEAD"]);
+  if (!remoteExists) await git(dir, ["switch", "--quiet", "--create", branch]);
+  return { branch, baseCommitSha: (await git(dir, ["rev-parse", "HEAD"])).trim(), resumed: remoteExists };
 }
 
-export async function writeProjectFile(branch: string, path: string, content: string): Promise<void> {
-  const dir = await projectBranchDir(branch);
+export async function writeProjectFile(userId: string, branch: string, path: string, content: string): Promise<void> {
+  const dir = await projectBranchDir(userId, branch);
   const file = await repoPath(dir, path);
   if (path.endsWith(".json")) {
     try {
@@ -81,24 +93,25 @@ export async function writeProjectFile(branch: string, path: string, content: st
   await Bun.write(file, content);
 }
 
-export async function diffProjectBranch(env: Environment, branch: string): Promise<{ status: string; diff: string }> {
-  const dir = await projectBranchDir(branch);
+export async function diffProjectBranch(userId: string, branch: string): Promise<{ status: string; diff: string }> {
+  const dir = await projectBranchDir(userId, branch);
   await git(dir, ["add", "--all"]);
   return {
     status: await git(dir, ["status", "--short"]),
-    diff: await git(dir, ["diff", "--cached", `origin/${env.GIT_BRANCH}`]),
+    diff: await git(dir, ["diff", "--cached", "refs/neoreport/base"]),
   };
 }
 
 export async function commitProjectBranch(
   env: Environment,
+  userId: string,
   branch: string,
   message: string,
   author: Author,
   push: boolean,
 ): Promise<{ branch: string; commitSha: string; pushed: boolean }> {
   if (!message.trim()) throw new Error("Commit message must not be empty");
-  const dir = await projectBranchDir(branch);
+  const dir = await projectBranchDir(userId, branch);
   await git(dir, ["add", "--all"]);
   const staged = (await $`git -C ${dir} diff --cached --quiet`.quiet().nothrow()).exitCode !== 0;
   if (staged) {

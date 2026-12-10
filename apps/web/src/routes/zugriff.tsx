@@ -6,17 +6,29 @@ import { Button } from "@/components/ui/button";
 
 export function ZugriffPage() {
   const { clientId, clientName } = useLoaderData({ from: "/zugriff" });
+  const [submitting, setSubmitting] = useState(false);
   const [failed, setFailed] = useState(false);
 
   async function decide(accept: boolean) {
-    const response = await fetch("/api/auth/oauth2/consent", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ accept, oauth_query: window.location.search.slice(1) }),
-    });
-    if (!response.ok) return setFailed(true);
-    const { url } = (await response.json()) as { url: string };
-    window.location.assign(url);
+    setSubmitting(true);
+    setFailed(false);
+    try {
+      const response = await fetch("/api/auth/oauth2/consent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accept, oauth_query: window.location.search.slice(1) }),
+      });
+      if (!response.ok) {
+        setFailed(true);
+        setSubmitting(false);
+        return;
+      }
+      const { url } = (await response.json()) as { url: string };
+      window.location.assign(url);
+    } catch {
+      setFailed(true);
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -30,11 +42,11 @@ export function ZugriffPage() {
       <p className="font-mono text-sm break-all text-muted-foreground">{clientId}</p>
       {failed ? <p role="alert">Das hat nicht geklappt. Starte die Anmeldung in der Anwendung noch einmal.</p> : null}
       <div className="flex gap-3">
-        <Button size="lg" onClick={() => decide(true)}>
+        <Button size="lg" disabled={submitting} onClick={() => decide(true)}>
           <Check aria-hidden="true" data-icon="inline-start" />
           Erlauben
         </Button>
-        <Button size="lg" variant="outline" onClick={() => decide(false)}>
+        <Button size="lg" variant="outline" disabled={submitting} onClick={() => decide(false)}>
           <X aria-hidden="true" data-icon="inline-start" />
           Ablehnen
         </Button>
