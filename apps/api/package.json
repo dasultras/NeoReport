@@ -14,11 +14,13 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.4",
+    "@neoreport/adapter-paperless": "workspace:*",
     "@neoreport/shared": "workspace:*",
     "@rjsf/utils": "^6.11.1",
     "@rjsf/validator-ajv8": "^6.11.1",
     "@scalar/hono-api-reference": "^0.12.30",
     "better-auth": "^1.7.30",
+    "drizzle-orm": "^0.45.4",
     "hono": "^4.13.24",
     "pg-boss": "^12.41.0"
   }

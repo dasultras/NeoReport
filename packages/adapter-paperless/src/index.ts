@@ -174,7 +174,7 @@ export function createPaperlessAdapter({
     async getDocumentPdf(_headers, objectId, { versionId }) {
       // WHY: without original=true Paperless serves its OCR archive copy, which lacks the embedded envelope
       const query = versionId ? `?original=true&version=${encodeURIComponent(versionId)}` : "?original=true";
-      return new Uint8Array(await (await request(`${documentPath(objectId)}download/${query}`)).arrayBuffer());
+      return (await request(`${documentPath(objectId)}download/${query}`)).arrayBuffer();
     },
   };
 }

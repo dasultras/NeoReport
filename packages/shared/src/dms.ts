@@ -10,7 +10,7 @@ export type DmsStoreRequest = {
   renderId: string;
   target: "create" | "version";
   fileName: string;
-  pdf: Uint8Array;
+  pdf: ArrayBuffer;
   properties: DmsProperties;
   repositoryId?: string;
   parentId?: string;
@@ -29,7 +29,7 @@ export interface DmsAdapter {
     headers: Headers,
     objectId: string,
     options: { repositoryId?: string; versionId?: string },
-  ): Promise<Uint8Array>;
+  ): Promise<ArrayBuffer>;
   store(headers: Headers, request: DmsStoreRequest): Promise<DmsStoreResult>;
   findByUniqueTag(headers: Headers, renderId: string, repositoryId?: string): Promise<DmsStoreResult | undefined>;
 }

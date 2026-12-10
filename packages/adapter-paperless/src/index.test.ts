@@ -33,7 +33,7 @@ const storeRequest: DmsStoreRequest = {
   renderId,
   target: "create",
   fileName: "rechnung.pdf",
-  pdf: new TextEncoder().encode("%PDF-1.7"),
+  pdf: await new Blob(["%PDF-1.7"]).arrayBuffer(),
   properties: {
     title: "RE-2026-0001",
     created: "2026-12-10",
