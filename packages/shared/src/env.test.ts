@@ -12,6 +12,12 @@ describe("environment", () => {
     expect(env.OIDC_DISCOVERY_URL).toBe(`${env.OIDC_ISSUER}/.well-known/openid-configuration`);
     expect(env.GIT_REPO_URL).toBe("https://github.com/dasultras/NeoReport-Vorlagen.git");
     expect(env.GIT_BRANCH).toBe("main");
+    expect(env.DMS_ADAPTER).toBeUndefined();
+  });
+
+  test("accepts a Paperless-ngx DMS adapter", () => {
+    const source = { DMS_ADAPTER: "paperless", PAPERLESS_URL: "http://127.0.0.1:8000", PAPERLESS_TOKEN: "token" };
+    expect(parseEnv(source)).toMatchObject(source);
   });
 
   test("derives the discovery URL from an issuer with trailing slash", () => {
@@ -42,6 +48,11 @@ describe("environment", () => {
     { OIDC_CLIENT_ID: "" },
     { GIT_REPO_URL: "" },
     { GIT_BRANCH: "" },
+    { DMS_ADAPTER: "dvelop" },
+    { DMS_ADAPTER: "paperless" },
+    { DMS_ADAPTER: "paperless", PAPERLESS_URL: "http://127.0.0.1:8000" },
+    { DMS_ADAPTER: "paperless", PAPERLESS_URL: "ftp://paperless", PAPERLESS_TOKEN: "token" },
+    { DMS_ADAPTER: "paperless", PAPERLESS_URL: "http://127.0.0.1:8000", PAPERLESS_TOKEN: "" },
   ])("rejects invalid configuration: %j", (source) => {
     expect(() => parseEnv(source)).toThrow();
   });
