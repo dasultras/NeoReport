@@ -39,7 +39,7 @@ Für `packages/adapter-paperless` ist die **Fixierung auf API v10** zwingend, we
 ### Relevante Endpunkte für den Adapter-Lebenszyklus
 
 | Bereich                         | Methode & Pfad                                                                                                                                                                                           | Parameter / Payload                                                                                                                                                                                                              | Antwort & Verhalten                                                                                                                                                                                                                              |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Health / Schema**             | `GET /api/`<br>`GET /api/schema/?format=json`                                                                                                                                                            | Unauthentifiziert (Alive-Check) bzw. authentifiziert ([disc-10824], [vigilmon])                                                                                                                                                  | `/api/` liefert ohne Auth `401` mit `{"detail": "Authentication credentials were not provided."}` ([vigilmon]); `/api/schema/` liefert OpenAPI-3-JSON ([disc-10824]).                                                                            |
 | **Token-Auth**                  | `POST /api/token/`                                                                                                                                                                                       | JSON/Form: `username`, `password` ([api-docs])                                                                                                                                                                                   | Liefert Token für `Authorization: Token <token>` ([api-docs]).                                                                                                                                                                                   |
 | **Headless OIDC**               | `/api/auth/headless/` (Client-Route z. B. `POST /api/auth/headless/app/v1/auth/provider/token`)                                                                                                          | `allauth.headless` Provider-Token-Payload ([disc-13855], [paperless-mcp])                                                                                                                                                        | Tauscht IdP-Token in ein Headless-Session-Token (`X-Session-Token`) ([paperless-mcp], [allauth-headless]).                                                                                                                                       |
@@ -51,7 +51,7 @@ Für `packages/adapter-paperless` ist die **Fixierung auf API v10** zwingend, we
 | **Suche & Autocomplete**        | `GET /api/documents/?query=...`<br>`GET /api/search/autocomplete/?term=...&limit=10`                                                                                                                     | Tantivy-Volltextsyntax (`notes.note:`, `custom_fields.value:`, `custom_fields.name:`) ([api-docs], [migration-v3])                                                                                                               | Suchtreffer enthalten `__search_hit__: {score, highlights, rank}` ([api-docs]).                                                                                                                                                                  |
 | **Bulk-Operationen**            | `POST /api/documents/bulk_edit/`<br>`POST /api/bulk_edit_objects/`                                                                                                                                       | `bulk_edit`: `{documents, method, parameters}` (u. a. `modify_custom_fields`, `set_permissions`, `modify_tags`, `reprocess`, `delete`); `bulk_edit_objects`: `all`, `filters` (v10) ([api-docs])                                 | **Asynchron!** Liefert `{"result": "OK", "task_id": "..."}` zum Polling unter `/api/tasks/` ([api-docs]).                                                                                                                                        |
 | **Custom Fields & Taxonomien**  | `/api/custom_fields/`<br>`/api/correspondents/`<br>`/api/document_types/`<br>`/api/tags/`<br>`/api/storage_paths/`                                                                                       | Standard-DRF-ViewSets (`GET`, `POST`, `PATCH`, `DELETE`), Filter z. B. `name__iexact`, `name__icontains`, `id__in` ([dadl-ref])                                                                                                  | `tags` unterstützt Hierarchien (`parent`, max. Tiefe 5) ([usage-docs], [dadl-ref]); `delete_custom_field` löscht auch alle Werte auf allen Dokumenten ([dadl-ref], [skills-ref]).                                                                |
-| **Notizen, Share Links, Trash** | `/api/documents/{id}/notes/`<br>`/api/share_links/`<br>`GET` / `POST /api/trash/`                                                                                                                        | ShareLink: `{document, expiration, file_version: "original"                                                                                                                                                                      | "archive"}`([disc-8345], [sharelink-gist]); Trash`POST`: `{documents, action: "restore"                                                                                                                                                          | "empty"}` ([paperless-go-39]) | Notizen werden ab v3.5.0 als Markdown gerendert ([changelog]); bei `POST notes/` direkt nach `PATCH document/` ist eine Race Condition dokumentiert (#12749, Zurücksetzen von `created`) ([issue-12749]). |
+| **Notizen, Share Links, Trash** | `/api/documents/{id}/notes/`<br>`/api/share_links/`<br>`GET` / `POST /api/trash/`                                                                                                                        | ShareLink: `{document, expiration, file_version: "original" \| "archive"}` ([disc-8345], [sharelink-gist]); Trash `POST`: `{documents, action: "restore" \| "empty"}` ([paperless-go-39])                                        | Notizen werden ab v3.5.0 als Markdown gerendert ([changelog]); bei `POST notes/` direkt nach `PATCH document/` ist eine Race Condition dokumentiert (#12749, Zurücksetzen von `created`) ([issue-12749]).                                        |
 | **Workflows & Benutzerkontext** | `/api/workflows/`, `/api/workflow_triggers/`, `/api/workflow_actions/`<br>`/api/users/`, `/api/groups/`, `/api/ui_settings/`, `/api/profile/`                                                            | `ui_settings/` liefert User-ID, Username, Superuser-Flag und effektive Berechtigungen ([dadl-ref])                                                                                                                               | Webhook-Header und Passwörter werden beim Lesen maskiert zurückgegeben und müssen bei `PATCH` erneut vollständig gesendet werden ([dadl-ref]).                                                                                                   |
 
 ### Asynchroner Upload, Versionierungs-Pipeline und Nebenläufigkeit
@@ -341,17 +341,7 @@ services:
       - paperless_data:/usr/src/paperless/data
       - paperless_media:/usr/src/paperless/media
     healthcheck:
-      test:
-        [
-          "CMD",
-          "curl",
-          "-fs",
-          "-S",
-          "-L",
-          "--max-time",
-          "2",
-          "http://localhost:8000",
-        ]
+      test: ["CMD", "curl", "-fs", "-S", "-L", "--max-time", "2", "http://localhost:8000"]
       interval: 5s
       timeout: 5s
       retries: 24
@@ -511,18 +501,9 @@ export interface DmsAdapter {
   readonly id: string;
   readonly capabilities: AdapterCapabilities;
 
-  checkHealth(
-    auth: DmsAuthContext,
-  ): Promise<{ ok: boolean; apiVersion: string; serverVersion?: string }>;
-  saveDocument(
-    auth: DmsAuthContext,
-    input: SaveDocumentInput,
-  ): Promise<SaveDocumentResult>;
-  downloadOriginalPdf(
-    auth: DmsAuthContext,
-    documentId: string,
-    versionId?: string,
-  ): Promise<Uint8Array>;
+  checkHealth(auth: DmsAuthContext): Promise<{ ok: boolean; apiVersion: string; serverVersion?: string }>;
+  saveDocument(auth: DmsAuthContext, input: SaveDocumentInput): Promise<SaveDocumentResult>;
+  downloadOriginalPdf(auth: DmsAuthContext, documentId: string, versionId?: string): Promise<Uint8Array>;
   getDocumentSummary(
     auth: DmsAuthContext,
     documentId: string,
