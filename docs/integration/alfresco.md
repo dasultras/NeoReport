@@ -122,11 +122,7 @@ Eine minimale ACA-Plugin-Konfiguration für den Kontextmenü- und Toolbar-Start 
         "title": "Mit Typst-Vorlage bearbeiten",
         "actions": { "click": "typst.edit-roundtrip" },
         "rules": {
-          "visible": [
-            "app.selection.file",
-            "app.selection.first.canUpdate",
-            "!app.navigation.isTrashcan"
-          ]
+          "visible": ["app.selection.file", "app.selection.first.canUpdate", "!app.navigation.isTrashcan"]
         }
       }
     ],
@@ -313,12 +309,7 @@ Ein Knoten in der Core- und Search-API (`Node`, eingewickelt in `{"entry": ...}`
       "sizeInBytes": 84210,
       "encoding": "UTF-8"
     },
-    "aspectNames": [
-      "cm:titled",
-      "cm:auditable",
-      "cm:versionable",
-      "acme:typstManaged"
-    ],
+    "aspectNames": ["cm:titled", "cm:auditable", "cm:versionable", "acme:typstManaged"],
     "properties": {
       "cm:title": "Rechnung 2026-0412",
       "cm:versionLabel": "1.0",
@@ -337,13 +328,7 @@ Ein Knoten in der Core- und Search-API (`Node`, eingewickelt in `{"entry": ...}`
         }
       ],
       "locallySet": [],
-      "settable": [
-        "Contributor",
-        "Collaborator",
-        "Coordinator",
-        "Editor",
-        "Consumer"
-      ]
+      "settable": ["Contributor", "Collaborator", "Coordinator", "Editor", "Consumer"]
     }
   }
 }
@@ -377,12 +362,7 @@ Ein Knoten in der Core- und Search-API (`Node`, eingewickelt in `{"entry": ...}`
         "sizeInBytes": 84210,
         "encoding": "UTF-8"
       },
-      "aspectNames": [
-        "cm:titled",
-        "cm:auditable",
-        "cm:versionable",
-        "acme:typstManaged"
-      ],
+      "aspectNames": ["cm:titled", "cm:auditable", "cm:versionable", "acme:typstManaged"],
       "properties": {
         "cm:title": "Rechnung 2026-0412",
         "cm:versionLabel": "2.0"
