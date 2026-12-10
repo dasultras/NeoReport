@@ -1,4 +1,4 @@
-import { chmod, copyFile, rm } from "node:fs/promises";
+import { chmod, copyFile, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Environment } from "@neoreport/shared/env";
 import { findSchemaDefinition, type RJSFSchema } from "@rjsf/utils";
@@ -20,19 +20,27 @@ const envelope = `
 `;
 
 let loaded: TemplateRepo | undefined;
+let queue: Promise<unknown> = Promise.resolve();
 
 export function templateRepo(): TemplateRepo {
   if (!loaded) throw new Error("Template repository is not loaded");
   return loaded;
 }
 
-export async function loadTemplateRepo(env: Environment, dir: string): Promise<TemplateRepo> {
-  await rm(dir, { recursive: true, force: true });
+export function loadTemplateRepo(env: Environment, baseDir: string): Promise<TemplateRepo> {
+  // WHY: syncs run one after another, so an older clone never replaces a newer one
+  const next = queue.then(() => cloneTemplateRepo(env, baseDir));
+  queue = next.catch(() => undefined);
+  return next;
+}
+
+async function cloneTemplateRepo(env: Environment, baseDir: string): Promise<TemplateRepo> {
+  const dir = join(baseDir, crypto.randomUUID());
   await $`git clone --quiet --depth 1 --branch ${env.GIT_BRANCH} ${env.GIT_REPO_URL} ${dir}`.env({
     ...process.env,
     GIT_TERMINAL_PROMPT: "0",
     ...(env.GIT_SSH_KEY_FILE && {
-      GIT_SSH_COMMAND: await sshCommand(env.GIT_SSH_KEY_FILE, env.GIT_SSH_KNOWN_HOSTS_FILE, dir),
+      GIT_SSH_COMMAND: await sshCommand(env.GIT_SSH_KEY_FILE, env.GIT_SSH_KNOWN_HOSTS_FILE, baseDir),
     }),
   });
 
@@ -43,18 +51,22 @@ export async function loadTemplateRepo(env: Environment, dir: string): Promise<T
     templates.set(id, { id, title: schema.title ?? id, description: schema.description, schema });
   }
 
+  const previous = loaded;
   loaded = {
     dir,
     commitSha: (await $`git -C ${dir} rev-parse HEAD`.text()).trim(),
     typstVersion: (await $`typst --version`.text()).split(" ")[1]!,
     templates,
   };
+  // WHY: renders still running on the previous clone end within their 30 s timeout
+  if (previous) setTimeout(() => void rm(previous.dir, { recursive: true, force: true }), 60_000).unref();
   return loaded;
 }
 
-async function sshCommand(keyFile: string, knownHostsFile: string | undefined, dir: string): Promise<string> {
+async function sshCommand(keyFile: string, knownHostsFile: string | undefined, baseDir: string): Promise<string> {
   // WHY: ssh rejects keys readable by others, and mounted secrets often are
-  const key = `${dir}-deploy-key`;
+  const key = join(baseDir, "deploy-key");
+  await mkdir(baseDir, { recursive: true });
   await copyFile(keyFile, key);
   await chmod(key, 0o600);
   const knownHosts = knownHostsFile ? ` -o UserKnownHostsFile='${knownHostsFile}'` : "";

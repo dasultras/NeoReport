@@ -29,8 +29,13 @@ describe("HTTP API", () => {
         "/api/v1/templates": expect.any(Object),
         "/api/v1/templates/{templateId}/schema": expect.any(Object),
         "/api/v1/render": expect.any(Object),
+        "/api/webhooks/git": expect.any(Object),
       },
     });
+  });
+
+  test("POST /api/webhooks/git is disabled without GIT_WEBHOOK_SECRET", async () => {
+    expect((await app.request("/api/webhooks/git", { method: "POST", body: "{}" })).status).toBe(404);
   });
 
   test("unknown API routes return JSON 404", async () => {

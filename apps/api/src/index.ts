@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateDatabase } from "@neoreport/shared/db";
@@ -13,7 +14,9 @@ boss.on("error", console.error);
 
 await migrateDatabase(database);
 await boss.start();
-const templates = await loadTemplateRepo(env, join(tmpdir(), "neoreport-templates"));
+const templatesDir = join(tmpdir(), "neoreport-templates");
+await rm(templatesDir, { recursive: true, force: true });
+const templates = await loadTemplateRepo(env, templatesDir);
 console.log(`Templates ${[...templates.templates.keys()].join(", ")} at ${templates.commitSha}`);
 const server = Bun.serve({ hostname: env.HOST, port: env.PORT, fetch: app.fetch });
 console.log(`API listening on ${server.url}`);
