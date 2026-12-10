@@ -1,0 +1,147 @@
+type Scalar = string | number | boolean;
+export type DmsValue = Scalar | Scalar[];
+export type DmsProperties = Record<string, DmsValue>;
+export type DmsPropertySpec = string | { read?: string; write?: string };
+
+export type DmsContext = { objectId: string; versionId?: string; href?: string; properties: DmsProperties };
+
+export type DmsStoreRequest = {
+  // INVARIANT: the render row id, which the adapter stores as DMS duplicate tag (uniqueTag)
+  renderId: string;
+  target: "create" | "version";
+  fileName: string;
+  pdf: Uint8Array;
+  properties: DmsProperties;
+  repositoryId?: string;
+  parentId?: string;
+  objectId?: string;
+  expectedVersion?: string;
+};
+
+export type DmsStoreResult = { objectId: string; versionId?: string; href?: string; linked?: boolean };
+
+export class DmsConflictError extends Error {}
+
+export interface DmsAdapter {
+  readonly name: string;
+  getContext(headers: Headers, objectId: string, repositoryId?: string): Promise<DmsContext>;
+  getDocumentPdf(
+    headers: Headers,
+    objectId: string,
+    options: { repositoryId?: string; versionId?: string },
+  ): Promise<Uint8Array>;
+  store(headers: Headers, request: DmsStoreRequest): Promise<DmsStoreResult>;
+  findByUniqueTag(headers: Headers, renderId: string, repositoryId?: string): Promise<DmsStoreResult | undefined>;
+}
+
+type SchemaNode = Record<string, unknown>;
+type Mapping = { path: string[]; node: SchemaNode; read?: string; write?: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isScalar(value: unknown): value is Scalar {
+  return (
+    typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))
+  );
+}
+
+export function isDmsValue(value: unknown): value is DmsValue {
+  return isScalar(value) || (Array.isArray(value) && value.every(isScalar));
+}
+
+function directions(spec: unknown): { read?: string; write?: string } {
+  if (typeof spec === "string") return { read: spec, write: spec };
+  if (!isRecord(spec)) return {};
+  return {
+    read: typeof spec.read === "string" ? spec.read : undefined,
+    write: typeof spec.write === "string" ? spec.write : undefined,
+  };
+}
+
+function resolvePointer(root: SchemaNode, ref: string): unknown {
+  if (!ref.startsWith("#/")) return undefined;
+  return ref
+    .slice(2)
+    .split("/")
+    .map((token) => token.replaceAll("~1", "/").replaceAll("~0", "~"))
+    .reduce<unknown>((node, token) => (isRecord(node) ? node[token] : undefined), root);
+}
+
+function mappings(node: SchemaNode, root: SchemaNode, path: string[], refs: ReadonlySet<string>): Mapping[] {
+  const { $ref, ...siblings } = node;
+  if (typeof $ref === "string") {
+    const target = refs.has($ref) ? undefined : resolvePointer(root, $ref);
+    return isRecord(target) ? mappings({ ...target, ...siblings }, root, path, new Set(refs).add($ref)) : [];
+  }
+  const own =
+    path.length > 0 && "x-dms-property" in node ? [{ path, node, ...directions(node["x-dms-property"]) }] : [];
+  const properties = isRecord(node.properties) ? Object.entries(node.properties) : [];
+  return [
+    ...own,
+    ...properties.flatMap(([key, child]) => (isRecord(child) ? mappings(child, root, [...path, key], refs) : [])),
+  ];
+}
+
+function schemaMappings(schema: object): Mapping[] {
+  return isRecord(schema) ? mappings(schema, schema, [], new Set()) : [];
+}
+
+export function extractDmsProperties(schema: object, payload: unknown): DmsProperties {
+  const properties: DmsProperties = {};
+  for (const { path, write } of schemaMappings(schema)) {
+    const value = path.reduce<unknown>((node, key) => (isRecord(node) ? node[key] : undefined), payload);
+    if (write && isDmsValue(value)) properties[write] = value;
+  }
+  return properties;
+}
+
+function coerceScalar(value: unknown, node: SchemaNode): Scalar | undefined {
+  switch (node.type) {
+    case "string":
+      if (typeof value === "string") {
+        return node.format === "date" && /^\d{4}-\d{2}-\d{2}T/.test(value) ? value.slice(0, 10) : value;
+      }
+      return typeof value === "number" || typeof value === "boolean" ? String(value) : undefined;
+    case "number":
+    case "integer": {
+      const number =
+        typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
+      return Number.isFinite(number) && (node.type === "number" || Number.isInteger(number)) ? number : undefined;
+    }
+    case "boolean":
+      if (typeof value === "boolean") return value;
+      return value === "true" ? true : value === "false" ? false : undefined;
+    default:
+      return isScalar(value) ? value : undefined;
+  }
+}
+
+function coerce(value: unknown, node: SchemaNode): DmsValue | undefined {
+  if (node.type === "array") {
+    const items = isRecord(node.items) ? node.items : {};
+    const list = (Array.isArray(value) ? value : [value]).flatMap((item) => coerceScalar(item, items) ?? []);
+    return list.length > 0 ? list : undefined;
+  }
+  const scalar = coerceScalar(value, node);
+  return Array.isArray(node.enum) && !node.enum.includes(scalar) ? undefined : scalar;
+}
+
+export function prefillFromDms(schema: object, properties: Record<string, unknown>): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+  for (const { path, node, read } of schemaMappings(schema)) {
+    const value = read === undefined ? undefined : coerce(properties[read], node);
+    const key = path.at(-1);
+    if (value === undefined || key === undefined) continue;
+    const parent = path.slice(0, -1).reduce<Record<string, unknown>>((object, segment) => {
+      const child = object[segment];
+      if (isRecord(child)) return child;
+      const created: Record<string, unknown> = {};
+      object[segment] = created;
+      return created;
+    }, payload);
+    parent[key] = value;
+  }
+  return payload;
+}
