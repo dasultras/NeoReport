@@ -1,4 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { type APIRequestContext, expect, test } from "@playwright/test";
+import { createDatabase } from "../packages/shared/src/db";
+import { parseEnv } from "../packages/shared/src/env";
+import { invoice } from "./fixtures";
 import { paperlessToken, paperlessUrl } from "./paperless";
 import { capturePrMedia } from "./pr-media";
 
@@ -102,4 +106,56 @@ test("stores an invoice in Paperless-ngx, retries without duplicate and prefills
   await page.getByRole("button", { name: "Weiter" }).click();
   await expect(page.getByLabel("Rechnungsnummer")).toHaveValue(invoiceNumber);
   await expect(page.getByLabel("Kostenstelle")).toHaveValue("4711");
+});
+
+test("rejects unknown DMS objects, foreign renders and download retries, and opens the form on prefill failure", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
+
+  expect((await page.request.get("/api/v1/dms/objects/not-a-number/prefill?templateId=rechnung")).status()).toBe(404);
+  expect((await page.request.get("/api/v1/dms/objects/999999/envelope")).status()).toBe(404);
+
+  const download = await page.request.post("/api/v1/render", { data: { templateId: "rechnung", payload: invoice } });
+  expect(download.status()).toBe(200);
+  const downloadRenderId = download.headers()["x-render-id"];
+  expect(downloadRenderId).toBeTruthy();
+  const downloadRetry = await page.request.post("/api/v1/dms/store", {
+    data: { templateId: "rechnung", payload: invoice, renderId: downloadRenderId },
+  });
+  expect(downloadRetry.status()).toBe(404);
+
+  const db = createDatabase(parseEnv(process.env).DATABASE_URL);
+  const otherUserId = `e2e-other-${randomUUID()}`;
+  const otherRenderId = randomUUID();
+  await db.$client.query('INSERT INTO "user" (id, name, email, email_verified) VALUES ($1, $2, $3, true)', [
+    otherUserId,
+    "Bob Example",
+    `${otherUserId}@neoreport.local`,
+  ]);
+  await db.$client.query(
+    'INSERT INTO "render" (id, user_id, template_id, commit_sha, file_name, target, status, dms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+    [otherRenderId, otherUserId, "rechnung", "0".repeat(40), "rechnung.pdf", "create", "failed", "paperless"],
+  );
+  try {
+    expect((await page.request.get(`/api/v1/renders/${otherRenderId}`)).status()).toBe(404);
+    expect(
+      (
+        await page.request.post("/api/v1/dms/store", {
+          data: { templateId: "rechnung", payload: invoice, renderId: otherRenderId },
+        })
+      ).status(),
+    ).toBe(404);
+  } finally {
+    await db.$client.query('DELETE FROM "render" WHERE id = $1', [otherRenderId]);
+    await db.$client.query('DELETE FROM "user" WHERE id = $1', [otherUserId]);
+    await db.$client.end();
+  }
+
+  await page.goto("/vorlagen/rechnung?dmsObjectId=999999");
+  await expect(page.getByRole("heading", { level: 1, name: "Rechnung" })).toBeVisible();
+  await expect(page.getByText("Die Angaben aus dem DMS konnten nicht geladen werden.")).toBeVisible();
+  await expect(page.getByLabel("Firma oder Name")).toHaveValue("");
 });

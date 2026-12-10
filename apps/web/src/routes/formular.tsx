@@ -105,12 +105,14 @@ function TemplateForm({
   example,
   dms,
   prefill,
+  prefillFailed,
 }: {
   templateId: string;
   schema: RJSFSchema;
   example: unknown;
   dms: { adapter?: string };
   prefill?: { context: { objectId: string }; payload: FormData };
+  prefillFailed?: boolean;
 }) {
   const search = useSearch({ from: "/app/vorlagen/$templateId" });
   const navigate = useNavigate({ from: "/vorlagen/$templateId" });
@@ -140,6 +142,15 @@ function TemplateForm({
   // WHY: a retry under the same render id lets the DMS uniqueTag prevent a duplicate
   const retryRenderId = useRef<string | undefined>(undefined);
   const { adapter } = dms;
+
+  useEffect(() => {
+    if (!prefillFailed) return;
+    toast.add({
+      type: "error",
+      title: "Die Angaben aus dem DMS konnten nicht geladen werden.",
+      description: "Du kannst das Formular trotzdem leer ausfüllen.",
+    });
+  }, [prefillFailed]);
 
   useEffect(() => {
     if (!pendingFocus.current) return;

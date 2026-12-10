@@ -87,17 +87,19 @@ const formularRoute = createRoute({
     const dmsStatus = await dms.json();
     const prefill =
       dmsObjectId && dmsStatus.enabled
-        ? await api.api.v1.dms.objects[":objectId"].prefill.$get({
-            param: { objectId: dmsObjectId },
-            query: { templateId },
-          })
+        ? await api.api.v1.dms.objects[":objectId"].prefill
+            .$get({
+              param: { objectId: dmsObjectId },
+              query: { templateId },
+            })
+            .catch(() => undefined)
         : undefined;
-    if (prefill && !prefill.ok) throw new Error("Die Angaben aus dem DMS konnten nicht geladen werden.");
     return {
       schema: (await schema.json()) as RJSFSchema,
       example: example.ok ? ((await example.json()) as unknown) : undefined,
       dms: dmsStatus,
-      prefill: prefill ? await prefill.json() : undefined,
+      prefill: prefill?.ok ? await prefill.json() : undefined,
+      prefillFailed: Boolean(dmsObjectId && dmsStatus.enabled && !prefill?.ok),
     };
   },
   component: lazyRouteComponent(() => import("@/routes/formular"), "FormularPage"),

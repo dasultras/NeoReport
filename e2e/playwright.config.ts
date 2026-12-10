@@ -20,7 +20,7 @@ export default defineConfig({
   projects: [{ name: "chromium", use: devices["Desktop Chrome"] }],
   webServer: {
     command: [
-      "export PAPERLESS_TOKEN=$(bun e2e/paperless.ts)",
+      "PAPERLESS_TOKEN=$(bun e2e/paperless.ts) && export PAPERLESS_TOKEN",
       "bun run --cwd apps/web build",
       `bun e2e/templates.ts ${templateRepo}`,
       "bun --no-env-file apps/api/src/index.ts",

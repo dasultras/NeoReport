@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { DmsStoreRequest } from "@neoreport/shared/dms";
+import { DmsNotFoundError, type DmsStoreRequest } from "@neoreport/shared/dms";
 import { createPaperlessAdapter } from "./index";
 
 type Handler = (request: Request) => Response | Promise<Response>;
@@ -41,6 +41,7 @@ const storeRequest: DmsStoreRequest = {
     Kostenstelle: "4711",
     Hinweise: ["verzug", "aufbewahrung"],
     Zahlungsziel: 14,
+    Leistungsdatum: "2026-12-01",
   },
 };
 
@@ -59,9 +60,11 @@ describe("Paperless-ngx adapter", () => {
         page([{ id: 1, name: "Kostenstelle", data_type: "string" }]),
       "GET /api/custom_fields/?name__iexact=Hinweise": () => page([]),
       "GET /api/custom_fields/?name__iexact=Zahlungsziel": () => page([]),
+      "GET /api/custom_fields/?name__iexact=Leistungsdatum": () => page([]),
       "POST /api/custom_fields/": async (request) => {
         const body = (await request.json()) as Record<string, unknown>;
-        return json({ id: body.name === "Hinweise" ? 2 : 4, ...body }, 201);
+        const ids: Record<string, number> = { Hinweise: 2, Zahlungsziel: 4, Leistungsdatum: 6 };
+        return json({ id: ids[String(body.name)] ?? 99, ...body }, 201);
       },
       "POST /api/documents/post_document/": () => json("task-1"),
       "GET /api/tasks/?task_id=task-1": [
@@ -85,7 +88,8 @@ describe("Paperless-ngx adapter", () => {
     expect(created).toContainEqual(["/api/tags/", { name: `neoreport:${renderId}`, matching_algorithm: 0 }]);
     expect(created).toContainEqual(["/api/correspondents/", { name: "Hofmann Bau GmbH", matching_algorithm: 0 }]);
     expect(created).toContainEqual(["/api/custom_fields/", { name: "Hinweise", data_type: "string" }]);
-    expect(created).toContainEqual(["/api/custom_fields/", { name: "Zahlungsziel", data_type: "integer" }]);
+    expect(created).toContainEqual(["/api/custom_fields/", { name: "Zahlungsziel", data_type: "float" }]);
+    expect(created).toContainEqual(["/api/custom_fields/", { name: "Leistungsdatum", data_type: "date" }]);
 
     const upload = await requests.find((request) => request.url.endsWith("/post_document/"))!.formData();
     const document = upload.get("document");
@@ -96,7 +100,12 @@ describe("Paperless-ngx adapter", () => {
     expect(upload.get("created")).toBe("2026-12-10");
     expect(upload.get("correspondent")).toBe("3");
     expect(upload.getAll("tags")).toEqual(["7"]);
-    expect(JSON.parse(String(upload.get("custom_fields")))).toEqual({ 1: "4711", 2: "verzug, aufbewahrung", 4: 14 });
+    expect(JSON.parse(String(upload.get("custom_fields")))).toEqual({
+      1: "4711",
+      2: "verzug, aufbewahrung",
+      4: 14,
+      6: "2026-12-01",
+    });
   });
 
   test("returns the existing document instead of uploading a duplicate", async () => {
@@ -183,11 +192,11 @@ describe("Paperless-ngx adapter", () => {
     expect(new URL(requests[0]!.url).search).toBe("?original=true&version=43");
   });
 
-  test("fails on HTTP errors and object ids that are no Paperless document ids", async () => {
+  test("throws DmsNotFoundError on 404 responses and non-numeric Paperless document ids", async () => {
     const { requests, adapter } = fakePaperless({});
 
-    await expect(adapter.getContext(headers, "42")).rejects.toThrow("404");
-    await expect(adapter.getContext(headers, "../tags")).rejects.toThrow("Invalid Paperless-ngx document id");
+    await expect(adapter.getContext(headers, "42")).rejects.toBeInstanceOf(DmsNotFoundError);
+    await expect(adapter.getContext(headers, "../tags")).rejects.toBeInstanceOf(DmsNotFoundError);
     expect(requests).toHaveLength(1);
   });
 });

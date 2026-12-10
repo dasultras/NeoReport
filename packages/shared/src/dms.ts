@@ -18,9 +18,10 @@ export type DmsStoreRequest = {
   expectedVersion?: string;
 };
 
-export type DmsStoreResult = { objectId: string; versionId?: string; href?: string; linked?: boolean };
+export type DmsStoreResult = { objectId: string; versionId?: string; href?: string };
 
 export class DmsConflictError extends Error {}
+export class DmsNotFoundError extends Error {}
 
 export interface DmsAdapter {
   readonly name: string;

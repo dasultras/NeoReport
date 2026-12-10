@@ -1,4 +1,5 @@
 import {
+  DmsNotFoundError,
   isDmsValue,
   type DmsAdapter,
   type DmsProperties,
@@ -33,12 +34,14 @@ const pollAttempts = 240;
 
 function customFieldType(value: DmsValue): string {
   if (typeof value === "boolean") return "boolean";
-  if (typeof value === "number") return Number.isInteger(value) ? "integer" : "float";
+  // WHY: Paperless custom field data types are immutable after creation, so numbers must allow decimals
+  if (typeof value === "number") return "float";
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return "date";
   return "string";
 }
 
 function documentPath(objectId: string): string {
-  if (!/^\d+$/.test(objectId)) throw new Error(`Invalid Paperless-ngx document id: ${objectId}`);
+  if (!/^\d+$/.test(objectId)) throw new DmsNotFoundError(`Invalid Paperless-ngx document id: ${objectId}`);
   return `/api/documents/${objectId}/`;
 }
 
@@ -59,6 +62,9 @@ export function createPaperlessAdapter({
       ...init,
       headers: { Authorization: `Token ${token}`, Accept: "application/json; version=10", ...init.headers },
     });
+    if (response.status === 404) {
+      throw new DmsNotFoundError(`Paperless-ngx ${init.method ?? "GET"} ${path} returned 404`);
+    }
     if (!response.ok) {
       throw new Error(
         `Paperless-ngx ${init.method ?? "GET"} ${path} failed with ${response.status}: ${await response.text()}`,

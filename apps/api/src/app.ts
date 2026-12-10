@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { createPaperlessAdapter } from "@neoreport/adapter-paperless";
 import { render as renders, renderStatus, renderTarget } from "@neoreport/shared/db/schema";
-import { DmsConflictError, extractDmsProperties, prefillFromDms } from "@neoreport/shared/dms";
+import { DmsConflictError, DmsNotFoundError, extractDmsProperties, prefillFromDms } from "@neoreport/shared/dms";
 import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
 import { Scalar } from "@scalar/hono-api-reference";
@@ -64,7 +64,6 @@ const dmsStoredSchema = z.object({
   objectId: z.string(),
   versionId: z.string().optional(),
   href: z.string().optional(),
-  linked: z.boolean().optional(),
 });
 const objectParams = z.object({ objectId: z.string() });
 
@@ -191,7 +190,7 @@ const dmsPrefillRoute = createRoute({
     },
     401: { description: "No session" },
     404: {
-      description: "No DMS configured or unknown template",
+      description: "No DMS configured, unknown template or unknown DMS object",
       content: { "application/json": { schema: errorSchema } },
     },
     502: { description: "DMS request failed", content: { "application/json": { schema: errorSchema } } },
@@ -221,7 +220,10 @@ const dmsEnvelopeRoute = createRoute({
       },
     },
     401: { description: "No session" },
-    404: { description: "No DMS configured", content: { "application/json": { schema: errorSchema } } },
+    404: {
+      description: "No DMS configured or unknown DMS object",
+      content: { "application/json": { schema: errorSchema } },
+    },
     422: { description: "PDF without NeoReport envelope", content: { "application/json": { schema: errorSchema } } },
     502: { description: "DMS request failed", content: { "application/json": { schema: errorSchema } } },
   },
@@ -427,7 +429,7 @@ const routes = app
       const context = await dms.getContext(c.req.raw.headers, c.req.valid("param").objectId, repositoryId);
       return c.json({ context, payload: prefillFromDms(template.schema, context.properties) }, 200);
     } catch (error) {
-      return c.json({ error: errorMessage(error) }, 502);
+      return c.json({ error: errorMessage(error) }, error instanceof DmsNotFoundError ? 404 : 502);
     }
   })
   .openapi(dmsEnvelopeRoute, async (c) => {
@@ -437,7 +439,7 @@ const routes = app
     try {
       pdf = await dms.getDocumentPdf(c.req.raw.headers, c.req.valid("param").objectId, { repositoryId, versionId });
     } catch (error) {
-      return c.json({ error: errorMessage(error) }, 502);
+      return c.json({ error: errorMessage(error) }, error instanceof DmsNotFoundError ? 404 : 502);
     }
     const envelope = await extractEnvelope(pdf).catch(() => undefined);
     const manifest = envelope?.manifest;
@@ -468,7 +470,14 @@ const routes = app
       ? await database
           .select({ id: renders.id })
           .from(renders)
-          .where(and(eq(renders.id, renderId), eq(renders.userId, userId), eq(renders.templateId, templateId)))
+          .where(
+            and(
+              eq(renders.id, renderId),
+              eq(renders.userId, userId),
+              eq(renders.templateId, templateId),
+              eq(renders.dms, dms.name),
+            ),
+          )
       : await database
           .insert(renders)
           .values({
