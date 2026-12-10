@@ -9,6 +9,7 @@ import compilerWasm from "@myriaddreamin/typst-ts-web-compiler/wasm?url";
 import rendererWasm from "@myriaddreamin/typst-ts-renderer/wasm?url";
 import { findSchemaDefinition, type RJSFSchema } from "@rjsf/utils";
 import { api } from "@/lib/api";
+import { isRecord } from "@/lib/migrate";
 
 const repoRoot = "/api/v1/repo";
 
@@ -60,10 +61,6 @@ export async function renderPreview(templateId: string, payload: unknown): Promi
   });
   // WORKAROUND: typst.ts inlines an unescaped <script> meant for HTML embedding, which breaks the SVG as an image
   return svg.replace(/<script[\s\S]*?<\/script>/g, "");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 // WHY: templates read required fields unguarded, so the preview borrows them from example.json until they are filled
