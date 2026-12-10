@@ -5,6 +5,7 @@ COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
 COPY packages/shared/package.json ./packages/shared/
 
+FROM base AS build
 RUN bun install --frozen-lockfile
 COPY tsconfig.base.json ./
 COPY apps ./apps
