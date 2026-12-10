@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useMatchRoute } from "@tanstack/react-router";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -17,7 +17,14 @@ function Logo() {
   );
 }
 
+const navLink = buttonVariants({
+  variant: "ghost",
+  className: "aria-[current=page]:bg-secondary aria-[current=page]:text-primary",
+});
+
 export function AppHeader() {
+  const inVerwaltung = useMatchRoute()({ to: "/mock/verwaltung", fuzzy: true }) !== false;
+
   return (
     <header className="border-b bg-card">
       <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-6 py-2">
@@ -34,13 +41,14 @@ export function AppHeader() {
         >
           <Link
             to="/mock"
-            activeOptions={{ exact: false }}
-            className={buttonVariants({
-              variant: "ghost",
-              className: "data-[status=active]:bg-secondary data-[status=active]:text-primary",
-            })}
+            activeOptions={{ exact: true }}
+            aria-current={inVerwaltung ? undefined : "page"}
+            className={navLink}
           >
             Dokument erstellen
+          </Link>
+          <Link to="/mock/verwaltung" className={navLink}>
+            Verwaltung
           </Link>
         </nav>
         <div className="ml-auto flex items-center gap-3">
