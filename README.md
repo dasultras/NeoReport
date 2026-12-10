@@ -1,3 +1,31 @@
 # Orkunde
 
 > Mittelniederdeutsche/althochdeutsche Schreibweise für Urkunde
+
+## Entwicklung
+
+Voraussetzungen: Bun, Node.js ≥ 26 (Playwright) und Docker.
+
+```sh
+bun install
+bun run dev
+```
+
+`bun run dev` startet PostgreSQL und Dev-OIDC aus `compose.dev.yml`, danach API (`http://localhost:3000`) und Web-App (`http://localhost:5173`). Die Anmeldung per Single Sign-on meldet dich als **Alice** an. Die API-Doku liegt unter `/api/docs`.
+
+| Befehl             | Zweck                                                     |
+| ------------------ | --------------------------------------------------------- |
+| `bun run dev`      | startet `compose.dev.yml` und Web-Apps                    |
+| `bun run check`    | TypeScript, Oxlint ohne Warnungen, Oxfmt                  |
+| `bun run fix`      | Lint- und Format-Fixes                                    |
+| `bun run test`     | Unit-Tests                                                |
+| `bun run test:e2e` | Playwright-E2E; braucht die Dienste aus `compose.dev.yml` |
+| `bun run build`    | Produktions-Build der Web-App                             |
+
+## Betrieb
+
+`compose.yml` startet das Image aus der GitHub Container Registry mit PostgreSQL. `bun run init-env` erzeugt die `.env` aus `.env.example`, setzt zufällige Secrets und fragt fehlende Werte ab.
+
+## Lizenz
+
+[AGPL-3.0-or-later](LICENSE)
