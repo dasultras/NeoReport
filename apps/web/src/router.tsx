@@ -69,20 +69,35 @@ const startRoute = createRoute({
 const formularRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "vorlagen/$templateId",
-  validateSearch: (search: Record<string, unknown>): { schritt?: number; dokument?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { schritt?: number; dokument?: string; dmsObjectId?: string } => ({
     schritt: positiveInt(search.schritt),
     dokument: text(search.dokument),
+    // WHY: the default search parser turns numeric ids like ?dmsObjectId=42 into numbers
+    dmsObjectId: typeof search.dmsObjectId === "number" ? String(search.dmsObjectId) : text(search.dmsObjectId),
   }),
-  loader: async ({ params: { templateId } }) => {
-    const [schema, example] = await Promise.all([
+  loaderDeps: ({ search }) => ({ dmsObjectId: search.dmsObjectId }),
+  loader: async ({ params: { templateId }, deps: { dmsObjectId } }) => {
+    const [schema, example, dms] = await Promise.all([
       api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } }),
       fetch(`/api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`),
+      api.api.v1.dms.status.$get(),
     ]);
     if (schema.status === 404) return undefined;
-    if (!schema.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
+    if (!schema.ok || !dms.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
+    const dmsStatus = await dms.json();
+    const prefill =
+      dmsObjectId && dmsStatus.enabled
+        ? await api.api.v1.dms.objects[":objectId"].prefill.$get({
+            param: { objectId: dmsObjectId },
+            query: { templateId },
+          })
+        : undefined;
+    if (prefill && !prefill.ok) throw new Error("Die Angaben aus dem DMS konnten nicht geladen werden.");
     return {
       schema: (await schema.json()) as RJSFSchema,
       example: example.ok ? ((await example.json()) as unknown) : undefined,
+      dms: dmsStatus,
+      prefill: prefill ? await prefill.json() : undefined,
     };
   },
   component: lazyRouteComponent(() => import("@/routes/formular"), "FormularPage"),
