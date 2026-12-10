@@ -94,6 +94,12 @@ const fertigRoute = createRoute({
   component: lazyRouteComponent(() => import("@/routes/fertig"), "FertigPage"),
 });
 
+const importRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "import",
+  component: lazyRouteComponent(() => import("@/routes/import"), "ImportPage"),
+});
+
 const mockRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "mock",
@@ -164,7 +170,7 @@ const verwaltungZugaengeRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   anmeldenRoute,
-  appRoute.addChildren([startRoute, formularRoute, fertigRoute]),
+  appRoute.addChildren([startRoute, formularRoute, fertigRoute, importRoute]),
   mockRoute.addChildren([
     akteRoute,
     verwaltungRoute.addChildren([

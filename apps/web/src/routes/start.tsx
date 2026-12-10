@@ -1,5 +1,6 @@
 import { Link, useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
+import { handOverPdf, PdfDropzone } from "@/components/pdf-input";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -48,47 +49,57 @@ export function StartPage() {
           fertige Dokument.
         </p>
       </header>
-      <section aria-labelledby="vorlagen" className="flex flex-col gap-4">
-        <h2 id="vorlagen" className="sr-only">
-          Vorlagen
-        </h2>
-        <InputGroup className="h-11 max-w-xl">
-          <InputGroupAddon>
-            <Search />
-          </InputGroupAddon>
-          <InputGroupInput
-            type="search"
-            aria-label="Vorlagen durchsuchen"
-            placeholder="Vorlage suchen, z. B. Rechnung oder Brief"
-            value={q}
-            onChange={(event) => void navigate({ search: { q: event.target.value }, replace: true })}
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <section aria-labelledby="vorlagen" className="flex flex-col gap-4">
+          <h2 id="vorlagen" className="sr-only">
+            Vorlagen
+          </h2>
+          <InputGroup className="h-11">
+            <InputGroupAddon>
+              <Search />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              aria-label="Vorlagen durchsuchen"
+              placeholder="Vorlage suchen, z. B. Rechnung oder Brief"
+              value={q}
+              onChange={(event) => void navigate({ search: { q: event.target.value }, replace: true })}
+            />
+          </InputGroup>
+          <p aria-live="polite" className="text-sm text-muted-foreground">
+            {items.length} {items.length === 1 ? "Vorlage" : "Vorlagen"}
+          </p>
+          {items.length > 0 ? (
+            <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
+              {items.map((template) => (
+                <li key={template.id}>
+                  <TemplateCard template={template} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <Empty className="border border-dashed">
+              <EmptyHeader>
+                <EmptyTitle>Keine passende Vorlage</EmptyTitle>
+                <EmptyDescription>Für „{q}“ gibt es keine Vorlage. Prüfe die Schreibweise.</EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button variant="outline" onClick={() => void navigate({ search: {}, replace: true })}>
+                  Alle Vorlagen zeigen
+                </Button>
+              </EmptyContent>
+            </Empty>
+          )}
+        </section>
+        <aside>
+          <PdfDropzone
+            onPdf={(file) => {
+              handOverPdf(file);
+              void navigate({ to: "/import" });
+            }}
           />
-        </InputGroup>
-        <p aria-live="polite" className="text-sm text-muted-foreground">
-          {items.length} {items.length === 1 ? "Vorlage" : "Vorlagen"}
-        </p>
-        {items.length > 0 ? (
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
-            {items.map((template) => (
-              <li key={template.id}>
-                <TemplateCard template={template} />
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <Empty className="border border-dashed">
-            <EmptyHeader>
-              <EmptyTitle>Keine passende Vorlage</EmptyTitle>
-              <EmptyDescription>Für „{q}“ gibt es keine Vorlage. Prüfe die Schreibweise.</EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button variant="outline" onClick={() => void navigate({ search: {}, replace: true })}>
-                Alle Vorlagen zeigen
-              </Button>
-            </EmptyContent>
-          </Empty>
-        )}
-      </section>
+        </aside>
+      </div>
     </main>
   );
 }

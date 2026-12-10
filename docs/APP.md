@@ -40,7 +40,7 @@ Ein Wrapper des Servers bindet `templates/<id>/main.typ` per `include` ein und h
 
 - Verlustfreie Wiederherstellung in die Formular-UI ohne OCR oder Text-Scraping; das Payload wird immer in die **aktuelle** Template-Version geladen, das alte PDF bleibt unverändert im Archiv
 - Commit-SHA und Typst-Version im Manifest dienen nur der Nachvollziehbarkeit — historische Template-Stände werden nie neu kompiliert
-- Kompatible Schema-Änderungen (neue optionale Felder) brauchen keine Migration; inkompatible erhöhen die Schema-Version und migrieren deklarativ (`default`, `x-renamed-from`), Code-Migrationen nur bei echtem Bedarf
+- Kompatible Schema-Änderungen (neue optionale Felder) brauchen keine Migration; inkompatible migrieren beim Import deklarativ: `x-renamed-from` am neuen Feld übernimmt den Wert des alten Namens (alte Namen nie wiederverwenden), `default` füllt neue Pflichtfelder, Felder ohne Gegenstück im aktuellen Schema entfallen und die Import-Seite listet sie auf. Code-Migrationen nur bei echtem Bedarf
 - Felder mit `x-internal` dürfen nicht `required` sein, da sie im eingebetteten Payload fehlen
 - Eingelesene PDFs gelten als Fremdeingabe: Payload mit demselben Validator wie im Formular (`customizeValidator()`, draft-07) gegen das Schema prüfen, `templateId` gegen das Repo prüfen, Index-Werte nie ungeprüft übernehmen
 
