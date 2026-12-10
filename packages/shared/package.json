@@ -6,7 +6,8 @@
   "exports": {
     "./env": "./src/env.ts",
     "./db": "./src/db/index.ts",
-    "./db/schema": "./src/db/schema.ts"
+    "./db/schema": "./src/db/schema.ts",
+    "./envelope": "./src/envelope.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -16,6 +17,7 @@
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
+    "pdf-lib": "^1.17.1",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   },

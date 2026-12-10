@@ -1,8 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { Scalar } from "@scalar/hono-api-reference";
+import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
 import { auth } from "./auth";
+import { render, templateRepo, validatePayload } from "./templates";
 
 const webDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
 
@@ -29,6 +31,74 @@ const meRoute = createRoute({
   },
 });
 
+const errorSchema = z.object({ error: z.string() });
+
+const templatesRoute = createRoute({
+  method: "get",
+  path: "/api/v1/templates",
+  responses: {
+    200: {
+      description: "Template catalog of the cloned repository",
+      content: {
+        "application/json": {
+          schema: z.array(z.object({ id: z.string(), title: z.string(), description: z.string().optional() })),
+        },
+      },
+    },
+    401: { description: "No session" },
+  },
+});
+
+const schemaRoute = createRoute({
+  method: "get",
+  path: "/api/v1/templates/{templateId}/schema",
+  request: { params: z.object({ templateId: z.string() }) },
+  responses: {
+    200: {
+      description: "JSON Schema (draft-07) of the template payload",
+      content: { "application/json": { schema: z.record(z.string(), z.unknown()) } },
+    },
+    401: { description: "No session" },
+    404: { description: "Unknown template", content: { "application/json": { schema: errorSchema } } },
+  },
+});
+
+const renderRoute = createRoute({
+  method: "post",
+  path: "/api/v1/render",
+  // WHY: Typst receives the payload as one CLI argument, which Linux caps at 128 KiB
+  middleware: [bodyLimit({ maxSize: 100 * 1024 })] as const,
+  request: {
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: z.object({ templateId: z.string(), payload: z.record(z.string(), z.unknown()) }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "PDF/A-3b with payload.json, schema.json and manifest.json attached",
+      content: { "application/pdf": { schema: z.string().openapi({ format: "binary" }) } },
+    },
+    401: { description: "No session" },
+    404: { description: "Unknown template", content: { "application/json": { schema: errorSchema } } },
+    413: { description: "Request body larger than 100 KiB" },
+    422: {
+      description: "Payload does not match the template schema",
+      content: {
+        "application/json": {
+          schema: errorSchema.extend({
+            details: z.array(z.object({ property: z.string().optional(), message: z.string().optional() })),
+          }),
+        },
+      },
+    },
+  },
+});
+
 export const app = new OpenAPIHono<{ Variables: { user: typeof auth.$Infer.Session.user } }>();
 
 app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
@@ -44,6 +114,32 @@ const routes = app
   .openapi(meRoute, (c) => {
     const { name, email } = c.get("user");
     return c.json({ name, email }, 200);
+  })
+  .openapi(templatesRoute, (c) =>
+    c.json(
+      [...templateRepo().templates.values()]
+        .map(({ id, title, description }) => ({ id, title, description }))
+        .toSorted((a, b) => a.title.localeCompare(b.title, "de")),
+      200,
+    ),
+  )
+  .openapi(schemaRoute, (c) => {
+    const template = templateRepo().templates.get(c.req.valid("param").templateId);
+    if (!template) return c.json({ error: "Unknown template" }, 404);
+    return c.json(template.schema, 200);
+  })
+  .openapi(renderRoute, async (c) => {
+    const { templateId, payload } = c.req.valid("json");
+    const repo = templateRepo();
+    const template = repo.templates.get(templateId);
+    if (!template) return c.json({ error: "Unknown template" }, 404);
+    const details = validatePayload(template, payload);
+    if (details.length > 0) return c.json({ error: "Invalid payload", details }, 422);
+    const pdf = await render(repo, template, payload);
+    return c.body(pdf, 200, {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="${templateId}.pdf"`,
+    });
   });
 
 app.doc31("/api/openapi.json", { openapi: "3.1.0", info: { title: "NeoReport API", version: "1" } });

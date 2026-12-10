@@ -10,6 +10,8 @@ describe("environment", () => {
     expect(env.DATABASE_URL).toStartWith("postgres://");
     expect(env.BETTER_AUTH_SECRET).toBeUndefined();
     expect(env.OIDC_DISCOVERY_URL).toBe(`${env.OIDC_ISSUER}/.well-known/openid-configuration`);
+    expect(env.GIT_REPO_URL).toBe("https://github.com/dasultras/NeoReport-Vorlagen.git");
+    expect(env.GIT_BRANCH).toBe("main");
   });
 
   test("derives the discovery URL from an issuer with trailing slash", () => {
@@ -38,6 +40,8 @@ describe("environment", () => {
     { BETTER_AUTH_URL: "file:///tmp/app" },
     { OIDC_ISSUER: "ftp://login.example.com" },
     { OIDC_CLIENT_ID: "" },
+    { GIT_REPO_URL: "" },
+    { GIT_BRANCH: "" },
   ])("rejects invalid configuration: %j", (source) => {
     expect(() => parseEnv(source)).toThrow();
   });
