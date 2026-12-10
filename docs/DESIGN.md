@@ -1,23 +1,33 @@
 ---
 version: alpha
 name: NeoReport
-description: Klar geführt, modern, clean, funktional (Sovereign Velvet).
+description: Klar geführt, modern, technisch; Hell- und Dunkelmodus mit Electric Violet (Polycure-Palette).
 colors:
-  # Sovereign Velvet: Midnight Plum als strukturgebendes Primary,
-  # Bordeaux-Berry (#6B143C) als nobler Akzent auf warmem Alabaster-Hintergrund (#FAF8FB)
-  # shadcn-Konvention, damit sie 1:1 den CSS-Variablen entsprechen.
-  primary: "#220B1E"
+  # Polycure-Palette: Electric Violet auf Zinc-Neutraltönen.
+  # shadcn-Konvention, damit sie 1:1 den CSS-Variablen entsprechen; Werte für den hellen Modus.
+  primary: "#7C3AED"
   primary-foreground: "#FFFFFF"
-  accent: "#6B143C"
-  accent-foreground: "#FFFFFF"
-  accent-subtle: "#F7E8EF"
-  accent-subtle-foreground: "#6B143C"
-  background: "#FAF8FB"
-  foreground: "#220B1E"
-  muted-foreground: "#70536A"
+  background: "#FFFFFF"
+  foreground: "#18181B"
   card: "#FFFFFF"
-  border: "#EBDBE5"
-  destructive: "#D64545"
+  secondary: "#F2F2F4"
+  muted-foreground: "#55555E"
+  border: "#00000017"
+  input: "#8E8E97"
+  ring: "#7C3AED"
+  destructive: "#BE123C"
+colors-dark:
+  primary: "#7C3AED"
+  primary-foreground: "#FFFFFF"
+  background: "#161618"
+  foreground: "#F4F4F5"
+  card: "#1E1E21"
+  secondary: "#26262A"
+  muted-foreground: "#A8A8B1"
+  border: "#FFFFFF14"
+  input: "#6B6B74"
+  ring: "#8B5CF6"
+  destructive: "#FDA4AF"
 typography:
   font-family-sans: '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif'
   font-family-mono: '"JetBrains Mono", "SF Mono", Menlo, monospace'
@@ -76,7 +86,7 @@ components:
     rounded: "{rounded.full}"
     padding: "{spacing.sm}"
   tab-item-active:
-    textColor: "{colors.accent}"
+    textColor: "{colors.primary}"
     typography: "{typography.label-sm}"
   tab-item-inactive:
     textColor: "{colors.muted-foreground}"
@@ -87,9 +97,18 @@ components:
 
 Ziel: klar geführt, modern, clean, funktional
 
-- Kein Dark Mode, Professional Look vom Light Mode
+- Hell- und Dunkelmodus: Standard folgt dem System, der Toggle oben rechts wählt System, Hell oder Dunkel (gespeichert im Browser)
 - Zielgruppe sind Leute die ein wenig Tech-affiner sind, ist aber für jeden gedacht
 - Soll spielerisch, aber professionell und modern wirken
+
+# Farben
+
+Palette aus Polycure: Electric Violet (`#8B5CF6`) als Markenakzent auf Zinc-Neutraltönen.
+
+- `primary` ist in beiden Modi `#7C3AED`: Weiß auf `#8B5CF6` erreicht nur 4,2:1, auf `#7C3AED` 5,7:1.
+- `#8B5CF6` bleibt Fokusring (`ring`) im Dunkelmodus.
+- `secondary`, `muted` und `accent` teilen sich eine Fläche (`secondary`); `accent` ist nach shadcn-Konvention die Hover-Fläche, nicht die Markenfarbe.
+- `input` nutzt die `subtle`-Grautöne aus Polycure, damit Eingaberahmen 3:1 Kontrast erreichen.
 
 # Brand & Logo
 

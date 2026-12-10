@@ -4,8 +4,17 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-/* WHY: docs/DESIGN.md has no dark mode; shadcn dark: utilities only apply under .dark, which is never set */
-@custom-variant dark (&:is(.dark *));
+/* WHY: data-theme holds an explicit choice; without it the system preference applies */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme]), :root:not([data-theme]) *) {
+      @slot;
+    }
+  }
+}
 
 @theme inline {
   --font-sans: "Plus Jakarta Sans Variable", system-ui, -apple-system, sans-serif;
@@ -26,8 +35,6 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
-  --color-accent-subtle: var(--accent-subtle);
-  --color-accent-subtle-foreground: var(--accent-subtle-foreground);
   --color-destructive: var(--destructive);
   --color-border: var(--border);
   --color-input: var(--input);
@@ -43,37 +50,39 @@
 }
 
 :root {
-  --background: #faf8fb;
-  --foreground: #220b1e;
-  --card: #ffffff;
-  --card-foreground: #220b1e;
-  --popover: #ffffff;
-  --popover-foreground: #220b1e;
-  --primary: #220b1e;
+  color-scheme: light dark;
+  --background: light-dark(#ffffff, #161618);
+  --foreground: light-dark(#18181b, #f4f4f5);
+  --card: light-dark(#ffffff, #1e1e21);
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary: #7c3aed;
   --primary-foreground: #ffffff;
-  --accent: #6b143c;
-  --accent-foreground: #ffffff;
-  --accent-subtle: #f7e8ef;
-  --accent-subtle-foreground: #6b143c;
-  --muted-foreground: #70536a;
-  --border: #ebdbe5;
-  --destructive: #d64545;
+  --secondary: light-dark(#f2f2f4, #26262a);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: light-dark(#55555e, #a8a8b1);
+  --accent: var(--secondary);
+  --accent-foreground: var(--foreground);
+  --destructive: light-dark(#be123c, #fda4af);
+  --border: light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.08));
+  --input: light-dark(#8e8e97, #6b6b74);
+  --ring: light-dark(#7c3aed, #8b5cf6);
   --radius: 0.75rem;
+}
 
-  --secondary: #f3ecf1;
-  --secondary-foreground: #220b1e;
-  --muted: #f3ecf1;
-  --input: #9c8296;
-  --ring: #6b143c;
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
-  }
-
-  html {
-    color-scheme: light;
   }
 
   body {
