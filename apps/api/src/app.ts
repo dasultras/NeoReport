@@ -6,10 +6,12 @@ import { Scalar } from "@scalar/hono-api-reference";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
 import { auth } from "./auth";
+import { mcpRoute } from "./mcp";
 import { loadTemplateRepo, render, templateRepo, validatePayload } from "./templates";
 import { verifyWebhook } from "./webhook";
 
 const env = parseEnv(process.env);
+const mcp = mcpRoute(env);
 const webDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
 
 const healthRoute = createRoute({
@@ -139,6 +141,8 @@ const webhookRoute = createRoute({
 export const app = new OpenAPIHono<{ Variables: { user: typeof auth.$Infer.Session.user } }>();
 
 app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
+app.on(["GET", "HEAD"], "/.well-known/*", (c) => auth.handler(c.req.raw));
+app.all("/api/mcp", (c) => mcp(c.req.raw));
 app.use("/api/v1/*", async (c, next) => {
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
   if (!session) return c.json({ error: "Unauthorized" }, 401);

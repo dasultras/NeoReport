@@ -20,6 +20,7 @@ const envSchema = z
     GIT_SSH_KEY_FILE: z.string().min(1).optional(),
     GIT_SSH_KNOWN_HOSTS_FILE: z.string().min(1).optional(),
     GIT_WEBHOOK_SECRET: z.string().min(16).optional(),
+    GIT_MCP_PUSH_URL: z.string().min(1).optional(),
   })
   .transform((env) => ({
     ...env,

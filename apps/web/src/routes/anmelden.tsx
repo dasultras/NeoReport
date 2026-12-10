@@ -8,7 +8,13 @@ export function AnmeldenPage() {
   const [failed, setFailed] = useState(false);
 
   async function signIn() {
-    const { error } = await authClient.signIn.social({ provider: "oidc", callbackURL: "/" });
+    const search = new URLSearchParams(window.location.search);
+    const { error } = await authClient.signIn.social({
+      provider: "oidc",
+      callbackURL: "/",
+      // WHY: Better Auth resumes a pending MCP authorization after sign-in when it gets the signed query back
+      ...(search.has("sig") && { oauth_query: search.toString() }),
+    });
     setFailed(Boolean(error));
   }
 

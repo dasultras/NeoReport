@@ -1,4 +1,5 @@
-import { chmod, copyFile, mkdir, rm } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Environment } from "@neoreport/shared/env";
 import { findSchemaDefinition, type RJSFSchema } from "@rjsf/utils";
@@ -42,23 +43,35 @@ export function loadTemplateRepo(env: Environment, baseDir: string): Promise<Tem
 
 async function cloneTemplateRepo(env: Environment, baseDir: string): Promise<TemplateRepo> {
   const dir = join(baseDir, crypto.randomUUID());
-  await $`git clone --quiet --depth 1 --branch ${env.GIT_BRANCH} ${env.GIT_REPO_URL} ${dir}`.env({
+  await $`git clone --quiet --depth 1 --branch ${env.GIT_BRANCH} ${env.GIT_REPO_URL} ${dir}`.env(
+    await gitEnv(env, baseDir),
+  );
+
+  const previous = loaded;
+  loaded = await scanTemplateRepo(dir);
+  // WHY: renders still running on the previous clone end within their 30 s timeout
+  if (previous) setTimeout(() => void rm(previous.dir, { recursive: true, force: true }), 60_000).unref();
+  return loaded;
+}
+
+export async function gitEnv(env: Environment, baseDir: string): Promise<Record<string, string | undefined>> {
+  return {
     ...process.env,
     GIT_TERMINAL_PROMPT: "0",
     ...(env.GIT_SSH_KEY_FILE && {
       GIT_SSH_COMMAND: await sshCommand(env.GIT_SSH_KEY_FILE, env.GIT_SSH_KNOWN_HOSTS_FILE, baseDir),
     }),
-  });
+  };
+}
 
+export async function scanTemplateRepo(dir: string): Promise<TemplateRepo> {
   const templates = new Map<string, Template>();
   for await (const path of new Bun.Glob("templates/*/schema.json").scan(dir)) {
     const id = path.split("/")[1]!;
     const schema: RJSFSchema = await Bun.file(join(dir, path)).json();
     templates.set(id, { id, title: schema.title ?? id, description: schema.description, schema });
   }
-
-  const previous = loaded;
-  loaded = {
+  return {
     dir,
     commitSha: (await $`git -C ${dir} rev-parse HEAD`.text()).trim(),
     typstVersion: (await $`typst --version`.text()).split(" ")[1]!,
@@ -67,9 +80,6 @@ async function cloneTemplateRepo(env: Environment, baseDir: string): Promise<Tem
       (await $`git -C ${dir} ls-files -z`.text()).split("\0").filter((path) => path && !/(^|\/)\./.test(path)),
     ),
   };
-  // WHY: renders still running on the previous clone end within their 30 s timeout
-  if (previous) setTimeout(() => void rm(previous.dir, { recursive: true, force: true }), 60_000).unref();
-  return loaded;
 }
 
 async function sshCommand(keyFile: string, knownHostsFile: string | undefined, baseDir: string): Promise<string> {
@@ -108,7 +118,13 @@ function withoutInternal(value: unknown, schema: RJSFSchema, root: RJSFSchema): 
   );
 }
 
-export async function render(repo: TemplateRepo, template: Template, payload: unknown): Promise<ArrayBuffer> {
+async function compile(
+  repo: TemplateRepo,
+  template: Template,
+  payload: unknown,
+  format: string[],
+  output: string,
+): Promise<ArrayBuffer> {
   const manifest = { templateId: template.id, commitSha: repo.commitSha, typstVersion: repo.typstVersion };
   const typst = Bun.spawn(
     [
@@ -122,8 +138,7 @@ export async function render(repo: TemplateRepo, template: Template, payload: un
       join(repo.dir, "fonts"),
       "--ignore-system-fonts",
       "--ignore-embedded-fonts",
-      "--pdf-standard",
-      "a-3b",
+      ...format,
       "--input",
       `template=${template.id}`,
       "--input",
@@ -131,15 +146,31 @@ export async function render(repo: TemplateRepo, template: Template, payload: un
       "--input",
       `manifest=${JSON.stringify(manifest)}`,
       "-",
-      "-",
+      output,
     ],
     { stdin: new TextEncoder().encode(envelope), stdout: "pipe", stderr: "pipe", timeout: 30_000 },
   );
-  const [pdf, errors, exitCode] = await Promise.all([
+  const [stdout, errors, exitCode] = await Promise.all([
     new Response(typst.stdout).arrayBuffer(),
     new Response(typst.stderr).text(),
     typst.exited,
   ]);
   if (exitCode !== 0) throw new Error(`typst compile failed for ${template.id}: ${errors}`);
-  return pdf;
+  return stdout;
+}
+
+export function render(repo: TemplateRepo, template: Template, payload: unknown): Promise<ArrayBuffer> {
+  return compile(repo, template, payload, ["--pdf-standard", "a-3b"], "-");
+}
+
+export async function preview(repo: TemplateRepo, template: Template, payload: unknown): Promise<string[]> {
+  const dir = await mkdtemp(join(tmpdir(), "neoreport-preview-"));
+  try {
+    // WHY: Typst writes multi-page SVG only to files, one per page
+    await compile(repo, template, payload, ["--format", "svg"], join(dir, "{0p}.svg"));
+    const pages = (await readdir(dir)).toSorted();
+    return await Promise.all(pages.map((page) => Bun.file(join(dir, page)).text()));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
