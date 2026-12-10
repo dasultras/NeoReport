@@ -1,9 +1,10 @@
-import { Link, useMatchRoute } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
+import { LogOut } from "lucide-react";
+import { use } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
-import { buttonVariants } from "@/components/ui/button";
-import { currentUser, tenant } from "@/mock/data";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { authClient, me } from "@/lib/api";
 
 function Logo() {
   return (
@@ -22,44 +23,54 @@ const navLink = buttonVariants({
   className: "aria-[current=page]:bg-secondary aria-[current=page]:text-primary",
 });
 
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+}
+
+async function signOut() {
+  await authClient.signOut();
+  location.assign("/anmelden");
+}
+
 export function AppHeader() {
-  const inVerwaltung = useMatchRoute()({ to: "/mock/verwaltung", fuzzy: true }) !== false;
+  const user = use(me);
 
   return (
     <header className="border-b bg-card">
       <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-6 py-2">
-        <Link to="/mock" aria-label="NeoReport, zur Startseite" className="flex items-center gap-2.5 rounded-lg">
+        <Link to="/" aria-label="NeoReport, zur Startseite" className="flex items-center gap-2.5 rounded-lg">
           <Logo />
           <span className="text-lg leading-none font-extrabold tracking-[-0.03em]">NeoReport</span>
         </Link>
-        <Badge variant="secondary" className="hidden sm:inline-flex">
-          {tenant}
-        </Badge>
         <nav
           aria-label="Hauptnavigation"
           className="order-last flex basis-full flex-wrap gap-1 sm:order-none sm:flex-1 sm:basis-auto"
         >
-          <Link
-            to="/mock"
-            activeOptions={{ exact: true }}
-            aria-current={inVerwaltung ? undefined : "page"}
-            className={navLink}
-          >
+          <Link to="/" activeOptions={{ exact: true }} className={navLink}>
             Dokument erstellen
-          </Link>
-          <Link to="/mock/verwaltung" className={navLink}>
-            Verwaltung
           </Link>
         </nav>
         <div className="ml-auto flex items-center gap-3">
           <ThemeToggle />
-          <Avatar>
-            <AvatarFallback>{currentUser.initials}</AvatarFallback>
-          </Avatar>
-          <span className="hidden flex-col text-sm leading-tight sm:flex">
-            <span className="font-semibold">{currentUser.name}</span>
-            <span className="text-muted-foreground">{currentUser.department}</span>
-          </span>
+          {user ? (
+            <>
+              <Avatar>
+                <AvatarFallback>{initials(user.name)}</AvatarFallback>
+              </Avatar>
+              <span className="hidden flex-col text-sm leading-tight sm:flex">
+                <span className="font-semibold">{user.name}</span>
+                <span className="text-muted-foreground">{user.email}</span>
+              </span>
+              <Button variant="ghost" size="icon" aria-label="Abmelden" title="Abmelden" onClick={signOut}>
+                <LogOut />
+              </Button>
+            </>
+          ) : null}
         </div>
       </div>
     </header>

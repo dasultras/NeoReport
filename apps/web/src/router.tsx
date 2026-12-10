@@ -6,8 +6,9 @@ import {
   Outlet,
   redirect,
 } from "@tanstack/react-router";
+import type { RJSFSchema } from "@rjsf/utils";
 import { AppHeader } from "@/components/app-header";
-import { categories, type CategoryId } from "@/mock/data";
+import { api, me } from "@/lib/api";
 import {
   actionKinds,
   channels,
@@ -28,16 +29,69 @@ function positiveInt(value: unknown): number | undefined {
   return Number.isInteger(number) && number >= 1 ? number : undefined;
 }
 
-function category(value: unknown): CategoryId | undefined {
-  return categories.find((entry) => entry.id === value)?.id;
-}
-
 const rootRoute = createRootRoute();
 
-const indexRoute = createRoute({
+const anmeldenRoute = createRoute({
   getParentRoute: () => rootRoute,
+  path: "anmelden",
+  beforeLoad: async () => {
+    if (await me) throw redirect({ to: "/", replace: true });
+  },
+  component: lazyRouteComponent(() => import("@/routes/anmelden"), "AnmeldenPage"),
+});
+
+const appRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: "app",
+  beforeLoad: async () => {
+    if (!(await me)) throw redirect({ to: "/anmelden", replace: true });
+  },
+  component: () => (
+    <>
+      <AppHeader />
+      <Outlet />
+    </>
+  ),
+});
+
+const startRoute = createRoute({
+  getParentRoute: () => appRoute,
   path: "/",
-  component: lazyRouteComponent(() => import("@/app"), "App"),
+  validateSearch: (search: Record<string, unknown>): { q?: string } => ({ q: text(search.q) }),
+  loader: async () => {
+    const response = await api.api.v1.templates.$get();
+    if (!response.ok) throw new Error("Die Vorlagen konnten nicht geladen werden.");
+    return response.json();
+  },
+  component: lazyRouteComponent(() => import("@/routes/start"), "StartPage"),
+});
+
+const formularRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "vorlagen/$templateId",
+  validateSearch: (search: Record<string, unknown>): { schritt?: number; dokument?: string } => ({
+    schritt: positiveInt(search.schritt),
+    dokument: text(search.dokument),
+  }),
+  loader: async ({ params: { templateId } }) => {
+    const [schema, example] = await Promise.all([
+      api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } }),
+      fetch(`/api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`),
+    ]);
+    if (schema.status === 404) return undefined;
+    if (!schema.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
+    return {
+      schema: (await schema.json()) as RJSFSchema,
+      example: example.ok ? ((await example.json()) as unknown) : undefined,
+    };
+  },
+  component: lazyRouteComponent(() => import("@/routes/formular"), "FormularPage"),
+});
+
+const fertigRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "fertig/$documentId",
+  component: lazyRouteComponent(() => import("@/routes/fertig"), "FertigPage"),
 });
 
 const mockRoute = createRoute({
@@ -51,47 +105,10 @@ const mockRoute = createRoute({
   ),
 });
 
-const startRoute = createRoute({
-  getParentRoute: () => mockRoute,
-  path: "/",
-  validateSearch: (search: Record<string, unknown>): { q?: string; kategorie?: CategoryId } => ({
-    q: text(search.q),
-    kategorie: category(search.kategorie),
-  }),
-  component: lazyRouteComponent(() => import("@/routes/start"), "StartPage"),
-});
-
 const akteRoute = createRoute({
   getParentRoute: () => mockRoute,
   path: "akte/$akteId",
   component: lazyRouteComponent(() => import("@/routes/akte"), "AktePage"),
-});
-
-const formularRoute = createRoute({
-  getParentRoute: () => mockRoute,
-  path: "vorlagen/$templateId",
-  validateSearch: (
-    search: Record<string, unknown>,
-  ): { schritt?: number; akte?: string; dokument?: string; import?: string } => ({
-    schritt: positiveInt(search.schritt),
-    akte: text(search.akte),
-    dokument: text(search.dokument),
-    import: text(search.import),
-  }),
-  component: lazyRouteComponent(() => import("@/routes/formular"), "FormularPage"),
-});
-
-const fertigRoute = createRoute({
-  getParentRoute: () => mockRoute,
-  path: "fertig/$documentId",
-  component: lazyRouteComponent(() => import("@/routes/fertig"), "FertigPage"),
-});
-
-const importRoute = createRoute({
-  getParentRoute: () => mockRoute,
-  path: "import",
-  validateSearch: (search: Record<string, unknown>): { datei?: string } => ({ datei: text(search.datei) }),
-  component: lazyRouteComponent(() => import("@/routes/import"), "ImportPage"),
 });
 
 const verwaltungRoute = createRoute({
@@ -146,13 +163,10 @@ const verwaltungZugaengeRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  indexRoute,
+  anmeldenRoute,
+  appRoute.addChildren([startRoute, formularRoute, fertigRoute]),
   mockRoute.addChildren([
-    startRoute,
     akteRoute,
-    formularRoute,
-    fertigRoute,
-    importRoute,
     verwaltungRoute.addChildren([
       verwaltungIndexRoute,
       verwaltungVorlagenRoute,

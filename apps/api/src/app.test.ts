@@ -14,6 +14,8 @@ describe("HTTP API", () => {
     ["GET", "/api/v1/templates"],
     ["GET", "/api/v1/templates/rechnung/schema"],
     ["POST", "/api/v1/render"],
+    ["GET", "/api/v1/fonts"],
+    ["GET", "/api/v1/repo/templates/rechnung/main.typ"],
   ])("%s %s requires a session", async (method, path) => {
     expect((await app.request(path, { method })).status).toBe(401);
   });
@@ -29,6 +31,7 @@ describe("HTTP API", () => {
         "/api/v1/templates": expect.any(Object),
         "/api/v1/templates/{templateId}/schema": expect.any(Object),
         "/api/v1/render": expect.any(Object),
+        "/api/v1/fonts": expect.any(Object),
         "/api/webhooks/git": expect.any(Object),
       },
     });

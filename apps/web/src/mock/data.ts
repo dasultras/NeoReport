@@ -1,6 +1,6 @@
 export type CategoryId = "bescheid" | "schreiben" | "vertrag" | "vermerk";
 
-export const categories: { id: CategoryId; label: string; swatch: string }[] = [
+const categories: { id: CategoryId; label: string; swatch: string }[] = [
   { id: "bescheid", label: "Bescheide", swatch: "bg-category-1" },
   { id: "schreiben", label: "Schreiben", swatch: "bg-category-2" },
   { id: "vertrag", label: "Verträge", swatch: "bg-category-3" },
@@ -132,49 +132,6 @@ export const templates: Template[] = [
   },
 ];
 
-export function findTemplate(id: string): Template | undefined {
-  return templates.find((template) => template.id === id);
-}
-
-export type RecentDocument = {
-  templateId: string;
-  recipient: string;
-  aktenzeichen: string;
-  createdAt: string;
-  fileName: string;
-};
-
-export const recentDocuments: RecentDocument[] = [
-  {
-    templateId: "gebuehrenbescheid",
-    recipient: "Jonas Petersen",
-    aktenzeichen: "63-GB-2026-1182",
-    createdAt: daysAgo(0, 7),
-    fileName: "Gebuehrenbescheid_63-GB-2026-1182.pdf",
-  },
-  {
-    templateId: "anhoerung",
-    recipient: "Hofmann Bau GmbH",
-    aktenzeichen: "63-BV-2026-0391",
-    createdAt: daysAgo(1, 15),
-    fileName: "Anhoerung_63-BV-2026-0391.pdf",
-  },
-  {
-    templateId: "baugenehmigung",
-    recipient: "Derya Yilmaz",
-    aktenzeichen: "63-BV-2025-0981",
-    createdAt: daysAgo(6, 11),
-    fileName: "Baugenehmigung_63-BV-2025-0981.pdf",
-  },
-  {
-    templateId: "nachforderung",
-    recipient: "Familie Brandt",
-    aktenzeichen: "63-BV-2026-0402",
-    createdAt: daysAgo(8, 14),
-    fileName: "Nachforderung_63-BV-2026-0402.pdf",
-  },
-];
-
 export type Akte = {
   id: string;
   title: string;
@@ -186,7 +143,7 @@ export type Akte = {
   missingHint: string;
 };
 
-export const akten: Akte[] = [
+const akten: Akte[] = [
   {
     id: "bauantrag-petersen",
     title: "Bauantrag Petersen",
@@ -213,5 +170,4 @@ export function templatesFor(akte: Akte): Template[] {
   return templates.filter((template) => template.offeredFor === "alle" || template.offeredFor.includes(akte.kategorie));
 }
 
-export const tenant = "Stadt Musterstadt";
 export const currentUser = { name: "Mara Krüger", initials: "MK", department: "Bauordnungsamt" };
