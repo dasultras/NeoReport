@@ -6,7 +6,13 @@ import { customizeValidator } from "@rjsf/validator-ajv8";
 import { $ } from "bun";
 
 export type Template = { id: string; title: string; description?: string; schema: RJSFSchema };
-export type TemplateRepo = { dir: string; commitSha: string; typstVersion: string; templates: Map<string, Template> };
+export type TemplateRepo = {
+  dir: string;
+  commitSha: string;
+  typstVersion: string;
+  templates: Map<string, Template>;
+  files: Set<string>;
+};
 
 const validator = customizeValidator();
 
@@ -57,6 +63,9 @@ async function cloneTemplateRepo(env: Environment, baseDir: string): Promise<Tem
     commitSha: (await $`git -C ${dir} rev-parse HEAD`.text()).trim(),
     typstVersion: (await $`typst --version`.text()).split(" ")[1]!,
     templates,
+    files: new Set(
+      (await $`git -C ${dir} ls-files -z`.text()).split("\0").filter((path) => path && !/(^|\/)\./.test(path)),
+    ),
   };
   // WHY: renders still running on the previous clone end within their 30 s timeout
   if (previous) setTimeout(() => void rm(previous.dir, { recursive: true, force: true }), 60_000).unref();

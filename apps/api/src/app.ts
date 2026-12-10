@@ -1,4 +1,4 @@
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { parseEnv } from "@neoreport/shared/env";
@@ -103,6 +103,18 @@ const renderRoute = createRoute({
   },
 });
 
+const fontsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/fonts",
+  responses: {
+    200: {
+      description: "Font files of the template repository, served under /api/v1/repo/{path}",
+      content: { "application/json": { schema: z.array(z.string()) } },
+    },
+    401: { description: "No session" },
+  },
+});
+
 const webhookRoute = createRoute({
   method: "post",
   path: "/api/webhooks/git",
@@ -161,6 +173,12 @@ const routes = app
     if (!template) return c.json({ error: "Unknown template" }, 404);
     return c.json(template.schema, 200);
   })
+  .openapi(fontsRoute, (c) =>
+    c.json(
+      [...templateRepo().files].filter((path) => path.startsWith("fonts/") && /\.(otf|ttf|ttc)$/i.test(path)),
+      200,
+    ),
+  )
   .openapi(renderRoute, async (c) => {
     const { templateId, payload } = c.req.valid("json");
     const repo = templateRepo();
@@ -175,9 +193,25 @@ const routes = app
     });
   });
 
+// WHY: OpenAPI path parameters cannot span slashes, so the raw file route stays undocumented
+app.get("/api/v1/repo/*", (c) => {
+  const repo = templateRepo();
+  const path = decodeURIComponent(c.req.path.slice("/api/v1/repo/".length));
+  if (!repo.files.has(path)) return c.json({ error: "Not found" }, 404);
+  return new Response(Bun.file(join(repo.dir, path)));
+});
+
 app.doc31("/api/openapi.json", { openapi: "3.1.0", info: { title: "NeoReport API", version: "1" } });
 app.get("/api/docs", Scalar({ url: "/api/openapi.json" }));
 app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
+app.use(
+  "/assets/*",
+  serveStatic({
+    root: webDist,
+    // WHY: Vite fingerprints asset names, and the browser Typst compiler alone is 28 MB
+    onFound: (_, c) => c.header("Cache-Control", "public, max-age=31536000, immutable"),
+  }),
+);
 app.use(serveStatic({ root: webDist }));
 app.get("*", serveStatic({ root: webDist, path: "index.html" }));
 

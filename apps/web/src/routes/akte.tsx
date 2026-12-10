@@ -34,7 +34,7 @@ export function AktePage() {
             <EmptyDescription>Starte das Dokument noch einmal aus der Akte in d.velop.</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Link to="/mock" className={buttonVariants({ variant: "outline" })}>
+            <Link to="/" className={buttonVariants({ variant: "outline" })}>
               Zur Startseite
             </Link>
           </EmptyContent>
@@ -98,9 +98,8 @@ export function AktePage() {
             {selected ? (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <Link
-                  to="/mock/vorlagen/$templateId"
+                  to="/vorlagen/$templateId"
                   params={{ templateId: selected.id }}
-                  search={{ akte: akte.id }}
                   className={buttonVariants({ size: "lg" })}
                 >
                   Weiter mit {selected.name}
