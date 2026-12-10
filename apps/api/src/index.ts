@@ -1,5 +1,5 @@
-import { migrateDatabase } from "@orkunde/shared/db";
-import { parseEnv } from "@orkunde/shared/env";
+import { migrateDatabase } from "@neoreport/shared/db";
+import { parseEnv } from "@neoreport/shared/env";
 import { PgBoss } from "pg-boss";
 import { app } from "./app";
 import { database } from "./db";

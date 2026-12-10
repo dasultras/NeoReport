@@ -1,4 +1,4 @@
-import type { App as Api } from "@orkunde/api";
+import type { App as Api } from "@neoreport/api";
 import { createAuthClient } from "better-auth/react";
 import { hc } from "hono/client";
 import { LogIn, LogOut } from "lucide-react";
@@ -25,7 +25,7 @@ export function App() {
 
   return (
     <main className="mx-auto flex min-h-svh max-w-md flex-col justify-center gap-6 p-6">
-      <h1 className="text-3xl font-bold tracking-tight">Orkunde</h1>
+      <h1 className="text-3xl font-bold tracking-tight">NeoReport</h1>
       {me ? (
         <>
           <p>Angemeldet als {me.name}</p>

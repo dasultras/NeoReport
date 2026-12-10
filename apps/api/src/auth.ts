@@ -1,4 +1,4 @@
-import { parseEnv } from "@orkunde/shared/env";
+import { parseEnv } from "@neoreport/shared/env";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { genericOAuth } from "better-auth/plugins";

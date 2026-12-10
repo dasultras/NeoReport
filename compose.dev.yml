@@ -2,15 +2,15 @@ services:
   postgres:
     image: postgres:18-alpine
     environment:
-      POSTGRES_USER: orkunde
-      POSTGRES_PASSWORD: orkunde
-      POSTGRES_DB: orkunde
+      POSTGRES_USER: neoreport
+      POSTGRES_PASSWORD: neoreport
+      POSTGRES_DB: neoreport
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgres-dev:/var/lib/postgresql
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "orkunde"]
+      test: ["CMD", "pg_isready", "-U", "neoreport"]
       interval: 1s
       timeout: 2s
       retries: 20

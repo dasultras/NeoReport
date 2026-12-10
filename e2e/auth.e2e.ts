@@ -9,7 +9,7 @@ test("signs in via single sign-on and signs out again", async ({ page }) => {
   await expect(page.getByText("Angemeldet als Alice Example")).toBeVisible();
   expect(await (await page.request.get("/api/v1/me")).json()).toEqual({
     name: "Alice Example",
-    email: "alice@orkunde.local",
+    email: "alice@neoreport.local",
   });
 
   await page.getByRole("button", { name: "Abmelden" }).click();

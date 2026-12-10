@@ -1,5 +1,5 @@
 {
-  "name": "@orkunde/web",
+  "name": "@neoreport/web",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,8 +11,8 @@
   "devDependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
-    "@orkunde/api": "workspace:*",
-    "@orkunde/shared": "workspace:*",
+    "@neoreport/api": "workspace:*",
+    "@neoreport/shared": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

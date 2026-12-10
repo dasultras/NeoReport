@@ -21,8 +21,8 @@ describe("environment", () => {
   test("accepts explicit deployment configuration", () => {
     const source = {
       HOST: "0.0.0.0",
-      DATABASE_URL: "postgresql://app:secret@postgres:5432/orkunde",
-      BETTER_AUTH_URL: "https://orkunde.example.com",
+      DATABASE_URL: "postgresql://app:secret@postgres:5432/neoreport",
+      BETTER_AUTH_URL: "https://neoreport.example.com",
       OIDC_DISCOVERY_URL: "https://login.example.com/.well-known/openid-configuration",
     };
     expect(parseEnv({ ...source, PORT: "8080" })).toMatchObject({ ...source, PORT: 8080 });
@@ -32,7 +32,7 @@ describe("environment", () => {
     { PORT: "0" },
     { PORT: "65536" },
     { PORT: "not-a-port" },
-    { DATABASE_URL: "mysql://app@db/orkunde" },
+    { DATABASE_URL: "mysql://app@db/neoreport" },
     { DATABASE_URL: "" },
     { BETTER_AUTH_SECRET: "too-short" },
     { BETTER_AUTH_URL: "file:///tmp/app" },

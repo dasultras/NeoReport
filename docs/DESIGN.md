@@ -1,6 +1,6 @@
 ---
 version: alpha
-name: Orkunde
+name: NeoReport
 description: Klar geführt, modern, clean, funktional (Sovereign Velvet).
 colors:
   # Sovereign Velvet: Midnight Plum als strukturgebendes Primary,

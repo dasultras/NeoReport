@@ -13,11 +13,11 @@
       },
     },
     "apps/api": {
-      "name": "@orkunde/api",
+      "name": "@neoreport/api",
       "version": "0.0.0",
       "dependencies": {
         "@hono/zod-openapi": "^1.6.4",
-        "@orkunde/shared": "workspace:*",
+        "@neoreport/shared": "workspace:*",
         "@scalar/hono-api-reference": "^0.12.30",
         "better-auth": "^1.7.30",
         "hono": "^4.13.24",
@@ -25,13 +25,13 @@
       },
     },
     "apps/web": {
-      "name": "@orkunde/web",
+      "name": "@neoreport/web",
       "version": "0.0.0",
       "devDependencies": {
         "@fontsource-variable/jetbrains-mono": "^5.3.1",
         "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
-        "@orkunde/api": "workspace:*",
-        "@orkunde/shared": "workspace:*",
+        "@neoreport/api": "workspace:*",
+        "@neoreport/shared": "workspace:*",
         "@tailwindcss/vite": "^4.3.5",
         "@types/react": "^19.3.3",
         "@types/react-dom": "^19.3.0",
@@ -51,7 +51,7 @@
       },
     },
     "packages/shared": {
-      "name": "@orkunde/shared",
+      "name": "@neoreport/shared",
       "version": "0.0.0",
       "dependencies": {
         "drizzle-orm": "^0.45.4",
@@ -235,6 +235,12 @@
 
     "@modelcontextprotocol/server": ["@modelcontextprotocol/server@2.5.0", "", { "dependencies": { "@modelcontextprotocol/core": "2.5.0", "@opentelemetry/api": "~1.9.0", "zod": "^4.2.0" } }, "sha512-+dFfxiExDbgLF9rvHgEHbgXUwtl2aGjHNcnPZpnlakm8CSqGj6a47tOJhHAvyk2dwiwZurvtszEtmfrfn3iI5g=="],
 
+    "@neoreport/api": ["@neoreport/api@workspace:apps/api"],
+
+    "@neoreport/shared": ["@neoreport/shared@workspace:packages/shared"],
+
+    "@neoreport/web": ["@neoreport/web@workspace:apps/web"],
+
     "@noble/ciphers": ["@noble/ciphers@2.5.0", "", {}, "sha512-8GB6VZwFrAex77/Mu3UBHhoTKxod8lc0yXxoGyhhyp9uXDLBVE4LoIQCJyOcQInmU7s7GcT0jqa3Vm7aTu7Xww=="],
 
     "@noble/hashes": ["@noble/hashes@2.5.0", "", {}, "sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA=="],
@@ -246,12 +252,6 @@
     "@nodelib/fs.walk": ["@nodelib/fs.walk@1.2.8", "", { "dependencies": { "@nodelib/fs.scandir": "2.1.5", "fastq": "^1.6.0" } }, "sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg=="],
 
     "@opentelemetry/api": ["@opentelemetry/api@1.10.0", "", {}, "sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ=="],
-
-    "@orkunde/api": ["@orkunde/api@workspace:apps/api"],
-
-    "@orkunde/shared": ["@orkunde/shared@workspace:packages/shared"],
-
-    "@orkunde/web": ["@orkunde/web@workspace:apps/web"],
 
     "@oxc-project/types": ["@oxc-project/types@0.161.0", "", {}, "sha512-9vJdwWhmlmA/bqykS4fdREI7aDvCjoYucXAB8ARsIZWFLx/1NeNXhTPgQab6ZuDp99exJXBlY1mY/oJf7rXYqg=="],
 
