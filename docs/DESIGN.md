@@ -112,18 +112,44 @@ Palette aus Polycure: Electric Violet (`#8B5CF6`) als Markenakzent auf Zinc-Neut
 
 # Brand & Logo
 
+![NeoReport Bildmarke](../apps/web/public/favicon.svg)
+
+## Bildmarke (Dokument mit Bevel-Trendlinie)
+
+- **Stil:** Flache, einfarbige Silhouette mit transparenten Negativraum-Aussparungen (`fill-rule="evenodd"`, **keine Verläufe**, keine Schlagschatten oder 3D-Effekte). Bleibt bis `16×16px` Favicon-Größe gestochen scharf.
+- **Basis-Geometrie (`viewBox="0 0 64 64"`):** Abgeleitet von der minimalen Tax-Tracker-Dokumentform – Dokumentkörper `52×60` (`x: 6..58`, `y: 2..62`, Außenradius `rx = 8`) mit 45°-abgeschnittener Ecke oben rechts (`(35,2) → (58,25)`) und abgesetztem Dreieck (`(42,2) → (58,18)`, `rx = 2`). Bewusst ohne Euro-Symbol (`€`) und ohne konzentrische Steuererklärungs-Ecken.
+- **Binnenaufbau (`x: 18..46`, einheitlich `12u` Seiten- und Unterrand):**
+  - **Titelbalken oben links:** `17×5.5` (`x: 18..35`, `y: 15.5..21.0`, `rx = 1.3`) – lässt dem Diagonal-Streifen oben rechts klaren Raum.
+  - **Trendlinie (Bevel Cut):** `3.8u` starke Verlaufslinie (`(18,38.8) → (28,31.4) → (35,35.6) → (46,28.4)`) mit gekappten Fasen-Ecken (`bevel`, ohne spitze Miter-Überstände) und vertikal bündigen Enden an `x = 18` und `x = 46`.
+  - **Fußzeile:** Bündige Textlinie `28×3.6` (`x: 18..46`, `y: 46.4..50.0`, `rx = 0.9`) mit jeweils `5.8u` Abstand zum Chart-Bereich.
+
+## Wortmarke & Lockup
+
+- **Text:** `NeoReport`
+- **Schrift:** `Plus Jakarta Sans`, **800 ExtraBold**, `letter-spacing: -0.03em`, `line-height: 1.05` (`1.0` im Inline-Lockup).
+- **Farbvarianten:**
+  - **Standard Light:** Bildmarke in **Electric Violet (`#7C3AED`)** + Wortmarke in `#18181B` auf `#FFFFFF`.
+  - **Standard Dark:** Bildmarke in **Electric Violet (`#8B5CF6`)** + Wortmarke in `#F4F4F5` auf `#161618` / `#1E1E21`.
+  - **Monochrome:** Bildmarke und Wortmarke einfarbig in `#18181B` (Light / Druck) bzw. `#F4F4F5` (Dark).
+
+## Assets im Repo
+
+- `apps/web/public/favicon.svg`: skalierbares SVG-Favicon (`fill="#8B5CF6"`, transparente Negativraum-Aussparungen)
+- `docs/brand/neoreport-logo.svg`: horizontaler Lockup für Light- und adaptive Oberflächen (`#7C3AED` / `#18181B`, `@media (prefers-color-scheme: dark)` Fallback)
+- `docs/brand/neoreport-logo-dark.svg`: horizontaler Lockup für Dark-Surfaces (`#8B5CF6` / `#F4F4F5`)
+
 # Icons
 
 **Lucide** (`lucide-react`)
 
 # Typography
 
-**Primary Font (UI & Headlines):** `Plus Jakarta Sans` (Fallback: `system-ui`, `-apple-system`, `sans-serif`)
+**Primary Font (Wortmarke, UI & Headlines):** `Plus Jakarta Sans` (Fallback: `system-ui`, `-apple-system`, `sans-serif`; in `apps/web` via `@fontsource-variable/plus-jakarta-sans`)
 
-- Für Headlines, Fließtext, Buttons, Labels und Navigationskomponenten.
+- Für Wortmarke, Headlines, Fließtext, Buttons, Labels und Navigationskomponenten.
 - Moderne, geometrische Grotesk mit hoher Lesbarkeit, frischer Tonalität und subtilem Tech-Appeal.
 
-**Monospace & Tabular Data:** `JetBrains Mono` (Fallback: `SF Mono`, `Menlo`, `monospace`)
+**Monospace & Tabular Data:** `JetBrains Mono` (Fallback: `SF Mono`, `Menlo`, `monospace`; in `apps/web` via `@fontsource-variable/jetbrains-mono`)
 
-- Für alle Steuer- und Finanzbeträge (`+ 1.482,50 €`), Pauschalen-Fortschritte, ERiC-Feldkennungen (`E0102102`), Dateinamen (`*.pdf`) und KI/MCP-Agenten-Payloads.
-- Verhindert das Verrutschen von Zahlenreihen und unterstreicht die algorithmische Präzision.
+- Für Template-IDs (`invoice-de`), Git-Commit-SHAs (`a4f9c12`), PDF/A-3-Artefakte (`payload.json`, `schema.json`, `manifest.json`, `*.pdf`), Typst-Ausdrücke, Schemaversionen und DMS-Indexfelder.
+- Verhindert das Verrutschen von Zahlen- und Code-Spalten und unterstreicht die deterministische Präzision der Rendering-Pipeline.

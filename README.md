@@ -1,4 +1,11 @@
-# NeoReport
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/neoreport-logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/brand/neoreport-logo.svg" />
+    <img src="docs/brand/neoreport-logo.svg" alt="NeoReport" width="260" />
+  </picture><br />
+  <strong>Git-basiertes Template Management auf Basis von Typst und PDF/A-3b.</strong>
+</p>
 
 ## Entwicklung
 
