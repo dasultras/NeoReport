@@ -21,10 +21,10 @@ Konfiguration per Env-Vars (`GIT_REPO_URL`, `GIT_BRANCH`, Deploy Key per `GIT_SS
 
 Zwei fertige Compiler:
 
-- **Live-Vorschau (Browser):** `typst.ts` (WASM) rendert inkrementell SVG ohne Server-Roundtrip und ohne `pdf.js` (warm ~10 ms)
+- **Live-Vorschau (Browser):** `typst.ts` (WASM) rendert inkrementell SVG ohne Server-Roundtrip und ohne `pdf.js` (warm ~10 ms). Repo-Dateien lädt der Compiler bei Bedarf über `GET /api/v1/repo/{path}`, `@preview`-Packages direkt von packages.typst.org; Pflichtfelder ohne Eingabe füllt die Vorschau aus `example.json`
 - **Finalisierung (Server):** Offizielle `typst`-CLI erzeugt PDF/A-3b (`--pdf-standard a-3b`, ~60 ms, ein Prozess pro Render via `Bun.$`), immer mit `--ignore-system-fonts --ignore-embedded-fonts --font-path <repo>/fonts`
 - **Versions-Pinning:** CLI und `typst.ts` laufen auf derselben fixierten Version (aktuell Typst 0.14.2 + typst.ts 0.7.0; 0.15 erst mit stabilem typst.ts 0.8) für byte-identische Seiteninhalte. Upgrade erst, wenn die CI alle aktuellen Templates mit alter und neuer Version ohne Layout-Drift kompiliert
-- **Fonts:** Immer aus `fonts/` im Repo — lokal in VS Code (Tinymist `fontPaths`), im Browser über einen Font-Endpunkt hinter Login. Verbietet die Font-Lizenz die Browser-Auslieferung, rendert der Server die Vorschau per CLI (`--format svg`; nur Glyphen-Umrisse, keine Font-Dateien).
+- **Fonts:** Immer aus `fonts/` im Repo — lokal in VS Code (Tinymist `fontPaths`), im Browser über einen Font-Endpunkt hinter Login (`GET /api/v1/fonts` listet, `GET /api/v1/repo/fonts/…` liefert). Verbietet die Font-Lizenz die Browser-Auslieferung, rendert der Server die Vorschau per CLI (`--format svg`; nur Glyphen-Umrisse, keine Font-Dateien).
 
 ### Eingebettete PDF/A-3b-Datenschicht (ISO 19005-3)
 

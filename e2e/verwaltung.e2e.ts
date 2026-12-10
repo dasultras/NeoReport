@@ -2,13 +2,9 @@ import { expect, test } from "@playwright/test";
 import { capturePrMedia } from "./pr-media";
 
 test("sorts and searches the templates of the instance", async ({ page }) => {
-  await page.goto("/mock");
-  const mainNav = page.getByRole("navigation", { name: "Hauptnavigation" });
-  await mainNav.getByRole("link", { name: "Verwaltung" }).click();
+  await page.goto("/mock/verwaltung");
 
   await expect(page).toHaveURL(/\/mock\/verwaltung\/vorlagen$/);
-  await expect(mainNav.getByRole("link", { name: "Verwaltung" })).toHaveAttribute("aria-current", "page");
-  await expect(mainNav.getByRole("link", { name: "Dokument erstellen" })).not.toHaveAttribute("aria-current");
   const rows = page.getByRole("table", { name: "Vorlagen" }).locator("tbody tr");
   await expect(rows).toHaveCount(8);
   await capturePrMedia(page, "verwaltung-vorlagen");

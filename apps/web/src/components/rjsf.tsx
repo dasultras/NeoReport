@@ -1,4 +1,6 @@
 import type {
+  ArrayFieldItemTemplateProps,
+  ArrayFieldTemplateProps,
   BaseInputTemplateProps,
   FieldErrorProps,
   FieldTemplateProps,
@@ -14,12 +16,13 @@ import {
   enumOptionsValueForIndex,
   errorId,
   getInputProps,
-  getUiOptions,
   optionId,
 } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
 import { cn } from "cn";
-import { useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
@@ -34,10 +37,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 
 export const validator = customizeValidator();
+
+// WHY: RJSF otherwise preselects the first oneOf const, which would silently end up in the PDF
+export const defaultFormStateBehavior = { constAsDefaults: "skipOneOf" } as const;
 
 export type FormContext = { step: string };
 
@@ -45,15 +50,61 @@ export function fieldId(path: string): string {
   return `root_${path.replaceAll(".", "_")}`;
 }
 
-const messages: Record<string, string> = {
-  required: "Diese Angabe fehlt noch.",
-  type: "Gib eine Zahl ein, z. B. 1.240,00.",
-  format: "Gib ein gültiges Datum ein.",
-  minimum: "Der Betrag darf nicht negativ sein.",
+const formats: Record<string, string> = {
+  date: "Gib ein gültiges Datum ein.",
+  email: "Gib eine gültige E-Mail-Adresse ein.",
+  uri: "Gib einen vollständigen Link ein, z. B. https://example.com.",
 };
 
+function germanMessage({ name, params, message }: RJSFValidationError): string | undefined {
+  switch (name) {
+    case "required":
+      return "Diese Angabe fehlt noch.";
+    case "type":
+      return "Gib eine Zahl ein.";
+    case "format":
+      return formats[params.format] ?? message;
+    case "minimum":
+      return `Der Wert darf nicht kleiner als ${params.limit} sein.`;
+    case "multipleOf":
+      return "Gib höchstens zwei Nachkommastellen ein.";
+    case "maxLength":
+      return `Höchstens ${params.limit} Zeichen.`;
+    case "minItems":
+      return "Füge mindestens einen Eintrag hinzu.";
+    default:
+      return message;
+  }
+}
+
 export function transformErrors(errors: RJSFValidationError[]): RJSFValidationError[] {
-  return errors.map((error) => ({ ...error, message: (error.name && messages[error.name]) ?? error.message }));
+  // WHY: a failing if/then also reports the concrete error inside "then", so the wrapper error would count twice
+  return errors.filter((error) => error.name !== "if").map((error) => ({ ...error, message: germanMessage(error) }));
+}
+
+function StepSection({
+  id,
+  title,
+  description,
+  children,
+}: {
+  id: string;
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
+  const titleId = `${id}__title`;
+  return (
+    <section aria-labelledby={titleId} className="flex flex-col gap-6">
+      <header className="flex flex-col gap-1">
+        <h2 id={titleId} className="text-xl font-bold tracking-tight">
+          {title}
+        </h2>
+        {description ? <p className="text-muted-foreground">{description}</p> : null}
+      </header>
+      {children}
+    </section>
+  );
 }
 
 function ObjectFieldTemplate({ title, schema, properties, fieldPathId, registry }: ObjectFieldTemplateProps) {
@@ -65,19 +116,14 @@ function ObjectFieldTemplate({ title, schema, properties, fieldPathId, registry 
   }
 
   if (fieldPathId.path.length === 1) {
-    const titleId = `${fieldPathId.$id}__title`;
     return (
-      <section aria-labelledby={titleId} className="flex flex-col gap-6">
-        <header className="flex flex-col gap-1">
-          <h2 id={titleId} className="text-xl font-bold tracking-tight">
-            {title}
-          </h2>
-          {schema.description ? <p className="text-muted-foreground">{schema.description}</p> : null}
-        </header>
+      <StepSection id={fieldPathId.$id} title={title} description={schema.description}>
         <div className="grid gap-5 sm:grid-cols-6">{visible}</div>
-      </section>
+      </StepSection>
     );
   }
+
+  if (typeof fieldPathId.path.at(-1) === "number") return <div className="grid gap-5 sm:grid-cols-6">{visible}</div>;
 
   return (
     <FieldSet className="col-span-full">
@@ -99,16 +145,17 @@ function FieldTemplate({
   hidden,
   classNames,
   schema,
-  uiSchema,
+  registry,
+  fieldPathId,
 }: FieldTemplateProps) {
   if (hidden) return <div className="hidden">{children}</div>;
-  if (schema.type === "object") return children;
+  const multiSelect = schema.type === "array" && registry.schemaUtils.isMultiSelect(schema);
+  if (schema.type === "object" || (schema.type === "array" && !multiSelect)) return children;
 
   const invalid = rawErrors && rawErrors.length > 0 ? "true" : undefined;
   const text = `${label}${required ? " *" : ""}`;
-  const { widget } = getUiOptions(uiSchema);
 
-  if (widget === "radio" || widget === "checkboxes") {
+  if (multiSelect) {
     return (
       <FieldSet data-invalid={invalid} className={cn("col-span-full", classNames)}>
         <FieldLegend variant="label">{text}</FieldLegend>
@@ -121,7 +168,11 @@ function FieldTemplate({
 
   return (
     <Field data-invalid={invalid} className={cn("col-span-full", classNames)}>
-      {displayLabel ? <FieldLabel htmlFor={id}>{text}</FieldLabel> : null}
+      {displayLabel ? (
+        <FieldLabel htmlFor={id} className={cn(typeof fieldPathId.path.at(-1) === "number" && "sr-only")}>
+          {text}
+        </FieldLabel>
+      ) : null}
       {children}
       {rawDescription ? <FieldDescription>{rawDescription}</FieldDescription> : null}
       {errors}
@@ -132,6 +183,89 @@ function FieldTemplate({
 function FieldErrorTemplate({ errors, fieldPathId }: FieldErrorProps) {
   if (!errors?.length) return null;
   return <FieldError id={errorId(fieldPathId.$id)}>{errors[0]}</FieldError>;
+}
+
+function ArrayFieldTemplate({
+  title,
+  schema,
+  items,
+  canAdd,
+  onAddClick,
+  fieldPathId,
+  disabled,
+  readonly,
+  rawErrors,
+}: ArrayFieldTemplateProps) {
+  const content = (
+    <>
+      <div className="flex flex-col gap-3">{items}</div>
+      {rawErrors?.[0] ? <FieldError>{rawErrors[0]}</FieldError> : null}
+      {canAdd ? (
+        <Button
+          type="button"
+          variant="outline"
+          className="self-start"
+          disabled={disabled || readonly}
+          onClick={onAddClick}
+        >
+          <Plus data-icon="inline-start" />
+          Hinzufügen
+        </Button>
+      ) : null}
+    </>
+  );
+
+  if (fieldPathId.path.length === 1) {
+    return (
+      <StepSection id={fieldPathId.$id} title={title} description={schema.description}>
+        {content}
+      </StepSection>
+    );
+  }
+
+  return (
+    <FieldSet data-invalid={rawErrors?.length ? "true" : undefined} className="col-span-full">
+      <FieldLegend variant="label">{title}</FieldLegend>
+      {schema.description ? <FieldDescription>{schema.description}</FieldDescription> : null}
+      {content}
+    </FieldSet>
+  );
+}
+
+function ArrayFieldItemTemplate({ children, buttonsProps, index, schema }: ArrayFieldItemTemplateProps) {
+  const { hasRemove, onRemoveItem, disabled, readonly } = buttonsProps;
+  const remove = hasRemove ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      aria-label={`Eintrag ${index + 1} entfernen`}
+      title="Entfernen"
+      disabled={disabled || readonly}
+      onClick={onRemoveItem}
+    >
+      <Trash2 />
+    </Button>
+  ) : null;
+
+  if (schema.type === "object") {
+    return (
+      <div className="flex flex-col gap-4 rounded-lg border p-4">
+        <div className="flex items-center justify-between gap-3">
+          <span className="font-semibold">Eintrag {index + 1}</span>
+          {remove}
+        </div>
+        {children}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-start gap-2">
+      <div className="min-w-0 flex-1">{children}</div>
+      {remove}
+    </div>
+  );
 }
 
 function BaseInputTemplate({
@@ -200,18 +334,9 @@ function TextareaWidget({
   );
 }
 
-function SelectWidget({
-  id,
-  htmlName,
-  value,
-  disabled,
-  readonly,
-  onBlur,
-  onFocus,
-  onChange,
-  options,
-  rawErrors,
-}: WidgetProps) {
+function SelectWidget(props: WidgetProps) {
+  const { id, htmlName, value, disabled, readonly, onBlur, onFocus, onChange, options, rawErrors, multiple } = props;
+  if (multiple) return <CheckboxesWidget {...props} />;
   const { enumOptions = [], emptyValue } = options;
   const index = enumOptionsIndexForValue(value, enumOptions);
   return (
@@ -233,33 +358,6 @@ function SelectWidget({
         </NativeSelectOption>
       ))}
     </NativeSelect>
-  );
-}
-
-function RadioWidget({ id, value, disabled, readonly, onBlur, onFocus, onChange, options }: WidgetProps) {
-  const { enumOptions = [] } = options;
-  return (
-    <RadioGroup
-      id={id}
-      value={value ?? null}
-      disabled={disabled || readonly}
-      aria-describedby={ariaDescribedByIds(id)}
-      onValueChange={(next) => onChange(next)}
-      onFocus={() => onFocus(id, value)}
-      onBlur={() => onBlur(id, value)}
-    >
-      {enumOptions.map((option, index) => (
-        <FieldLabel key={String(option.value)} htmlFor={optionId(id, index)}>
-          <Field orientation="horizontal">
-            <RadioGroupItem id={optionId(id, index)} value={option.value} />
-            <FieldContent>
-              <FieldTitle>{option.label}</FieldTitle>
-              {option.schema?.description ? <FieldDescription>{option.schema.description}</FieldDescription> : null}
-            </FieldContent>
-          </Field>
-        </FieldLabel>
-      ))}
-    </RadioGroup>
   );
 }
 
@@ -354,7 +452,34 @@ function CurrencyWidget({
   );
 }
 
+function CheckboxWidget({ id, value, label, required, disabled, readonly, onBlur, onFocus, onChange }: WidgetProps) {
+  return (
+    <Field orientation="horizontal">
+      <Checkbox
+        id={id}
+        checked={value === true}
+        disabled={disabled || readonly}
+        aria-describedby={ariaDescribedByIds(id)}
+        onCheckedChange={(checked) => onChange(checked)}
+        onFocus={() => onFocus(id, value)}
+        onBlur={() => onBlur(id, value)}
+      />
+      <FieldLabel htmlFor={id}>{`${label}${required ? " *" : ""}`}</FieldLabel>
+    </Field>
+  );
+}
+
+function TextWidget(props: WidgetProps) {
+  if (props.schema.contentMediaType === "text/markdown") {
+    return <TextareaWidget {...props} options={{ ...props.options, rows: 6 }} />;
+  }
+  if (props.schema.multipleOf === 0.01) return <CurrencyWidget {...props} />;
+  return <BaseInputTemplate {...props} />;
+}
+
 export const templates: Partial<TemplatesType> = {
+  ArrayFieldItemTemplate,
+  ArrayFieldTemplate,
   BaseInputTemplate,
   FieldErrorTemplate,
   FieldTemplate,
@@ -365,9 +490,8 @@ export const templates: Partial<TemplatesType> = {
 };
 
 export const widgets: RegistryWidgetsType = {
+  CheckboxWidget,
   SelectWidget,
-  RadioWidget,
-  CheckboxesWidget,
+  TextWidget,
   TextareaWidget,
-  currency: CurrencyWidget,
 };

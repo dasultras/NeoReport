@@ -29,6 +29,9 @@ describe("template repository", () => {
     expect(template("rechnung")).toMatchObject({ title: "Rechnung", schema: { type: "object" } });
     expect(repo.commitSha).toMatch(/^[0-9a-f]{40}$/);
     expect(repo.typstVersion).toBe("0.14.2");
+    expect(repo.files).toContain("templates/rechnung/main.typ");
+    expect(repo.files).toContain("fonts/FiraSans-Regular.ttf");
+    expect([...repo.files].filter((path) => path.startsWith(".") || path.includes("/."))).toEqual([]);
   });
 
   test("rejects payloads that violate the schema", () => {

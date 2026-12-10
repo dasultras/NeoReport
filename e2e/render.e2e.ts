@@ -9,7 +9,7 @@ const invoice = {
 test("lists templates and renders an invoice as PDF", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
-  await expect(page.getByText("Angemeldet als Alice Example")).toBeVisible();
+  await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
 
   expect(await (await page.request.get("/api/v1/templates")).json()).toContainEqual(
     expect.objectContaining({ id: "rechnung", title: "Rechnung" }),
@@ -27,4 +27,17 @@ test("lists templates and renders an invoice as PDF", async ({ page }) => {
   expect(invalid.status()).toBe(422);
   const unknown = await page.request.post("/api/v1/render", { data: { templateId: "nope", payload: {} } });
   expect(unknown.status()).toBe(404);
+});
+
+test("serves repository files and fonts for the browser preview", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
+
+  expect(await (await page.request.get("/api/v1/fonts")).json()).toContain("fonts/FiraSans-Regular.ttf");
+  const main = await page.request.get("/api/v1/repo/templates/rechnung/main.typ");
+  expect(main.status()).toBe(200);
+  expect(await main.text()).toContain("@corp/design");
+  expect((await page.request.get("/api/v1/repo/.github/workflows/ci.yml")).status()).toBe(404);
+  expect((await page.request.get("/api/v1/repo/templates/../.git/config")).status()).toBe(404);
 });
