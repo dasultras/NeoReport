@@ -1,0 +1,44 @@
+import { describe, expect, test } from "bun:test";
+import { parseEnv } from "./env";
+
+describe("environment", () => {
+  test("provides local development defaults", () => {
+    const env = parseEnv({});
+
+    expect(env.HOST).toBe("127.0.0.1");
+    expect(env.PORT).toBe(3000);
+    expect(env.DATABASE_URL).toStartWith("postgres://");
+    expect(env.BETTER_AUTH_SECRET).toBeUndefined();
+    expect(env.OIDC_DISCOVERY_URL).toBe(`${env.OIDC_ISSUER}/.well-known/openid-configuration`);
+  });
+
+  test("derives the discovery URL from an issuer with trailing slash", () => {
+    expect(parseEnv({ OIDC_ISSUER: "https://login.example.com/tenant/" }).OIDC_DISCOVERY_URL).toBe(
+      "https://login.example.com/tenant/.well-known/openid-configuration",
+    );
+  });
+
+  test("accepts explicit deployment configuration", () => {
+    const source = {
+      HOST: "0.0.0.0",
+      DATABASE_URL: "postgresql://app:secret@postgres:5432/orkunde",
+      BETTER_AUTH_URL: "https://orkunde.example.com",
+      OIDC_DISCOVERY_URL: "https://login.example.com/.well-known/openid-configuration",
+    };
+    expect(parseEnv({ ...source, PORT: "8080" })).toMatchObject({ ...source, PORT: 8080 });
+  });
+
+  test.each([
+    { PORT: "0" },
+    { PORT: "65536" },
+    { PORT: "not-a-port" },
+    { DATABASE_URL: "mysql://app@db/orkunde" },
+    { DATABASE_URL: "" },
+    { BETTER_AUTH_SECRET: "too-short" },
+    { BETTER_AUTH_URL: "file:///tmp/app" },
+    { OIDC_ISSUER: "ftp://login.example.com" },
+    { OIDC_CLIENT_ID: "" },
+  ])("rejects invalid configuration: %j", (source) => {
+    expect(() => parseEnv(source)).toThrow();
+  });
+});

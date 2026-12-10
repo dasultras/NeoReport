@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 120,
+  "endOfLine": "lf",
+  "sortTailwindcss": {
+    "stylesheet": "./apps/web/src/index.css"
+  },
+  "ignorePatterns": [
+    "node_modules",
+    "dist",
+    "*lock*",
+    ".agents",
+    ".claude",
+    "/.release-please-manifest.json",
+    "/CHANGELOG.md",
+    ".env*",
+    "**/.env*",
+    "**/drizzle/"
+  ]
+}

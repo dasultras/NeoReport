@@ -1,0 +1,23 @@
+{
+  "name": "@orkunde/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/app.ts"
+  },
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@hono/zod-openapi": "^1.6.4",
+    "@orkunde/shared": "workspace:*",
+    "@scalar/hono-api-reference": "^0.12.30",
+    "better-auth": "^1.7.30",
+    "hono": "^4.13.24",
+    "pg-boss": "^12.41.0"
+  }
+}
