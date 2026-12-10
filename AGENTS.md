@@ -26,6 +26,7 @@ Bun monorepo, early development: breaking changes allowed. Architecture and stac
 - `bun run dev`: PostgreSQL (`5432`) and Dev-OIDC (`9090`) via Docker, API (`3000`), web (`5173`, proxies `/api`). `bun run dev:apps`: apps only.
 - Schema changes: `bun run db:generate`; the API applies migrations on start, `bun run db:migrate` without it.
 - Iterate with `bun test <path>`. Run `bun run check` and `bun run test` before pushing.
+- The API clones `GIT_REPO_URL` on start and renders with the Typst CLI, so git and Typst 0.14.2 must be on `PATH`. `apps/api/src/templates.test.ts` also needs Docker for veraPDF.
 - `bun run test:e2e` builds the web app and needs `docker compose -f compose.dev.yml up -d --wait`.
 
 ## PRs

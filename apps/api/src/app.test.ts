@@ -9,8 +9,13 @@ describe("HTTP API", () => {
     expect(await response.json()).toEqual({ status: "ok" });
   });
 
-  test("GET /api/v1/me requires a session", async () => {
-    expect((await app.request("/api/v1/me")).status).toBe(401);
+  test.each([
+    ["GET", "/api/v1/me"],
+    ["GET", "/api/v1/templates"],
+    ["GET", "/api/v1/templates/rechnung/schema"],
+    ["POST", "/api/v1/render"],
+  ])("%s %s requires a session", async (method, path) => {
+    expect((await app.request(path, { method })).status).toBe(401);
   });
 
   test("GET /api/openapi.json documents the routes", async () => {
@@ -18,7 +23,13 @@ describe("HTTP API", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
-      paths: { "/health": expect.any(Object), "/api/v1/me": expect.any(Object) },
+      paths: {
+        "/health": expect.any(Object),
+        "/api/v1/me": expect.any(Object),
+        "/api/v1/templates": expect.any(Object),
+        "/api/v1/templates/{templateId}/schema": expect.any(Object),
+        "/api/v1/render": expect.any(Object),
+      },
     });
   });
 

@@ -9,7 +9,7 @@
 
 ## Entwicklung
 
-Voraussetzungen: Bun, Node.js ≥ 26 (Playwright) und Docker.
+Voraussetzungen: Bun, Node.js ≥ 26 (Playwright), Docker, git und [Typst 0.14.2](https://github.com/typst/typst/releases/tag/v0.14.2).
 
 ```sh
 bun install
@@ -18,12 +18,14 @@ bun run dev
 
 `bun run dev` startet PostgreSQL und Dev-OIDC aus `compose.dev.yml`, danach API (`http://localhost:3000`) und Web-App (`http://localhost:5173`). Die Anmeldung per Single Sign-on meldet dich als **Alice** an. Die API-Doku liegt unter `/api/docs`.
 
+Die API klont beim Start die Vorlagen aus `GIT_REPO_URL`, standardmäßig das Demo-Repo [NeoReport-Vorlagen](https://github.com/dasultras/NeoReport-Vorlagen). Für eigene Änderungen an Vorlagen zeigt `GIT_REPO_URL` auf einen lokalen Klon. Die API rendert nur committete Stände.
+
 | Befehl             | Zweck                                                     |
 | ------------------ | --------------------------------------------------------- |
 | `bun run dev`      | startet `compose.dev.yml` und Web-Apps                    |
 | `bun run check`    | TypeScript, Oxlint ohne Warnungen, Oxfmt                  |
 | `bun run fix`      | Lint- und Format-Fixes                                    |
-| `bun run test`     | Unit-Tests                                                |
+| `bun run test`     | Unit-Tests; der Render-Test prüft mit veraPDF in Docker   |
 | `bun run test:e2e` | Playwright-E2E; braucht die Dienste aus `compose.dev.yml` |
 | `bun run build`    | Produktions-Build der Web-App                             |
 

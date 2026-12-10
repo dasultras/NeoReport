@@ -12,7 +12,23 @@ COPY apps ./apps
 COPY packages ./packages
 RUN bun run build
 
+FROM base AS typst
+ARG TARGETARCH
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+    && case "$TARGETARCH" in \
+        amd64) arch=x86_64 sha=a6044cbad2a954deb921167e257e120ac0a16b20339ec01121194ff9d394996d ;; \
+        arm64) arch=aarch64 sha=491b101aa40a3a7ea82a3f8a6232cabb4e6a7e233810082e5ac812d43fdcd47a ;; \
+    esac \
+    && curl -fsSL -o /tmp/typst.tar.xz "https://github.com/typst/typst/releases/download/v0.14.2/typst-$arch-unknown-linux-musl.tar.xz" \
+    && echo "$sha  /tmp/typst.tar.xz" | sha256sum -c - \
+    && tar -xJf /tmp/typst.tar.xz -C /usr/local/bin --strip-components=1 "typst-$arch-unknown-linux-musl/typst"
+
 FROM base
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates git openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=typst /usr/local/bin/typst /usr/local/bin/typst
 RUN bun install --frozen-lockfile --production
 COPY LICENSE ./
 COPY packages/shared ./packages/shared

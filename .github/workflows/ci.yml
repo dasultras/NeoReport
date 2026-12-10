@@ -13,6 +13,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  TYPST_VERSION: 0.14.2
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -24,6 +27,9 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
+      - uses: typst-community/setup-typst@00ad6338f0b34724ea002136bfb701a6c18585b0 # v5.3.2
+        with:
+          typst-version: ${{ env.TYPST_VERSION }}
       - run: bun install --frozen-lockfile
       - name: Quality
         run: bun run check
@@ -58,6 +64,9 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
+      - uses: typst-community/setup-typst@00ad6338f0b34724ea002136bfb701a6c18585b0 # v5.3.2
+        with:
+          typst-version: ${{ env.TYPST_VERSION }}
       - run: bun install --frozen-lockfile
       - name: Install Chromium
         run: bun x --no-install playwright install --with-deps chromium
