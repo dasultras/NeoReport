@@ -14,6 +14,7 @@ Bun monorepo, early development: breaking changes allowed. Architecture and stac
 - No drive-by refactors or reformatting. No new dependencies without approval.
 - Comment only the non-obvious why, never what the code does.
 - English for code, comments, `AGENTS.md`, and README. German for prose docs, PR bodies, and chat.
+- Record architecture decisions, and only those, as MADRs in `docs/decisions/` (see its README).
 
 ## Boundaries
 
