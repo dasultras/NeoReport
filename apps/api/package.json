@@ -1,5 +1,5 @@
 {
-  "name": "@orkunde/api",
+  "name": "@neoreport/api",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@hono/zod-openapi": "^1.6.4",
-    "@orkunde/shared": "workspace:*",
+    "@neoreport/shared": "workspace:*",
     "@scalar/hono-api-reference": "^0.12.30",
     "better-auth": "^1.7.30",
     "hono": "^4.13.24",

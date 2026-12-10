@@ -46,7 +46,7 @@ const routes = app
     return c.json({ name, email }, 200);
   });
 
-app.doc31("/api/openapi.json", { openapi: "3.1.0", info: { title: "Orkunde API", version: "1" } });
+app.doc31("/api/openapi.json", { openapi: "3.1.0", info: { title: "NeoReport API", version: "1" } });
 app.get("/api/docs", Scalar({ url: "/api/openapi.json" }));
 app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 app.use(serveStatic({ root: webDist }));

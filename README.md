@@ -1,6 +1,4 @@
-# Orkunde
-
-> Mittelniederdeutsche/althochdeutsche Schreibweise für Urkunde
+# NeoReport
 
 ## Entwicklung
 

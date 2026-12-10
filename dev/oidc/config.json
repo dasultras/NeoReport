@@ -8,9 +8,9 @@
           "requestParam": "grant_type",
           "match": "authorization_code",
           "claims": {
-            "sub": "orkunde-dev-alice",
+            "sub": "neoreport-dev-alice",
             "name": "Alice Example",
-            "email": "alice@orkunde.local",
+            "email": "alice@neoreport.local",
             "email_verified": true
           }
         }

@@ -6,12 +6,14 @@ const envSchema = z
   .object({
     HOST: z.string().min(1).default("127.0.0.1"),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-    DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }).default("postgres://orkunde:orkunde@127.0.0.1:5432/orkunde"),
+    DATABASE_URL: z
+      .url({ protocol: /^postgres(ql)?$/ })
+      .default("postgres://neoreport:neoreport@127.0.0.1:5432/neoreport"),
     BETTER_AUTH_SECRET: z.string().min(32).optional(),
     BETTER_AUTH_URL: httpUrlSchema.default("http://localhost:5173"),
     OIDC_ISSUER: httpUrlSchema.default("http://127.0.0.1:9090/dev-oidc"),
     OIDC_DISCOVERY_URL: httpUrlSchema.optional(),
-    OIDC_CLIENT_ID: z.string().min(1).default("orkunde-dev"),
+    OIDC_CLIENT_ID: z.string().min(1).default("neoreport-dev"),
     OIDC_CLIENT_SECRET: z.string().min(1).optional(),
   })
   .transform((env) => ({

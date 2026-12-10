@@ -1,5 +1,5 @@
 {
-  "name": "orkunde",
+  "name": "neoreport",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "workspaces": [
@@ -20,8 +20,8 @@
     "fix:format": "oxfmt .",
     "test": "bun run --filter '*' test && bun test dev",
     "test:e2e": "playwright test -c e2e",
-    "db:generate": "bun run --filter @orkunde/shared db:generate",
-    "db:migrate": "bun run --filter @orkunde/shared db:migrate",
+    "db:generate": "bun run --filter @neoreport/shared db:generate",
+    "db:migrate": "bun run --filter @neoreport/shared db:migrate",
     "init-env": "bun dev/init-env.ts"
   },
   "devDependencies": {

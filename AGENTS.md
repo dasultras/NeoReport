@@ -1,9 +1,9 @@
 # AGENTS.md
 
-Bun monorepo, early development: breaking changes allowed. Architecture and stack: `APP.md`, UI: `DESIGN.md`.
+Bun monorepo, early development: breaking changes allowed. Architecture and stack: `docs/APP.md`, UI: `docs/DESIGN.md`.
 
 - `apps/api`: Hono + `@hono/zod-openapi` (spec `/api/openapi.json`, Scalar `/api/docs`), Better Auth under `/api/auth/*` (OIDC), pg-boss; every `/api/v1/*` route requires a session; serves the built web app in production
-- `apps/web`: Vite, React 19, Tailwind CSS v4, shadcn/ui; `hono/client` typed against `@orkunde/api`'s `App`
+- `apps/web`: Vite, React 19, Tailwind CSS v4, shadcn/ui; `hono/client` typed against `@neoreport/api`'s `App`
 - `packages/shared`: env validation, Drizzle + PostgreSQL
 
 ## Code
