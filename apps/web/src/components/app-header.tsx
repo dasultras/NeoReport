@@ -1,0 +1,59 @@
+import { Link } from "@tanstack/react-router";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
+import { currentUser, tenant } from "@/mock/data";
+
+function Logo() {
+  return (
+    <svg viewBox="0 0 64 64" aria-hidden="true" className="size-7 text-primary">
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M14 2h21l23 23v29a8 8 0 0 1-8 8H14a8 8 0 0 1-8-8V10a8 8 0 0 1 8-8ZM42 2h14a2 2 0 0 1 2 2v14ZM19.3 15.5h14.4a1.3 1.3 0 0 1 1.3 1.3v2.9a1.3 1.3 0 0 1-1.3 1.3H19.3a1.3 1.3 0 0 1-1.3-1.3v-2.9a1.3 1.3 0 0 1 1.3-1.3ZM18 41.16l10.11-7.48 5.91 3.55 2.02-.04L46 30.67v-4.54l-11.04 7.23-5.98-3.59-2.11.1L18 36.44ZM18.9 46.4h26.2a.9.9 0 0 1 .9.9v1.8a.9.9 0 0 1-.9.9H18.9a.9.9 0 0 1-.9-.9v-1.8a.9.9 0 0 1 .9-.9Z"
+      />
+    </svg>
+  );
+}
+
+export function AppHeader() {
+  return (
+    <header className="border-b bg-card">
+      <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-6 py-2">
+        <Link to="/mock" aria-label="NeoReport, zur Startseite" className="flex items-center gap-2.5 rounded-lg">
+          <Logo />
+          <span className="text-lg leading-none font-extrabold tracking-[-0.03em]">NeoReport</span>
+        </Link>
+        <Badge variant="secondary" className="hidden sm:inline-flex">
+          {tenant}
+        </Badge>
+        <nav
+          aria-label="Hauptnavigation"
+          className="order-last flex basis-full flex-wrap gap-1 sm:order-none sm:flex-1 sm:basis-auto"
+        >
+          <Link
+            to="/mock"
+            activeOptions={{ exact: false }}
+            className={buttonVariants({
+              variant: "ghost",
+              className: "data-[status=active]:bg-secondary data-[status=active]:text-primary",
+            })}
+          >
+            Dokument erstellen
+          </Link>
+        </nav>
+        <div className="ml-auto flex items-center gap-3">
+          <ThemeToggle />
+          <Avatar>
+            <AvatarFallback>{currentUser.initials}</AvatarFallback>
+          </Avatar>
+          <span className="hidden flex-col text-sm leading-tight sm:flex">
+            <span className="font-semibold">{currentUser.name}</span>
+            <span className="text-muted-foreground">{currentUser.department}</span>
+          </span>
+        </div>
+      </div>
+    </header>
+  );
+}
