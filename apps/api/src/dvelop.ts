@@ -14,7 +14,7 @@ import {
   matchesEdit,
   writeProperties,
 } from "@neoreport/adapter-dvelop";
-import { render as renders, user as users } from "@neoreport/shared/db/schema";
+import { account, render as renders, user as users } from "@neoreport/shared/db/schema";
 import {
   DmsConflictError,
   DmsNotFoundError,
@@ -31,7 +31,7 @@ import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { database } from "./db";
-import { type AppEnv, assignRole, groupRole, requireAdmin, requireWriter } from "./rbac";
+import { type AppEnv, groupRole, provisionMembership, requireAdmin, requireWriter } from "./rbac";
 import { type Template, type TemplateRepo, render, templateRepo, validatePayload } from "./templates";
 
 const env = parseEnv(process.env);
@@ -40,6 +40,7 @@ const dvelop =
     ? {
         adapter: createDvelopAdapter({ baseUrl: env.DVELOP_BASE_URL, appPath: env.DVELOP_APP_PATH }),
         appPath: env.DVELOP_APP_PATH,
+        origin: new URL(env.DVELOP_BASE_URL).origin,
         groups: { admin: env.DVELOP_ADMIN_GROUPS, user: env.DVELOP_USER_GROUPS, reader: env.DVELOP_READER_GROUPS },
       }
     : undefined;
@@ -64,31 +65,62 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function dvelopUser(c: Context<AppEnv>): Promise<AppEnv["Variables"]["user"] | Response | undefined> {
+export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
   if (!dvelop) return undefined;
-  const isClient = c.req.path === clientPath;
-  if (!isClient && !dvelop.adapter.hasSession(c.req.raw.headers)) return undefined;
+  const path = c.req.path;
+  const dvelopRoute = path.startsWith("/api/v1/dms/dvelop/") || path.startsWith("/api/v1/admin/dvelop/");
+  const headers = new Headers(c.req.raw.headers);
+  if (!dvelopRoute && (platformUserId || !dvelop.adapter.hasSession(headers))) return undefined;
+  const isClient = path === clientPath;
   let identity;
   try {
-    identity = await dvelop.adapter.validateSession(c.req.raw.headers, isClient ? clientRedirect(c) : undefined);
+    identity = await dvelop.adapter.validateSession(headers, isClient ? clientRedirect(c) : undefined);
   } catch (error) {
     if (!(error instanceof DmsSessionExpiredError)) throw error;
     return isClient
       ? c.redirect(error.loginUrl, 302)
       : c.json({ error: "d.velop session expired", loginUrl: error.loginUrl }, 401);
   }
-  const role = groupRole(identity.groups, dvelop.groups);
   const groupsConfigured = Object.values(dvelop.groups).some((groups) => groups.length > 0);
-  if (!role && groupsConfigured) return c.json({ error: "Forbidden" }, 403);
-  // WHY: the d.velop IdP and the OIDC provider are both the customer's IdP, so the email links one account
-  await database
-    .insert(users)
-    .values({ id: crypto.randomUUID(), name: identity.name, email: identity.email, emailVerified: true })
-    .onConflictDoNothing({ target: users.email });
-  const [row] = await database.select().from(users).where(eq(users.email, identity.email));
-  if (!row) throw new Error(`d.velop user ${identity.id} was not stored`);
-  if (role) await assignRole(row.id, role);
-  return row;
+  const role = groupsConfigured ? groupRole(identity.groups, dvelop.groups) : "member";
+  if (!role) return c.json({ error: "Forbidden" }, 403);
+  const link = {
+    id: `${dvelop.origin}/identityprovider/scim/${encodeURIComponent(identity.id)}`,
+    accountId: identity.id,
+    providerId: "dvelop",
+  };
+  const findLinkedUser = () =>
+    database
+      .select({ user: users })
+      .from(account)
+      .innerJoin(users, eq(users.id, account.userId))
+      .where(
+        and(eq(account.id, link.id), eq(account.accountId, link.accountId), eq(account.providerId, link.providerId)),
+      );
+  let [linked] = await findLinkedUser();
+  if (!linked && !platformUserId) {
+    await database.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(users)
+        .values({ id: crypto.randomUUID(), name: identity.name, email: identity.email.toLowerCase() })
+        .onConflictDoNothing({ target: users.email })
+        .returning({ id: users.id });
+      if (!created) return;
+      const [claimed] = await tx
+        .insert(account)
+        .values({ ...link, userId: created.id })
+        .onConflictDoNothing({ target: account.id })
+        .returning({ id: account.id });
+      if (!claimed) {
+        await tx.delete(users).where(eq(users.id, created.id));
+        return;
+      }
+      await provisionMembership(tx, created.id);
+    });
+    [linked] = await findLinkedUser();
+  }
+  if (!linked || (platformUserId && linked.user.id !== platformUserId)) return c.json({ error: "Forbidden" }, 403);
+  return { user: linked.user, role, headers };
 }
 
 const bindingCache = new WeakMap<TemplateRepo, Promise<Binding[]>>();
@@ -449,8 +481,8 @@ const extensionsRoute = createRoute({
 async function loadContext(c: Context<AppEnv>, repoId: string, docId: string) {
   const { adapter } = configured();
   const [object, categories, all] = await Promise.all([
-    adapter.getObject(c.req.raw.headers, repoId, docId),
-    adapter.objectDefinitions(c.req.raw.headers, repoId),
+    adapter.getObject(c.get("dvelopHeaders"), repoId, docId),
+    adapter.objectDefinitions(c.get("dvelopHeaders"), repoId),
     bindings(),
   ]);
   return { object, categories, all };
@@ -461,7 +493,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
     const { adapter, appPath } = configured();
     const { repoId, docId, mode } = c.req.valid("query");
     try {
-      await adapter.getObject(c.req.raw.headers, repoId, docId);
+      await adapter.getObject(c.get("dvelopHeaders"), repoId, docId);
     } catch (error) {
       if (error instanceof DmsSessionExpiredError) return c.redirect(adapter.loginUrl(clientRedirect(c)), 302);
       if (!(error instanceof DmsNotFoundError)) throw error;
@@ -502,7 +534,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
       const parentId = isFolder(object, categories) ? object.id : undefined;
       const { values } = writeProperties(extractDmsProperties(template.schema, payload), target, binding);
       const missing = await adapter
-        .validate(c.req.raw.headers, repoId, { categoryId: target.id, properties: values, parentId })
+        .validate(c.get("dvelopHeaders"), repoId, { categoryId: target.id, properties: values, parentId })
         .then(
           () => [],
           (error: unknown) => {
@@ -518,7 +550,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
   .openapi(envelopeRoute, async (c) => {
     const { adapter } = configured();
     const { repoId, docId } = c.req.valid("param");
-    const headers = c.req.raw.headers;
+    const headers = c.get("dvelopHeaders");
     try {
       const [{ object, categories, all }, versions] = await Promise.all([
         loadContext(c, repoId, docId),
@@ -559,7 +591,10 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
     const { adapter } = configured();
     const { repoId, propertyRef } = c.req.valid("param");
     try {
-      const [categories, all] = await Promise.all([adapter.objectDefinitions(c.req.raw.headers, repoId), bindings()]);
+      const [categories, all] = await Promise.all([
+        adapter.objectDefinitions(c.get("dvelopHeaders"), repoId),
+        bindings(),
+      ]);
       const binding = all.find(({ bindingId }) => bindingId === c.req.valid("json").bindingId);
       const template = binding && templateRepo().templates.get(binding.templateId);
       const target = binding && findCategory(categories, binding.targetCategory);
@@ -568,7 +603,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
           ? fieldsOf(template, target, binding).find(({ name }) => name === propertyRef)
           : undefined;
       if (!field || !target) return c.json({ error: "The property is not mapped for this binding" }, 404);
-      const values = await adapter.validValues(c.req.raw.headers, repoId, field.propertyId, target.id);
+      const values = await adapter.validValues(c.get("dvelopHeaders"), repoId, field.propertyId, target.id);
       return c.json({ values: values ?? null }, 200);
     } catch (error) {
       return failure(c, error);
@@ -579,7 +614,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
     const { repoId } = c.req.valid("param");
     const { contextDocId, bindingId, mode, payload, renderId, expectedVersion, alterationText, ...body } =
       c.req.valid("json");
-    const headers = c.req.raw.headers;
+    const headers = c.get("dvelopHeaders");
     const userId = c.get("user").id;
     const repo = templateRepo();
     const binding = (await bindings(repo)).find((entry) => entry.bindingId === bindingId);
@@ -736,7 +771,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
       );
     if (!row?.parentId) return c.json({ error: "Unknown render with folder link" }, 404);
     try {
-      await adapter.linkToFolder(c.req.raw.headers, repoId, row.parentId, docId);
+      await adapter.linkToFolder(c.get("dvelopHeaders"), repoId, row.parentId, docId);
       await database.update(renders).set({ error: null }).where(eq(renders.id, row.id));
       return c.json({ linked: true as const }, 200);
     } catch (error) {
@@ -746,7 +781,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
   .openapi(installationRoute, async (c) => {
     const { adapter } = configured();
     const { repoId } = c.req.valid("param");
-    const headers = c.req.raw.headers;
+    const headers = c.get("dvelopHeaders");
     try {
       const [repository, source, categories, extensions, all] = await Promise.all([
         adapter.repository(headers, repoId),
@@ -796,7 +831,10 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
     const { adapter, appPath } = configured();
     const { repoId } = c.req.valid("param");
     try {
-      const [categories, all] = await Promise.all([adapter.objectDefinitions(c.req.raw.headers, repoId), bindings()]);
+      const [categories, all] = await Promise.all([
+        adapter.objectDefinitions(c.get("dvelopHeaders"), repoId),
+        bindings(),
+      ]);
       const ids = (refs: string[]) => [...new Set(refs.flatMap((ref) => findCategory(categories, ref)?.id ?? []))];
       const entry = `${appPath}${clientPath}?repoId={repository.id}&docId={dmsobject.property_document_id}`;
       const repository = { propertyId: "repository.id", operator: "or", values: [repoId] };
@@ -837,7 +875,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
           ],
         },
       ];
-      await adapter.registerExtensions(c.req.raw.headers, extensions);
+      await adapter.registerExtensions(c.get("dvelopHeaders"), extensions);
       return c.json({ extensions: extensions.map(({ id }) => id) }, 200);
     } catch (error) {
       return failure(c, error);

@@ -11,9 +11,11 @@ import {
   fakeSessions,
 } from "@neoreport/adapter-dvelop/fake";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
+import { account, member, user } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
+import { makeSignature } from "better-auth/crypto";
 import { $ } from "bun";
-import { groupRole } from "./rbac";
+import { eq } from "drizzle-orm";
 import { loadTemplateRepo } from "./templates";
 
 const fake = createFakeDvelop();
@@ -33,7 +35,9 @@ const admin = createDatabase(adminUrl);
 await admin.$client.query(`CREATE DATABASE ${databaseName}`);
 Object.assign(process.env, testEnv);
 const { app } = await import("./app");
+const { auth } = await import("./auth");
 const { database } = await import("./db");
+const { groupRole } = await import("./rbac");
 
 const invoice = {
   kunde: { name: "Hofmann Bau GmbH", strasse: "Am Werkhof 7", plz: "54321", ort: "Beispielstadt", kundennummer: "K-1" },
@@ -46,14 +50,30 @@ let workDir: string;
 type Stored = { renderId: string; objectId: string; versionId?: string; href?: string; linked?: boolean };
 const read = <T = Record<string, unknown>>(response: Response) => response.json() as Promise<T>;
 
-function call(token: string | undefined, path: string, init: { method?: string; body?: unknown } = {}) {
+function call(
+  token: string | undefined,
+  path: string,
+  init: { method?: string; body?: unknown; session?: string } = {},
+) {
   const headers = new Headers({ "Content-Type": "application/json" });
-  if (token) headers.set("Cookie", `AuthSessionId=${encodeURIComponent(token)}`);
+  const cookies = [init.session, token && `AuthSessionId=${encodeURIComponent(token)}`].filter(Boolean);
+  if (cookies.length) headers.set("Cookie", cookies.join("; "));
   return app.request(path, {
     method: init.method ?? (init.body === undefined ? "GET" : "POST"),
     headers,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
+}
+
+async function platformSession(email: string) {
+  const { internalAdapter, authCookies, secret } = await auth.$context;
+  const local = await internalAdapter.createUser(
+    { email, name: "OIDC User", emailVerified: true },
+    { method: "oauth", oauth: { providerId: "oidc" } },
+  );
+  const active = await internalAdapter.createSession(local.id);
+  const signed = `${active.token}.${await makeSignature(active.token, secret)}`;
+  return { userId: local.id, session: `${authCookies.sessionToken.name}=${encodeURIComponent(signed)}` };
 }
 
 function store(token: string, body: Record<string, unknown>) {
@@ -63,6 +83,9 @@ function store(token: string, body: Record<string, unknown>) {
 }
 
 beforeAll(async () => {
+  expect((await database.$client.query<{ name: string }>("SELECT current_database() AS name")).rows[0]?.name).toBe(
+    databaseName,
+  );
   await migrateDatabase(database);
   workDir = await mkdtemp(join(tmpdir(), "neoreport-dvelop-"));
   const source = join(workDir, "source");
@@ -139,6 +162,55 @@ describe("gateway and silent SSO", () => {
       `/identityprovider/login?redirect=${encodeURIComponent(`/neoreport${entry}`)}`,
     );
   });
+
+  test("an OIDC session cannot use another d.velop principal on the same request", async () => {
+    const { session } = await platformSession("separate@neoreport.test");
+
+    const me = await call(fakeSessions.writer, "/api/v1/me", { session });
+    expect(await me.json()).toMatchObject({ name: "OIDC User", role: "member" });
+    expect((await call(fakeSessions.writer, `${objects}/${fakeObjects.folder}/templates`, { session })).status).toBe(
+      403,
+    );
+    expect((await call("expired", `${objects}/${fakeObjects.folder}/templates`, { session })).status).toBe(401);
+  });
+
+  test("an explicitly linked SCIM principal uses its live role on d.velop routes", async () => {
+    const { userId, session } = await platformSession("rita@neoreport.test");
+    await database.insert(account).values({
+      id: `${dms.url.origin}/identityprovider/scim/u-rita`,
+      accountId: "u-rita",
+      providerId: "dvelop",
+      userId,
+    });
+
+    try {
+      expect((await call(fakeSessions.reader, `${objects}/${fakeObjects.folder}/templates`, { session })).status).toBe(
+        200,
+      );
+      expect(
+        (await call(fakeSessions.reader, `/api/v1/dms/dvelop/${fakeRepoId}/documents`, { session, body: {} })).status,
+      ).toBe(403);
+      expect(await (await call(fakeSessions.reader, "/api/v1/me", { session })).json()).toMatchObject({
+        role: "member",
+      });
+    } finally {
+      await database.delete(user).where(eq(user.id, userId));
+    }
+  });
+
+  test("a SCIM email that matches an OIDC user does not link the accounts", async () => {
+    const { userId, session } = await platformSession("ada@dvelop.test");
+
+    try {
+      expect((await call(fakeSessions.admin, "/api/v1/me")).status).toBe(403);
+      expect((await call(fakeSessions.admin, `${objects}/${fakeObjects.folder}/templates`, { session })).status).toBe(
+        403,
+      );
+      expect(await (await call(undefined, "/api/v1/me", { session })).json()).toMatchObject({ role: "member" });
+    } finally {
+      await database.delete(user).where(eq(user.id, userId));
+    }
+  });
 });
 
 describe("roles", () => {
@@ -153,6 +225,24 @@ describe("roles", () => {
 
   test("users without a configured IdP group get no access", async () => {
     expect((await call(fakeSessions.outsider, "/api/v1/me")).status).toBe(403);
+  });
+
+  test("removing an OIDC membership takes effect on an existing session without reprovisioning", async () => {
+    const { userId, session } = await platformSession("revoked@neoreport.test");
+    expect(await (await call(undefined, "/api/v1/me", { session })).json()).toMatchObject({ role: "member" });
+
+    await database.update(member).set({ role: "reader" }).where(eq(member.userId, userId));
+    expect((await call(undefined, "/api/v1/dms/store", { session, body: {} })).status).toBe(403);
+    await database.delete(member).where(eq(member.userId, userId));
+
+    expect((await call(undefined, "/api/v1/me", { session })).status).toBe(403);
+    expect((await call(undefined, "/api/v1/dms/store", { session, body: {} })).status).toBe(403);
+    expect(await database.select().from(member).where(eq(member.userId, userId))).toEqual([]);
+  });
+
+  test("the organization plugin does not offer a public membership API", async () => {
+    const { session } = await platformSession("org-endpoints@neoreport.test");
+    expect((await call(undefined, "/api/auth/organization/list", { session })).status).toBe(404);
   });
 
   test("readers read the context but cannot store, version or link", async () => {

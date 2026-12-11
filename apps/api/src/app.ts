@@ -58,7 +58,7 @@ const meRoute = createRoute({
       },
     },
     401: { description: "No session" },
-    403: { description: "d.velop user without a configured IdP group" },
+    403: { description: "Missing organization membership or d.velop role" },
   },
 });
 
@@ -352,10 +352,15 @@ app.on(["GET", "HEAD"], "/.well-known/*", (c) => auth.handler(c.req.raw));
 app.all("/api/mcp", bodyLimit({ maxSize: 1024 * 1024 }), (c) => mcp(c.req.raw));
 app.use("/api/v1/*", async (c, next) => {
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
-  const user = session?.user ?? (await dvelopUser(c));
-  if (user instanceof Response) return user;
+  const dvelop = await dvelopUser(c, session?.user.id);
+  if (dvelop instanceof Response) return dvelop;
+  const user = dvelop?.user ?? session?.user;
   if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const access = await membership(user.id);
+  if (!access) return c.json({ error: "Forbidden" }, 403);
   c.set("user", user);
+  c.set("membership", dvelop ? { ...access, role: dvelop.role } : access);
+  if (dvelop) c.set("dvelopHeaders", dvelop.headers);
   await next();
 });
 
@@ -370,8 +375,8 @@ const routes = app
     return c.json({ commitSha }, 200);
   })
   .openapi(meRoute, async (c) => {
-    const { id, name, email } = c.get("user");
-    return c.json({ name, email, ...(await membership(id)) }, 200);
+    const { name, email } = c.get("user");
+    return c.json({ name, email, ...c.get("membership") }, 200);
   })
   .openapi(templatesRoute, (c) =>
     c.json(
