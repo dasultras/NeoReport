@@ -222,8 +222,7 @@ function ImportResult({
       templateId: imported.templateId,
       title: imported.title,
       fileName: file.name,
-      url: URL.createObjectURL(file),
-      size: file.size,
+      pdf: { url: URL.createObjectURL(file), size: file.size },
       payload: imported.payload,
       manifest: imported.manifest,
     });

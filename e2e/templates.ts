@@ -1,0 +1,21 @@
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { $ } from "bun";
+import { parseEnv } from "../packages/shared/src/env";
+
+// WHY: the upstream demo repo has no x-dms-property yet, so the E2E maps the invoice fields itself
+const dir = process.argv[2];
+if (!dir) throw new Error("usage: bun e2e/templates.ts <directory>");
+
+await rm(dir, { recursive: true, force: true });
+await $`git clone --quiet --depth 1 ${parseEnv({}).GIT_REPO_URL} ${dir}`;
+const schemaPath = join(dir, "templates/rechnung/schema.json");
+const schema = await Bun.file(schemaPath).json();
+const { kunde, rechnung } = schema.properties;
+kunde.properties.name["x-dms-property"] = "correspondent";
+kunde.properties.kundennummer["x-dms-property"] = "Kundennummer";
+rechnung.properties.nummer["x-dms-property"] = "title";
+rechnung.properties.datum["x-dms-property"] = "created";
+rechnung.properties.kostenstelle["x-dms-property"] = "Kostenstelle";
+await Bun.write(schemaPath, JSON.stringify(schema, null, 2));
+await $`git -C ${dir} -c user.name=E2E -c user.email=e2e@neoreport.local commit --quiet -am ${"test: map invoice fields to DMS properties"}`;
