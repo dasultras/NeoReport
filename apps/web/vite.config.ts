@@ -8,5 +8,5 @@ const { HOST, PORT } = parseEnv(process.env);
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { tsconfigPaths: true },
-  server: { proxy: { "/api": `http://${HOST}:${PORT}` } },
+  server: { proxy: { "/api": `http://${HOST}:${PORT}`, "/.well-known": `http://${HOST}:${PORT}` } },
 });
