@@ -42,8 +42,9 @@ ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3000 \
     PDF_STORAGE_DIR=/var/lib/neoreport/pdfs
-# WHY: a fresh named volume copies this directory's owner, so the non-root app can write generated PDFs
+# WHY: a fresh volume copies this directory's owner, so the non-root app can write generated PDFs
 RUN install -d -m 0700 -o bun -g bun "$PDF_STORAGE_DIR"
+VOLUME ["${PDF_STORAGE_DIR}"]
 USER bun
 EXPOSE 3000
 CMD ["bun", "apps/api/src/index.ts"]
