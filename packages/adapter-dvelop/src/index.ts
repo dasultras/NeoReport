@@ -47,7 +47,7 @@ const versionList = z.object({
   ),
 });
 const scimUser = z.object({
-  id: z.string(),
+  id: z.string().min(1),
   userName: z.string().nullish(),
   displayName: z.string().nullish(),
   emails: z.array(z.object({ value: z.string() })).nullish(),
@@ -453,21 +453,33 @@ export function createDvelopAdapter({
       headers: Headers,
       repoId: string,
       {
-        categoryId,
+        category,
         properties,
         parentId,
         objectId,
-      }: { categoryId: string; properties: Record<string, string[]>; parentId?: string; objectId?: string },
+      }: { category: DvelopCategory; properties: Record<string, string[]>; parentId?: string; objectId?: string },
     ): Promise<void> {
-      const single = Object.entries(properties).filter(([, values]) => values.length === 1);
-      const multi = Object.entries(properties).filter(([, values]) => values.length !== 1);
+      const extendedProperties: Record<string, string> = {};
+      const multivalueExtendedProperties: Record<string, Record<number, string>> = {};
+      const failures = [];
+      for (const [property, values] of Object.entries(properties)) {
+        const field = category.propertyFields.find(({ id }) => id === property);
+        if (!field || field.isSystemProperty) {
+          failures.push({ property, message: "Wähle für diese Zuordnung eine erweiterte DMS-Eigenschaft." });
+        } else if (field.isList) {
+          multivalueExtendedProperties[property] = Object.fromEntries(values.map((value, slot) => [slot + 1, value]));
+        } else if (values.length === 1) {
+          extendedProperties[property] = values[0]!;
+        } else {
+          failures.push({ property, message: "Diese DMS-Eigenschaft erwartet einen einzelnen Wert." });
+        }
+      }
+      if (failures.length > 0) throw new DmsValidationError(failures);
       const body = {
         type: objectId ? 1 : 2,
-        objectDefinitionId: categoryId,
-        extendedProperties: Object.fromEntries(single.map(([key, [value]]) => [key, value])),
-        multivalueExtendedProperties: Object.fromEntries(
-          multi.map(([key, values]) => [key, Object.fromEntries(values.map((value, slot) => [slot + 1, value]))]),
-        ),
+        objectDefinitionId: category.id,
+        extendedProperties,
+        multivalueExtendedProperties,
         ...(objectId ? { id: objectId } : parentId ? { dossierId: parentId } : {}),
       };
       const path = objectId

@@ -609,15 +609,13 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
       const payload = prefillFromDms(template.schema, metadata);
       const parentId = isFolder(object, categories) ? object.id : undefined;
       const { values } = writeProperties(extractDmsProperties(template.schema, payload), target, binding);
-      const missing = await adapter
-        .validate(headers, repoId, { categoryId: target.id, properties: values, parentId })
-        .then(
-          () => [],
-          (error: unknown) => {
-            if (error instanceof DmsValidationError) return fieldErrors(error, fields, target);
-            throw error;
-          },
-        );
+      const missing = await adapter.validate(headers, repoId, { category: target, properties: values, parentId }).then(
+        () => [],
+        (error: unknown) => {
+          if (error instanceof DmsValidationError) return fieldErrors(error, fields, target);
+          throw error;
+        },
+      );
       return c.json({ context, binding: choice, payload, missing, fields }, 200);
     } catch (error) {
       return failure(c, error);
@@ -783,7 +781,20 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
         return c.json({ error: "The binding does not match the DMS object", details: [] }, 422);
       }
       parentId = mode === "new" && isFolder(object, categories) ? object.id : undefined;
-      const { values } = writeProperties(extractDmsProperties(template.schema, payload), target, binding);
+      const { values, unmapped } = writeProperties(extractDmsProperties(template.schema, payload), target, binding);
+      const explicitFailures = schemaMappings(template.schema).flatMap(({ path, write }) =>
+        write && Object.hasOwn(binding.properties, write) && unmapped.includes(write)
+          ? [
+              {
+                property: `.${path.join(".")}`,
+                message: `Die DMS-Zuordnung für „${write}“ konnte nicht aufgelöst werden.`,
+              },
+            ]
+          : [],
+      );
+      if (explicitFailures.length > 0) {
+        return c.json({ error: "The DMS binding could not be resolved", details: explicitFailures }, 422);
+      }
       properties = values;
       if (mode === "version") {
         const [current] = await adapter.versions(headers, repoId, object.id);
@@ -812,8 +823,8 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
         headers,
         repoId,
         mode === "new"
-          ? { categoryId: target.id, properties, parentId }
-          : { categoryId: target.id, properties, objectId: object.id },
+          ? { category: target, properties, parentId }
+          : { category: target, properties, objectId: object.id },
       );
     } catch (error) {
       if (error instanceof DmsValidationError && target && binding) {

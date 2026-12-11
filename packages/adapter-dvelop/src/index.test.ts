@@ -412,21 +412,56 @@ describe("store", () => {
 });
 
 describe("validation and value lists", () => {
+  test("validates one list entry in slot 1 and rejects writes to system properties", async () => {
+    const calls: unknown[] = [];
+    const recording = createDvelopAdapter({
+      baseUrl,
+      appPath: "/neoreport",
+      fetchImpl: async (url, init) => {
+        calls.push(await new Request(url, init).json());
+        return new Response(null, { status: 200 });
+      },
+    });
+    const category = {
+      id: "RECH",
+      uniqueId: "invoice",
+      displayName: "Rechnung",
+      objectType: 0,
+      propertyFields: [
+        { id: "42", uniqueId: "cost_center", displayName: "Kostenstelle", isList: true },
+        { id: "property_ver_id", uniqueId: "version_id", displayName: "Version", isSystemProperty: true },
+      ],
+    };
+    const headers = session(fakeSessions.writer);
+    await recording.validate(headers, fakeRepoId, { category, properties: { "42": ["4711"] } });
+    expect(calls).toEqual([
+      {
+        type: 2,
+        objectDefinitionId: "RECH",
+        extendedProperties: {},
+        multivalueExtendedProperties: { "42": { 1: "4711" } },
+      },
+    ]);
+    await expect(
+      recording.validate(headers, fakeRepoId, { category, properties: { property_ver_id: ["1_1"] } }),
+    ).rejects.toBeInstanceOf(DmsValidationError);
+    expect(calls).toHaveLength(1);
+  });
+
   test("maps required and value list errors of storevalidate and update/validate", async () => {
     const headers = session(fakeSessions.writer);
+    const category = findCategory(await adapter.objectDefinitions(headers, fakeRepoId), "RECH")!;
 
+    expect(await fields(adapter.validate(headers, fakeRepoId, { category, properties: { "42": ["4711"] } }))).toEqual([
+      { property: "40", message: "Bitte einen Wert angeben." },
+    ]);
     expect(
-      await fields(adapter.validate(headers, fakeRepoId, { categoryId: "RECH", properties: { "42": ["4711"] } })),
-    ).toEqual([{ property: "40", message: "Bitte einen Wert angeben." }]);
-    expect(
-      await fields(
-        adapter.validate(headers, fakeRepoId, { categoryId: "RECH", properties: { "40": ["RE-1"], "42": ["9999"] } }),
-      ),
+      await fields(adapter.validate(headers, fakeRepoId, { category, properties: { "40": ["RE-1"], "42": ["9999"] } })),
     ).toEqual([{ property: "42", message: "Der Wert ist in der Werteliste nicht enthalten." }]);
     expect(
       await fields(
         adapter.validate(headers, fakeRepoId, {
-          categoryId: "RECH",
+          category,
           properties: { "40": ["RE-1"], "42": ["4711"] },
           parentId: fakeObjects.folder,
         }),
@@ -435,7 +470,7 @@ describe("validation and value lists", () => {
     expect(
       await fields(
         adapter.validate(headers, fakeRepoId, {
-          categoryId: "RECH",
+          category,
           properties: { "42": ["4800"] },
           objectId: fakeObjects.plainPdf,
         }),
