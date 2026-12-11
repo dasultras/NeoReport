@@ -11,7 +11,7 @@ import { and, eq } from "drizzle-orm";
 import type { Handler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
-import { auth } from "./auth";
+import { auth, handleAuthRequest } from "./auth";
 import { database } from "./db";
 import { dvelopRoutes, dvelopUser } from "./dvelop";
 import { mcpRoute } from "./mcp";
@@ -348,7 +348,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export const app = new OpenAPIHono<AppEnv>();
 
-app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
+app.on(["GET", "POST"], "/api/auth/*", (c) => handleAuthRequest(c.req.raw));
 app.on(["GET", "HEAD"], "/.well-known/*", (c) => auth.handler(c.req.raw));
 app.all("/api/mcp", bodyLimit({ maxSize: 1024 * 1024 }), (c) => mcp(c.req.raw));
 app.use("/api/v1/*", async (c, next) => {

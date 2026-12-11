@@ -10,14 +10,17 @@ import { database } from "./db";
 import { provisionMembership } from "./rbac";
 
 const env = parseEnv(process.env);
+const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : "";
+const baseURL = appPath ? new URL(`${appPath}/api/auth`, env.BETTER_AUTH_URL).href : env.BETTER_AUTH_URL;
 
-export const mcpResource = new URL("/api/mcp", env.BETTER_AUTH_URL).href;
+export const mcpResource = new URL(`${appPath}/api/mcp`, env.BETTER_AUTH_URL).href;
 
 const organizationRoles = organization({ roles: { admin: adminAc, member: memberAc, reader: memberAc } });
 
 export const auth = betterAuth({
   secret: env.BETTER_AUTH_SECRET,
-  baseURL: env.BETTER_AUTH_URL,
+  baseURL,
+  advanced: { defaultCookieAttributes: { path: appPath || "/" } },
   database: drizzleAdapter(database, { provider: "pg" }),
   account: { accountLinking: { enabled: false } },
   databaseHooks: {
@@ -38,9 +41,16 @@ export const auth = betterAuth({
       ],
     }),
     jwt({ disableSettingJwtHeader: true }),
-    mcp({ loginPage: "/anmelden", consentPage: "/zugriff", resource: mcpResource }),
+    mcp({ loginPage: `${appPath}/anmelden`, consentPage: `${appPath}/zugriff`, resource: mcpResource }),
     cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
     // INVARIANT: organization membership is provisioned server-side
     { ...organizationRoles, endpoints: {} },
   ],
 });
+
+export function handleAuthRequest(request: Request) {
+  if (!appPath) return auth.handler(request);
+  const url = new URL(request.url);
+  url.pathname = `${appPath}${url.pathname}`;
+  return auth.handler(new Request(url.href, request));
+}
