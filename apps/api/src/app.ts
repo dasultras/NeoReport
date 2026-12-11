@@ -14,7 +14,7 @@ import { PgBoss } from "pg-boss";
 import { auth } from "./auth";
 import { batchDir, batchRoutes } from "./batch";
 import { database } from "./db";
-import { loadTemplateRepo, render, templateRepo, validatePayload } from "./templates";
+import { loadTemplateRepo, payloadMaxBytes, render, templateRepo, validatePayload } from "./templates";
 import { verifyWebhook } from "./webhook";
 
 const env = parseEnv(process.env);
@@ -48,8 +48,7 @@ const meRoute = createRoute({
   },
 });
 
-// WHY: Typst receives the payload as one CLI argument, which Linux caps at 128 KiB
-const payloadLimit = bodyLimit({ maxSize: 100 * 1024 });
+const payloadLimit = bodyLimit({ maxSize: payloadMaxBytes });
 const errorSchema = z.object({ error: z.string() });
 const invalidPayloadSchema = errorSchema.extend({
   details: z.array(z.object({ property: z.string().optional(), message: z.string().optional() })),

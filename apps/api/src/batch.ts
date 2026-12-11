@@ -8,14 +8,12 @@ import { and, asc, count, desc, eq, isNotNull, max, min, sql } from "drizzle-orm
 import { bodyLimit } from "hono/body-limit";
 import type { PgBoss } from "pg-boss";
 import type { auth } from "./auth";
-import { render, templateRepo, validatePayload } from "./templates";
+import { payloadMaxBytes, render, templateRepo, validatePayload } from "./templates";
 
 export const batchDir = join(tmpdir(), "neoreport-batches");
 const queue = "batch-render";
 const deadLetterQueue = "batch-render-failed";
 const retryLimit = 3;
-// WHY: Typst receives the payload as one CLI argument, which Linux caps at 128 KiB
-const payloadLimit = 100 * 1024;
 
 type BatchJob = { renderId: string; payload: Record<string, unknown> };
 type BatchDeps = { boss: PgBoss; database: AppDatabase; dms?: DmsAdapter; batchDir: string };
@@ -284,7 +282,7 @@ export function batchRoutes({ boss, database, dms, batchDir: dir }: BatchDeps) {
       if (!template) return c.json({ error: "Unknown template" }, 404);
       if (target === "create" && !dms) return c.json({ error: "No DMS configured" }, 404);
       const details = items.flatMap(({ payload }, index) =>
-        Buffer.byteLength(JSON.stringify(payload)) > payloadLimit
+        Buffer.byteLength(JSON.stringify(payload)) > payloadMaxBytes
           ? [{ index, message: "Payload larger than 100 KiB" }]
           : validatePayload(template, payload).map((detail) => ({ index, ...detail })),
       );

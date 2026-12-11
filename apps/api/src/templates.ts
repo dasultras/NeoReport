@@ -15,6 +15,8 @@ export type TemplateRepo = {
 };
 
 const validator = customizeValidator();
+// WHY: Typst receives the payload as one CLI argument, which Linux caps at 128 KiB
+export const payloadMaxBytes = 100 * 1024;
 
 // WHY: Typst attaches files only from source, so this wrapper adds the envelope and keeps templates unaware of it
 const envelope = `
