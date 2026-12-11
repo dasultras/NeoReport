@@ -229,6 +229,80 @@ describe("store", () => {
     expect(second).toMatchObject({ status: "rejected", reason: expect.any(DmsConflictError) });
     expect(fake.state.objects.get(fakeObjects.plainPdf)?.versions).toHaveLength(2);
   });
+
+  test("sends the configured gateway origin and the DMS update media type", async () => {
+    const calls: Request[] = [];
+    const strict = createDvelopAdapter({
+      baseUrl,
+      appPath: "/neoreport",
+      fetchImpl: (url, init) => {
+        const request = new Request(url, init);
+        if (request.method !== "GET") calls.push(request);
+        return fake.fetch(request);
+      },
+    });
+    const headers = session(fakeSessions.writer);
+    headers.set("Origin", "https://different.example.test");
+    await strict.update(headers, fakeRepoId, fakeObjects.plainPdf, {
+      fileName: "rechnung.pdf",
+      pdf,
+      properties: {},
+      expectedVersion: "1_1",
+    });
+
+    expect(
+      calls.map((request) => [request.method, request.headers.get("Origin"), request.headers.get("Content-Type")]),
+    ).toEqual([
+      ["POST", baseUrl, "application/octet-stream"],
+      ["PUT", baseUrl, "application/hal+json"],
+    ]);
+  });
+
+  test("rejects a stale revision when an external update finishes during the upload", async () => {
+    const headers = session(fakeSessions.writer);
+    const update = { fileName: "rechnung.pdf", pdf, properties: {}, expectedVersion: "1_1" };
+    const slow = createDvelopAdapter({
+      baseUrl,
+      appPath: "/neoreport",
+      fetchImpl: async (url, init) => {
+        const response = await fake.fetch(new Request(url, init));
+        if (init.method === "POST" && new URL(url).pathname.endsWith("/blob/chunk")) {
+          await adapter.update(headers, fakeRepoId, fakeObjects.plainPdf, { ...update, alterationText: "Extern" });
+        }
+        return response;
+      },
+    });
+
+    await expect(slow.update(headers, fakeRepoId, fakeObjects.plainPdf, update)).rejects.toBeInstanceOf(
+      DmsConflictError,
+    );
+    expect(fake.state.objects.get(fakeObjects.plainPdf)?.versions.map(({ alterationText }) => alterationText)).toEqual([
+      "",
+      "Extern",
+    ]);
+  });
+
+  test("rejects a stale revision regardless of the order of the DMS version list", async () => {
+    const headers = session(fakeSessions.writer);
+    const update = { fileName: "rechnung.pdf", pdf, properties: {}, expectedVersion: "1_1" };
+    await adapter.update(headers, fakeRepoId, fakeObjects.plainPdf, update);
+
+    const unsorted = createDvelopAdapter({
+      baseUrl,
+      appPath: "/neoreport",
+      fetchImpl: async (url, init) => {
+        const response = await fake.fetch(new Request(url, init));
+        if (!new URL(url).pathname.endsWith("/v")) return response;
+        const body = (await response.json()) as { versions: unknown[] };
+        return Response.json({ ...body, versions: body.versions.toReversed() });
+      },
+    });
+
+    await expect(unsorted.update(headers, fakeRepoId, fakeObjects.plainPdf, update)).rejects.toBeInstanceOf(
+      DmsConflictError,
+    );
+    expect(fake.state.objects.get(fakeObjects.plainPdf)?.versions).toHaveLength(2);
+  });
 });
 
 describe("validation and value lists", () => {

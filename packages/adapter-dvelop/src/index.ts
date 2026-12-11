@@ -40,6 +40,7 @@ const versionList = z.object({
   versions: z.array(
     z.object({
       id: z.string(),
+      creationDate: z.iso.datetime({ offset: true }),
       alterationText: z.string().nullish(),
       _links: z.object({ mainblobcontent: href }).optional(),
     }),
@@ -241,7 +242,12 @@ export function createDvelopAdapter({
     const response = await fetchImpl(`${origin}${path}`, {
       ...init,
       redirect: "manual",
-      headers: { Accept: "application/hal+json, application/json", ...init.headers, Authorization: `Bearer ${token}` },
+      headers: {
+        Accept: "application/hal+json, application/json",
+        ...init.headers,
+        Authorization: `Bearer ${token}`,
+        ...(init.method && init.method !== "GET" && init.method !== "HEAD" && { Origin: origin }),
+      },
     });
     if (response.status === 401) throw new DmsSessionExpiredError(loginUrl());
     if (response.status === 404) throw new DmsNotFoundError(`d.velop ${init.method ?? "GET"} ${path} returned 404`);
@@ -258,11 +264,13 @@ export function createDvelopAdapter({
 
   async function versions(headers: Headers, repoId: string, objectId: string): Promise<DvelopVersion[]> {
     const { versions: list } = await get(headers, repoPath(repoId, `/o2m/${segment(objectId)}/v`), versionList);
-    return list.map((version) => ({
-      id: version.id,
-      alterationText: version.alterationText ?? "",
-      mainblobHref: version["_links"]?.mainblobcontent?.href,
-    }));
+    return list
+      .toSorted((a, b) => Date.parse(b.creationDate) - Date.parse(a.creationDate))
+      .map((version) => ({
+        id: version.id,
+        alterationText: version.alterationText ?? "",
+        mainblobHref: version["_links"]?.mainblobcontent?.href,
+      }));
   }
 
   async function upload(headers: Headers, repoId: string, pdf: ArrayBuffer): Promise<string> {
@@ -489,11 +497,6 @@ export function createDvelopAdapter({
       if (activeVersionUpdates.has(path)) throw new DmsConflictError(`d.velop object ${objectId} is being updated`);
       activeVersionUpdates.add(path);
       try {
-        const [current] = await versions(headers, repoId, objectId);
-        // WHY: the DMSApp contract offers no atomic revision condition, so the base version is compared first
-        if (current?.id !== expectedVersion) {
-          throw new DmsConflictError(`d.velop object ${objectId} is at version ${current?.id}, not ${expectedVersion}`);
-        }
         const contentLocationUri = await upload(headers, repoId, pdf);
         const body = {
           filename: fileName,
@@ -502,7 +505,12 @@ export function createDvelopAdapter({
           sourceProperties: { properties: sourceProperties(properties) },
           ...(alterationText && { alterationText }),
         };
-        await ok(await send(headers, "PUT", path, body), path);
+        // UPSTREAM: DMSApp does not offer an atomic revision condition
+        const [current] = await versions(headers, repoId, objectId);
+        if (current?.id !== expectedVersion) {
+          throw new DmsConflictError(`d.velop object ${objectId} is at version ${current?.id}, not ${expectedVersion}`);
+        }
+        await ok(await send(headers, "PUT", path, body, "application/hal+json"), path);
         const [stored] = await versions(headers, repoId, objectId);
         return { objectId, versionId: stored?.id, href: detailsHref(repoId, objectId) };
       } finally {
