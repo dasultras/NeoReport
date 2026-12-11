@@ -3,15 +3,17 @@ import Form from "@rjsf/core";
 import { createSchemaUtils, toErrorSchema, type RJSFSchema, type RJSFValidationError } from "@rjsf/utils";
 import { Link, useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { cn } from "cn";
-import { Check, ChevronLeft, ChevronRight, CircleAlert, FileText } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, CircleAlert, FileInput, FileText, FolderInput } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { defaultFormStateBehavior, fieldId, templates, transformErrors, validator, widgets } from "@/components/rjsf";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { findDocument, saveDocument } from "@/lib/documents";
+import { isRecord } from "@/lib/migrate";
 import { renderPreview, withRequiredExamples } from "@/lib/preview";
 
 type FormData = Record<string, unknown>;
@@ -97,7 +99,21 @@ function Preview({
   );
 }
 
-function TemplateForm({ templateId, schema, example }: { templateId: string; schema: RJSFSchema; example: unknown }) {
+function TemplateForm({
+  templateId,
+  schema,
+  example,
+  dms,
+  prefill,
+  prefillFailed,
+}: {
+  templateId: string;
+  schema: RJSFSchema;
+  example: unknown;
+  dms: { adapter?: string };
+  prefill?: { context: { objectId: string }; payload: FormData };
+  prefillFailed?: boolean;
+}) {
   const search = useSearch({ from: "/app/vorlagen/$templateId" });
   const navigate = useNavigate({ from: "/vorlagen/$templateId" });
   const schemaUtils = useMemo(() => createSchemaUtils(validator, schema, defaultFormStateBehavior), [schema]);
@@ -111,14 +127,30 @@ function TemplateForm({ templateId, schema, example }: { templateId: string; sch
   );
   const title = schema.title ?? templateId;
   const [formData, setFormData] = useState<FormData>(() => {
-    const defaults = schemaUtils.getDefaultFormState(schema, findDocument(search.dokument)?.payload ?? {});
+    const defaults = schemaUtils.getDefaultFormState(
+      schema,
+      findDocument(search.dokument)?.payload ?? prefill?.payload ?? {},
+    );
     return defaults && !Array.isArray(defaults) ? defaults : {};
   });
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const [visited, setVisited] = useState<ReadonlySet<string>>(new Set());
   const [revealAll, setRevealAll] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [storing, setStoring] = useState(false);
   const pendingFocus = useRef<string | undefined>(undefined);
+  // WHY: a retry under the same render id lets the DMS uniqueTag prevent a duplicate
+  const retryRenderId = useRef<string | undefined>(undefined);
+  const { adapter } = dms;
+
+  useEffect(() => {
+    if (!prefillFailed) return;
+    toast.add({
+      type: "error",
+      title: "Die Angaben aus dem DMS konnten nicht geladen werden.",
+      description: "Du kannst das Formular trotzdem leer ausfüllen.",
+    });
+  }, [prefillFailed]);
 
   useEffect(() => {
     if (!pendingFocus.current) return;
@@ -160,8 +192,7 @@ function TemplateForm({ templateId, schema, example }: { templateId: string; sch
         templateId,
         title,
         fileName: `${templateId}.pdf`,
-        url: URL.createObjectURL(pdf),
-        size: pdf.size,
+        pdf: { url: URL.createObjectURL(pdf), size: pdf.size },
         payload: formData,
         manifest: (await extractEnvelope(await pdf.arrayBuffer()))?.manifest,
       });
@@ -176,11 +207,51 @@ function TemplateForm({ templateId, schema, example }: { templateId: string; sch
     }
   }
 
-  const generateButton = (
-    <Button size="lg" disabled={!complete || generating} onClick={generate}>
-      {generating ? <Spinner data-icon="inline-start" /> : <FileText data-icon="inline-start" />}
-      {generating ? "PDF wird erzeugt…" : "PDF erzeugen"}
-    </Button>
+  async function store(dmsAdapter: string) {
+    setStoring(true);
+    try {
+      const response = await api.api.v1.dms.store.$post({
+        json: { templateId, payload: formData, renderId: retryRenderId.current },
+      });
+      if (!response.ok) {
+        const failure: unknown = await response.json().catch(() => undefined);
+        if (isRecord(failure) && typeof failure.renderId === "string") retryRenderId.current = failure.renderId;
+        throw new Error(`Die API antwortet mit ${response.status}. Ein neuer Versuch legt kein Duplikat an.`);
+      }
+      const stored = await response.json();
+      const document = saveDocument({
+        templateId,
+        title,
+        fileName: `${templateId}.pdf`,
+        payload: formData,
+        manifest: undefined,
+        dms: { adapter: dmsAdapter, objectId: stored.objectId, href: stored.href },
+      });
+      await navigate({ to: "/fertig/$documentId", params: { documentId: document.id } });
+    } catch (error) {
+      setStoring(false);
+      toast.add({
+        type: "error",
+        title: "Das PDF konnte nicht im DMS abgelegt werden.",
+        description: error instanceof Error ? error.message : "Versuch es gleich noch einmal.",
+      });
+    }
+  }
+
+  const busy = generating || storing;
+  const actions = (
+    <>
+      {adapter ? (
+        <Button variant="outline" size="lg" disabled={!complete || busy} onClick={() => store(adapter)}>
+          {storing ? <Spinner data-icon="inline-start" /> : <FolderInput data-icon="inline-start" />}
+          {storing ? "Wird im DMS abgelegt…" : "Im DMS ablegen"}
+        </Button>
+      ) : null}
+      <Button size="lg" disabled={!complete || busy} onClick={generate}>
+        {generating ? <Spinner data-icon="inline-start" /> : <FileText data-icon="inline-start" />}
+        {generating ? "PDF wird erzeugt…" : "PDF erzeugen"}
+      </Button>
+    </>
   );
 
   return (
@@ -201,9 +272,20 @@ function TemplateForm({ templateId, schema, example }: { templateId: string; sch
               {missingText(errors.length)}
             </Button>
           )}
-          {generateButton}
+          {actions}
         </div>
       </div>
+
+      {prefill ? (
+        <Alert>
+          <FileInput />
+          <AlertTitle>Aus dem DMS übernommen</AlertTitle>
+          <AlertDescription>
+            Felder mit Werten aus Dokument <span className="font-mono">{prefill.context.objectId}</span> sind
+            vorausgefüllt. Prüf sie, bevor du das PDF erzeugst.
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <section aria-label="Eingaben" className="flex flex-col gap-6">
@@ -258,7 +340,10 @@ function TemplateForm({ templateId, schema, example }: { templateId: string; sch
             widgets={widgets}
             extraErrors={toErrorSchema(shown)}
             showErrorList={false}
-            onChange={(event) => setFormData(event.formData ?? {})}
+            onChange={(event) => {
+              retryRenderId.current = undefined;
+              setFormData(event.formData ?? {});
+            }}
             onBlur={(id) => {
               if (!touched.has(id)) setTouched((previous) => new Set(previous).add(id));
             }}
@@ -266,8 +351,10 @@ function TemplateForm({ templateId, schema, example }: { templateId: string; sch
 
           {next ? null : (
             <p className="text-sm text-muted-foreground">
-              Nach dem Erzeugen lädst du das PDF herunter. Deine Eingaben stecken im PDF, du kannst es später
-              weiterbearbeiten.
+              {adapter
+                ? "Du lädst das PDF nach dem Erzeugen herunter oder legst es direkt im DMS ab."
+                : "Nach dem Erzeugen lädst du das PDF herunter."}{" "}
+              Deine Eingaben stecken im PDF, du kannst es später weiterbearbeiten.
             </p>
           )}
 
@@ -286,7 +373,7 @@ function TemplateForm({ templateId, schema, example }: { templateId: string; sch
                 <ChevronRight data-icon="inline-end" />
               </Button>
             ) : (
-              generateButton
+              <div className="flex flex-wrap justify-end gap-3">{actions}</div>
             )}
           </div>
         </section>

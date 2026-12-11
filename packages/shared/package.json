@@ -7,7 +7,8 @@
     "./env": "./src/env.ts",
     "./db": "./src/db/index.ts",
     "./db/schema": "./src/db/schema.ts",
-    "./envelope": "./src/envelope.ts"
+    "./envelope": "./src/envelope.ts",
+    "./dms": "./src/dms.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

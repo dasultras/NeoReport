@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json bun.lock ./
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
+COPY packages/adapter-paperless/package.json ./packages/adapter-paperless/
 COPY packages/shared/package.json ./packages/shared/
 
 FROM base AS build
@@ -31,6 +32,7 @@ RUN apt-get update \
 COPY --from=typst /usr/local/bin/typst /usr/local/bin/typst
 RUN bun install --frozen-lockfile --production
 COPY LICENSE ./
+COPY packages/adapter-paperless ./packages/adapter-paperless
 COPY packages/shared ./packages/shared
 COPY apps/api ./apps/api
 COPY --from=build /app/apps/web/dist ./apps/web/dist

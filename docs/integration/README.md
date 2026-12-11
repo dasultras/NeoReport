@@ -8,7 +8,7 @@
 
 - [d.velop documents](dvelop.md)
 - [Alfresco Community Edition](alfresco.md)
-- [Paperless-ngx](paperless-ngx.md)
+- [Paperless-ngx](paperless.md)
 
 ## Ziel-DMS nach Rolle
 

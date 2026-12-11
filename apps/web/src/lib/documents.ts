@@ -3,10 +3,10 @@ export type GeneratedDocument = {
   templateId: string;
   title: string;
   fileName: string;
-  url: string;
-  size: number;
   payload: Record<string, unknown>;
   manifest: unknown;
+  pdf?: { url: string; size: number };
+  dms?: { adapter: string; objectId: string; href?: string };
 };
 
 const documents = new Map<string, GeneratedDocument>();
