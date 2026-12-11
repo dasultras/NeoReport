@@ -11,6 +11,7 @@ import { extractEnvelope } from "@neoreport/shared/envelope";
 import type { Job, PgBoss } from "pg-boss";
 import { batchRoutes, runBatchItem, startBatchWorker } from "./batch";
 import { PdfTooLargeError, type PdfStore, createPdfStore } from "./pdf-store";
+import type { AppEnv } from "./rbac";
 import { type TemplateRepo, loadTemplateRepo } from "./templates";
 
 type Row = typeof renders.$inferSelect;
@@ -97,6 +98,8 @@ function renderRow(overrides: Partial<Row>): Row {
     dmsParentId: null,
     dmsObjectId: null,
     dmsVersionId: null,
+    dmsOperationHash: null,
+    dmsWarnings: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
@@ -104,9 +107,18 @@ function renderRow(overrides: Partial<Row>): Row {
 }
 
 function routes(database: AppDatabase = untouched, dms?: DmsAdapter) {
-  const app = new OpenAPIHono<{ Variables: { user: { id: string } } }>();
+  const app = new OpenAPIHono<AppEnv>();
   app.use(async (c, next) => {
-    c.set("user", { id: "alice" });
+    const now = new Date();
+    c.set("user", {
+      id: "alice",
+      name: "Alice",
+      email: "alice@example.test",
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    c.set("membership", { role: "member", organization: { id: "fixture", name: "NeoReport", slug: "neoreport" } });
     await next();
   });
   return app.route("/", batchRoutes({ boss: untouched as PgBoss, database, dms, pdfs }));

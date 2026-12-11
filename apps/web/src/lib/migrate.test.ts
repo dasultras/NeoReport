@@ -1,7 +1,6 @@
 import { createSchemaUtils } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
 import { expect, test } from "bun:test";
-import { migratePayload } from "./migrate";
 
 const schema = {
   type: "object",
@@ -57,3 +56,4 @@ test("drops fields the schema no longer knows unless it allows additional proper
 test("returns an empty payload for anything but an object", () => {
   expect(migrate(["kein", "Objekt"]).payload).toEqual({});
 });
+import { migratePayload } from "@neoreport/shared/migrate";

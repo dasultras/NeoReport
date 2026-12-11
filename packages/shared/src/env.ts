@@ -4,9 +4,25 @@ import { z } from "zod";
 
 const httpUrlSchema = z.url({ protocol: /^https?$/ });
 
+const groupsSchema = z
+  .string()
+  .optional()
+  .transform((groups) => groups?.split(",").flatMap((group) => group.trim() || []) ?? []);
+
 const dmsSchema = z.union([
   z.object({ DMS_ADAPTER: z.undefined().optional() }),
   z.object({ DMS_ADAPTER: z.literal("paperless"), PAPERLESS_URL: httpUrlSchema, PAPERLESS_TOKEN: z.string().min(1) }),
+  z.object({
+    DMS_ADAPTER: z.literal("dvelop"),
+    DVELOP_BASE_URL: httpUrlSchema,
+    DVELOP_APP_PATH: z
+      .string()
+      .regex(/^\/(?!\.{1,2}$)[\w.~-]+$/)
+      .default("/neoreport"),
+    DVELOP_ADMIN_GROUPS: groupsSchema,
+    DVELOP_USER_GROUPS: groupsSchema,
+    DVELOP_READER_GROUPS: groupsSchema,
+  }),
 ]);
 
 const envSchema = z

@@ -109,7 +109,9 @@ export function validatePayload(
 }
 
 function withoutInternal(value: unknown, schema: RJSFSchema, root: RJSFSchema): unknown {
-  const node = schema.$ref ? findSchemaDefinition(schema.$ref, root) : schema;
+  const { $ref, ...siblings } = schema;
+  const node = $ref ? { ...findSchemaDefinition($ref, root), ...siblings } : schema;
+  if (node["x-internal"] === true) return undefined;
   if (Array.isArray(value)) {
     const items = node.items;
     return items && typeof items === "object" && !Array.isArray(items)
@@ -121,9 +123,8 @@ function withoutInternal(value: unknown, schema: RJSFSchema, root: RJSFSchema): 
     Object.entries(value).flatMap(([key, child]) => {
       const property = node.properties?.[key];
       if (!property || typeof property !== "object") return [[key, child]];
-      return "x-internal" in property && property["x-internal"] === true
-        ? []
-        : [[key, withoutInternal(child, property, root)]];
+      const visible = withoutInternal(child, property, root);
+      return visible === undefined ? [] : [[key, visible]];
     }),
   );
 }

@@ -1,11 +1,12 @@
 import { extractEnvelope } from "@neoreport/shared/envelope";
+import { defaultFormStateBehavior, isRecord, migratePayload, type Migration } from "@neoreport/shared/migrate";
 import { createSchemaUtils, type RJSFSchema } from "@rjsf/utils";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import { Check, ChevronLeft, ChevronRight, FileText, Info, Minus, X } from "lucide-react";
 import { Suspense, use, useState } from "react";
 import { handedOverPdf, PdfDropzone, PdfInput } from "@/components/pdf-input";
-import { defaultFormStateBehavior, transformErrors, validator } from "@/components/rjsf";
+import { transformErrors, validator } from "@/components/rjsf";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +15,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { api } from "@/lib/api";
 import { saveDocument } from "@/lib/documents";
 import { formatNumber } from "@/lib/format";
-import { isRecord, migratePayload, type Migration } from "@/lib/migrate";
 
 type Imported = {
   kind: "ok";

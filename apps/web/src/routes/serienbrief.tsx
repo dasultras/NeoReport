@@ -1,7 +1,8 @@
+import { isRecord } from "@neoreport/shared/migrate";
 import { createColumnHelper } from "@tanstack/react-table";
 import { Link, useLoaderData, useNavigate, useRouter } from "@tanstack/react-router";
 import { ChevronLeft, ClipboardPaste, Download, RotateCcw, Send } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, use, useEffect, useMemo, useState } from "react";
 import { DataTable, type DataTableFeatures } from "@/components/data-table";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -25,9 +26,8 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { api } from "@/lib/api";
+import { api, appBase, me } from "@/lib/api";
 import { formatNumber, formatRelative } from "@/lib/format";
-import { isRecord } from "@/lib/migrate";
 
 type Batch = {
   batchId: string;
@@ -110,6 +110,7 @@ function parseRecipients(text: string): Record<string, unknown>[] | undefined {
 
 export function SerienbriefPage() {
   const { templates, dms, batches } = useLoaderData({ from: "/app/serienbrief" });
+  const canWrite = use(me)?.role !== "reader";
   const navigate = useNavigate();
   const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
   const [target, setTarget] = useState<Target>("download");
@@ -119,7 +120,7 @@ export function SerienbriefPage() {
   const [submitting, setSubmitting] = useState(false);
 
   async function insertExample() {
-    const response = await fetch(`/api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`);
+    const response = await fetch(`${appBase}api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`);
     if (!response.ok) {
       toast.add({ type: "error", title: "Diese Vorlage hat keine Beispieldaten." });
       return;
@@ -137,6 +138,7 @@ export function SerienbriefPage() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (!canWrite) return;
     const payloads = parseRecipients(recipients);
     setInvalidJson(!payloads);
     setDetails([]);
@@ -183,7 +185,9 @@ export function SerienbriefPage() {
           <CardTitle>
             <h2 className="text-lg font-bold tracking-tight">Neuen Serienbrief starten</h2>
           </CardTitle>
-          <CardDescription>Bis zu 200 Empfänger pro Serienbrief.</CardDescription>
+          <CardDescription>
+            {canWrite ? "Bis zu 200 Empfänger pro Serienbrief." : "Mitglieder und Admins können Serienbriefe starten."}
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={(event) => void submit(event)}>
@@ -218,7 +222,7 @@ export function SerienbriefPage() {
                       </FieldContent>
                     </Field>
                   </FieldLabel>
-                  {dms.enabled ? (
+                  {dms.adapter === "paperless" ? (
                     <FieldLabel htmlFor="ziel-dms">
                       <Field orientation="horizontal">
                         <RadioGroupItem id="ziel-dms" value="create" />
@@ -285,7 +289,7 @@ export function SerienbriefPage() {
                 </Alert>
               ) : null}
               <div>
-                <Button type="submit" size="lg" disabled={submitting || !templateId}>
+                <Button type="submit" size="lg" disabled={!canWrite || submitting || !templateId}>
                   {submitting ? <Spinner data-icon="inline-start" /> : <Send data-icon="inline-start" />}
                   {submitting ? "Wird gestartet…" : "Serienbrief starten"}
                 </Button>
@@ -365,7 +369,7 @@ function itemColumns(batchId: string, target: Target) {
         if (!item.pdfAvailable) return <span className="text-sm text-muted-foreground">PDF nicht mehr verfügbar</span>;
         return (
           <a
-            href={`/api/v1/batches/${batchId}/items/${item.id}/pdf`}
+            href={`${appBase}api/v1/batches/${batchId}/items/${item.id}/pdf`}
             download={item.fileName}
             className={buttonVariants({ variant: "outline", size: "sm" })}
           >
@@ -380,6 +384,7 @@ function itemColumns(batchId: string, target: Target) {
 
 export function SerienbriefBatchPage() {
   const batch = useLoaderData({ from: "/app/serienbrief/$batchId" });
+  const canWrite = use(me)?.role !== "reader";
   const router = useRouter();
   const [retrying, setRetrying] = useState(false);
   const batchId = batch?.batchId;
@@ -468,7 +473,7 @@ export function SerienbriefBatchPage() {
               </div>
             ))}
           </dl>
-          {batch.failed > 0 ? (
+          {canWrite && batch.failed > 0 ? (
             <Button size="lg" className="w-fit" disabled={retrying} onClick={() => void retry()}>
               {retrying ? <Spinner data-icon="inline-start" /> : <RotateCcw data-icon="inline-start" />}
               {retrying ? "Wird gestartet…" : "Fehlgeschlagene wiederholen"}

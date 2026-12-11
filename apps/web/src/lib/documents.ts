@@ -1,6 +1,6 @@
+import { isRecord } from "@neoreport/shared/migrate";
 import { redirect } from "@tanstack/react-router";
-import { api } from "@/lib/api";
-import { isRecord } from "@/lib/migrate";
+import { api, appBase } from "@/lib/api";
 
 export type GeneratedDocument = {
   id: string;
@@ -10,7 +10,17 @@ export type GeneratedDocument = {
   payload: Record<string, unknown>;
   manifest: unknown;
   pdf?: { url: string; size: number };
-  dms?: { adapter: string; objectId: string; href?: string };
+  dms?: {
+    adapter: string;
+    objectId: string;
+    href?: string;
+    repoId?: string;
+    renderId?: string;
+    versionId?: string;
+    linked?: boolean;
+    linkError?: string;
+    warnings?: { code: string; message: string; label?: string }[];
+  };
 };
 
 const documents = new Map<string, GeneratedDocument>();
@@ -48,6 +58,6 @@ export async function loadDocument(renderId: string): Promise<GeneratedDocument 
     fileName: fileName ? decodeURIComponent(fileName) : `${templateId}.pdf`,
     payload: envelope.payload,
     manifest: envelope.manifest,
-    pdf: { url: `/api/v1/renders/${renderId}/pdf`, size: pdf.byteLength },
+    pdf: { url: `${appBase}api/v1/renders/${renderId}/pdf`, size: pdf.byteLength },
   };
 }

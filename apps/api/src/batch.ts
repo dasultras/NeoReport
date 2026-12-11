@@ -5,8 +5,8 @@ import { type DmsAdapter, extractDmsProperties } from "@neoreport/shared/dms";
 import { and, asc, count, desc, eq, inArray, isNotNull, max, min, sql } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { fromDrizzle, type Job, type PgBoss } from "pg-boss";
-import type { auth } from "./auth";
 import { type PdfStore, PdfTooLargeError, pdfHeaders } from "./pdf-store";
+import { type AppEnv, requireWriter } from "./rbac";
 import { payloadMaxBytes, render, templateRepo, validatePayload } from "./templates";
 
 const queue = "batch-render";
@@ -106,7 +106,7 @@ const summarySchema = z.object({
 const createBatchRoute = createRoute({
   method: "post",
   path: "/api/v1/batches",
-  middleware: [bodyLimit({ maxSize: 5 * 1024 * 1024 })] as const,
+  middleware: [bodyLimit({ maxSize: 5 * 1024 * 1024 }), requireWriter] as const,
   request: {
     body: {
       required: true,
@@ -151,6 +151,7 @@ const createBatchRoute = createRoute({
       },
     },
     401: { description: "No session" },
+    403: { description: "Readers cannot start batches" },
     404: {
       description: "Unknown template, or DMS target without configured DMS",
       content: { "application/json": { schema: errorSchema } },
@@ -218,6 +219,7 @@ const batchRoute = createRoute({
 const retryBatchRoute = createRoute({
   method: "post",
   path: "/api/v1/batches/{batchId}/retry",
+  middleware: [requireWriter] as const,
   request: {
     params: batchParams,
     body: {
@@ -234,6 +236,7 @@ const retryBatchRoute = createRoute({
       content: { "application/json": { schema: z.object({ batchId: z.uuid(), retried: z.number().int() }) } },
     },
     401: { description: "No session" },
+    403: { description: "Readers cannot retry batches" },
     404: { description: "Unknown batch", content: { "application/json": { schema: errorSchema } } },
   },
 });
@@ -284,7 +287,7 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
     );
   }
 
-  return new OpenAPIHono<{ Variables: { user: Pick<typeof auth.$Infer.Session.user, "id"> } }>()
+  return new OpenAPIHono<AppEnv>()
     .openapi(createBatchRoute, async (c) => {
       const { templateId, target, items, repositoryId, parentId, bindingId } = c.req.valid("json");
       const repo = templateRepo();
