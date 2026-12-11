@@ -117,6 +117,7 @@ const alreadyLinked = 71;
 const noValueList = 254;
 const folderMimeType = "application/vnd.dvelop.folder";
 const extensionsPath = "/dms/extensions";
+const requestTimeoutMs = 15_000;
 const writeTimeoutMs = 30_000;
 
 export function isLocalPath(value: string): boolean {
@@ -254,6 +255,19 @@ async function writeWarnings(response: Response): Promise<Pick<DvelopStoreResult
   return warnings?.length ? { warnings } : {};
 }
 
+async function writeReceipt(
+  response: Response,
+  stored: DmsStoreResult,
+  onReceipt: ((receipt: DvelopStoreResult) => Promise<void>) | undefined,
+): Promise<DvelopStoreResult> {
+  await onReceipt?.(stored);
+  const { warnings } = await writeWarnings(response);
+  if (!warnings) return stored;
+  const receipt = { ...stored, warnings };
+  await onReceipt?.(receipt);
+  return receipt;
+}
+
 export function createDvelopAdapter({
   baseUrl,
   appPath,
@@ -295,6 +309,7 @@ export function createDvelopAdapter({
     const response = await fetchImpl(`${origin}${path}`, {
       ...init,
       redirect: "manual",
+      signal: init.signal ?? AbortSignal.timeout(requestTimeoutMs),
       headers: {
         Accept: "application/hal+json, application/json",
         ...init.headers,
@@ -377,7 +392,7 @@ export function createDvelopAdapter({
     if (failure) throw new Error(failure.errorPageModel.reason ?? "The folder link failed");
   }
 
-  const detailsHref = (repoId: string, objectId: string) => `${origin}${repoPath(repoId, `/o2/${segment(objectId)}`)}`;
+  const detailsHref = (repoId: string, objectId: string) => `${origin}${repoPath(repoId, `/o2m/${segment(objectId)}`)}`;
 
   return {
     name: "dvelop",
@@ -385,6 +400,7 @@ export function createDvelopAdapter({
     hasSession: (headers: Headers) => sessionToken(headers) !== undefined,
     linkToFolder,
     versions,
+    detailsHref,
 
     async validateSession(headers: Headers, redirect?: string): Promise<DvelopUser> {
       const token = sessionToken(headers);
@@ -392,6 +408,7 @@ export function createDvelopAdapter({
       const response = token
         ? await fetchImpl(`${origin}${path}`, {
             redirect: "manual",
+            signal: AbortSignal.timeout(requestTimeoutMs),
             headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
           })
         : undefined;
@@ -526,7 +543,7 @@ export function createDvelopAdapter({
         categoryId,
         properties,
         parentId,
-        onCommitted,
+        onReceipt,
       }: {
         renderId: string;
         fileName: string;
@@ -534,7 +551,7 @@ export function createDvelopAdapter({
         categoryId: string;
         properties: Record<string, string[]>;
         parentId?: string;
-        onCommitted?: (stored: DmsStoreResult) => Promise<void>;
+        onReceipt?: (stored: DvelopStoreResult) => Promise<void>;
       },
     ): Promise<DvelopStoreResult> {
       const contentLocationUri = await upload(headers, repoId, pdf);
@@ -556,11 +573,9 @@ export function createDvelopAdapter({
       } catch (error) {
         throw new DvelopWriteUncertainError(error);
       }
-      const committed = { objectId, href: detailsHref(repoId, objectId) };
-      await onCommitted?.(committed);
-      const warnings = await writeWarnings(response);
+      const receipt = await writeReceipt(response, { objectId, href: detailsHref(repoId, objectId) }, onReceipt);
       const [current] = await versions(headers, repoId, objectId);
-      const stored = { ...committed, ...warnings, versionId: current?.id };
+      const stored = { ...receipt, versionId: current?.id };
       if (!parentId) return stored;
       try {
         await linkToFolder(headers, repoId, parentId, objectId);
@@ -581,14 +596,14 @@ export function createDvelopAdapter({
         properties,
         expectedVersion,
         alterationText,
-        onCommitted,
+        onReceipt,
       }: {
         fileName: string;
         pdf: ArrayBuffer;
         properties: Record<string, string[]>;
         expectedVersion: string;
         alterationText?: string;
-        onCommitted?: (stored: DmsStoreResult) => Promise<void>;
+        onReceipt?: (stored: DvelopStoreResult) => Promise<void>;
       },
     ): Promise<DvelopStoreResult> {
       const path = repoPath(repoId, `/o2m/${segment(objectId)}`);
@@ -609,11 +624,9 @@ export function createDvelopAdapter({
           throw new DmsConflictError(`d.velop object ${objectId} is at version ${current?.id}, not ${expectedVersion}`);
         }
         const response = await write(headers, "PUT", path, body);
-        const committed = { objectId, href: detailsHref(repoId, objectId) };
-        await onCommitted?.(committed);
-        const warnings = await writeWarnings(response);
+        const receipt = await writeReceipt(response, { objectId, href: detailsHref(repoId, objectId) }, onReceipt);
         const [stored] = await versions(headers, repoId, objectId);
-        return { ...committed, ...warnings, versionId: stored?.id };
+        return { ...receipt, versionId: stored?.id };
       } finally {
         activeVersionUpdates.delete(path);
       }

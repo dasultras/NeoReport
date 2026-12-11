@@ -174,7 +174,7 @@ describe("store", () => {
     expect(stored).toEqual({
       objectId: expect.stringMatching(/^D\d+$/),
       versionId: "1_1",
-      href: `${baseUrl}/dms/r/${fakeRepoId}/o2/${stored.objectId}`,
+      href: `${baseUrl}/dms/r/${fakeRepoId}/o2m/${stored.objectId}`,
       linked: true,
     });
     expect(fake.state.children.get(fakeObjects.folder)).toEqual(new Set([stored.objectId]));
@@ -214,7 +214,7 @@ describe("store", () => {
       categoryId: "RECH",
       properties: {},
       parentId: fakeObjects.folder,
-      onCommitted: async ({ objectId }: { objectId: string }) => {
+      onReceipt: async ({ objectId }) => {
         calls.push(`committed ${objectId}`);
       },
     });

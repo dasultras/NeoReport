@@ -425,7 +425,7 @@ describe("create from a folder or a document", () => {
       renderId: expect.any(String),
       objectId: expect.stringMatching(/^D\d+$/),
       versionId: "1_1",
-      href: `${dms.url.origin}/dms/r/${fakeRepoId}/o2/${stored.objectId}`,
+      href: `${dms.url.origin}/dms/r/${fakeRepoId}/o2m/${stored.objectId}`,
       linked: true,
     });
     expect(fake.state.children.get(fakeObjects.folder)?.has(stored.objectId)).toBe(true);
@@ -568,6 +568,18 @@ describe("re-edit as new version", () => {
     expect(update.status).toBe(201);
     expect(object.properties["42"]).toEqual(["4800"]);
     expect(object.properties["40"]).toEqual(["RE-CORRECTED"]);
+
+    const { kostenstelle: _, ...rechnung } = invoice.rechnung;
+    const cleared = await store(fakeSessions.writer, {
+      contextDocId: created.objectId,
+      mode: "version",
+      expectedVersion: "2_2",
+      internalChanges: ["rechnung.kostenstelle"],
+      payload: { ...invoice, rechnung },
+    });
+    expect(cleared.status).toBe(422);
+    expect(await cleared.json()).toMatchObject({ details: [{ property: ".rechnung.kostenstelle" }] });
+    expect(object.versions).toHaveLength(2);
   });
 
   test("a version requires the expected base version", async () => {
@@ -604,19 +616,34 @@ describe("partial failure: file stored, folder link failed", () => {
     const payload = { ...invoice, rechnung: { ...invoice.rechnung, nummer: "RE-COMMITTED" } };
     const count = fake.state.objects.size;
     fake.state.expireVersionRead = true;
+    fake.state.ignoreCostCenter = true;
+    const warnings = expect.arrayContaining([
+      expect.objectContaining({
+        property: ".rechnung.kostenstelle",
+        label: "Kostenstelle",
+        message: "Kostenstelle ignoriert",
+      }),
+    ]);
     let stored: Stored;
     try {
       const response = await store(fakeSessions.writer, { renderId, payload });
       expect(response.status).toBe(201);
       stored = await read<Stored>(response);
-      expect(stored).toMatchObject({ renderId, objectId: expect.any(String), linked: false });
+      expect(stored).toMatchObject({ renderId, objectId: expect.any(String), linked: false, warnings });
     } finally {
       fake.state.expireVersionRead = false;
+      fake.state.ignoreCostCenter = false;
     }
 
     const retried = await store(fakeSessions.writer, { renderId, payload });
     expect(retried.status).toBe(200);
-    expect(await retried.json()).toMatchObject({ renderId, objectId: stored.objectId, linked: false });
+    expect(await retried.json()).toMatchObject({
+      renderId,
+      objectId: stored.objectId,
+      href: stored.href,
+      linked: false,
+      warnings,
+    });
     const changed = await store(fakeSessions.writer, { renderId });
     expect(changed.status).toBe(409);
     expect(await changed.json()).toMatchObject({ renderId, reason: "request-changed" });

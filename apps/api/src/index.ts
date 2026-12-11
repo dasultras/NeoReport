@@ -22,12 +22,16 @@ const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : undefined;
 const server = Bun.serve({
   hostname: env.HOST,
   port: env.PORT,
-  fetch(request) {
+  fetch(request, http) {
     if (!appPath) return app.fetch(request);
     const url = new URL(request.url);
-    if (url.pathname !== appPath && !url.pathname.startsWith(`${appPath}/`)) return app.fetch(request);
-    url.pathname = url.pathname.slice(appPath.length) || "/";
-    return app.fetch(new Request(url.href, request));
+    const mounted = url.pathname === appPath || url.pathname.startsWith(`${appPath}/`);
+    if (mounted) url.pathname = url.pathname.slice(appPath.length) || "/";
+    if (url.pathname.startsWith("/api/v1/dms/dvelop/") || url.pathname.startsWith("/api/v1/admin/dvelop/")) {
+      // WHY: synchronous storage includes multiple DMS calls and a Typst render
+      http.timeout(request, 210);
+    }
+    return app.fetch(mounted ? new Request(url.href, request) : request);
   },
 });
 console.log(`API listening on ${server.url}`);

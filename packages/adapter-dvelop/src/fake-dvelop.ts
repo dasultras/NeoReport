@@ -160,6 +160,8 @@ function seed() {
     failLinks: false,
     failWriteAfterSave: false,
     expireVersionRead: false,
+    ignoreCostCenter: false,
+    slowWrite: false,
     untrustedLinks: false,
     nextId: 100,
   };
@@ -379,10 +381,28 @@ export function createFakeDvelop() {
       });
       if (tag) state.uniqueTags.set(tag, objectId);
       if (body.parentId) link(body.parentId, [objectId]);
+      if (state.slowWrite) await Bun.sleep(11_000);
       if (state.failWriteAfterSave) return json({ reason: "Gateway timeout" }, 504);
+      const location = `${repo}/o2m/${objectId}?sourceId=${repo}/source`;
+      if (state.ignoreCostCenter) {
+        delete state.objects.get(objectId)!.properties[costCenter.id];
+        return json(
+          {
+            responseDetails: [
+              {
+                code: "DmsApp-Mapping-IgnoredNotModifiableDestinationProperty",
+                title: "Kostenstelle ignoriert",
+                data: { sourceItemId: costCenter.id },
+              },
+            ],
+          },
+          201,
+          { Location: location },
+        );
+      }
       return new Response(null, {
         status: 201,
-        headers: { Location: `${repo}/o2m/${objectId}?sourceId=${repo}/source` },
+        headers: { Location: location },
       });
     }
 
@@ -452,6 +472,7 @@ export function createFakeDvelop() {
   async function control(request: Request, path: string[]): Promise<Response> {
     if (path[0] === "reset") state = seed();
     else if (path[0] === "fail-links") state.failLinks = ((await request.json()) as { enabled: boolean }).enabled;
+    else if (path[0] === "slow-write") state.slowWrite = ((await request.json()) as { enabled: boolean }).enabled;
     else if (path[0] === "untrusted-links") {
       state.untrustedLinks = ((await request.json()) as { enabled: boolean }).enabled;
     } else if (path[0] === "objects" && path[1] && path[2] === "versions") {
@@ -513,6 +534,7 @@ if (import.meta.main) {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: Number(process.env.FAKE_DVELOP_PORT ?? 3102),
+    idleTimeout: 45,
     fetch: (request) => {
       const url = new URL(request.url);
       if (!appPath || !appUrl || (url.pathname !== appPath && !url.pathname.startsWith(`${appPath}/`))) {

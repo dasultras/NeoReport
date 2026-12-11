@@ -5,6 +5,7 @@ import {
   type DvelopAdapter,
   type DvelopCategory,
   type DvelopObject,
+  type DvelopStoreResult,
   type DvelopVersion,
   DvelopWriteUncertainError,
   bindingsSchema,
@@ -22,7 +23,6 @@ import {
   DmsConflictError,
   DmsNotFoundError,
   DmsSessionExpiredError,
-  type DmsStoreResult,
   DmsValidationError,
   extractDmsProperties,
   prefillFromDms,
@@ -752,6 +752,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
             renderId: previous.id,
             objectId: previous.dmsObjectId,
             versionId: previous.dmsVersionId ?? undefined,
+            href: adapter.detailsHref(repoId, previous.dmsObjectId),
             warnings: previous.dmsWarnings ?? undefined,
             ...(previous.dmsParentId
               ? { linked: previous.error === null, linkError: previous.error ?? undefined }
@@ -808,7 +809,14 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
         const baseline = versionPayload(repo, template, envelope.payload);
         const previous = writeProperties(extractDmsProperties(template.schema, baseline), target, binding).values;
         const delta = changedProperties(values, previous);
-        const internalFields = fieldsOf(template, target, binding).filter(({ internal }) => internal);
+        const mappedFields = fieldsOf(template, target, binding);
+        const removed = mappedFields.flatMap(({ path, propertyId, internal }) =>
+          !values[propertyId]?.length && (internal ? internalChanges?.includes(path) : previous[propertyId]?.length)
+            ? [{ property: `.${path}`, message: "Leere diesen Indexwert direkt in d.velop." }]
+            : [],
+        );
+        if (removed.length > 0) return c.json({ error: "Clear index values in d.velop", details: removed }, 422);
+        const internalFields = mappedFields.filter(({ internal }) => internal);
         const internalIds = new Set(internalFields.map(({ propertyId }) => propertyId));
         const changedIds = new Set(
           internalFields.filter(({ path }) => internalChanges?.includes(path)).map(({ propertyId }) => propertyId),
@@ -875,14 +883,20 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
       database.update(renders).set(values).where(eq(renders.id, row.id));
     const incompleteLink = parentId ? "Die Aktenverknüpfung wurde noch nicht bestätigt." : null;
     const followUpWarnings = [{ code: "dms-follow-up", message: "Die DMS-Rückmeldung zur Ablage ist unvollständig." }];
-    let committed: DmsStoreResult | undefined;
-    const onCommitted = async (result: DmsStoreResult) => {
+    const fields = fieldsOf(template, target, binding);
+    const warningsFor = (result: DvelopStoreResult) =>
+      result.warnings?.map((warning) => {
+        const field = fields.find(({ propertyId }) => propertyId === warning.property);
+        return field ? { ...warning, property: `.${field.path}`, label: field.label } : warning;
+      }) ?? [];
+    let committed: DvelopStoreResult | undefined;
+    const onReceipt = async (result: DvelopStoreResult) => {
       committed = result;
       await finish({
         status: "succeeded",
         dmsObjectId: result.objectId,
         error: incompleteLink,
-        dmsWarnings: followUpWarnings,
+        dmsWarnings: [...warningsFor(result), ...followUpWarnings],
       });
     };
 
@@ -897,7 +911,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
               categoryId: target.id,
               properties,
               parentId,
-              onCommitted,
+              onReceipt,
             })
           : await adapter.update(headers, repoId, object.id, {
               fileName,
@@ -905,13 +919,9 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
               properties,
               expectedVersion: expectedVersion!,
               alterationText,
-              onCommitted,
+              onReceipt,
             });
-      const fields = fieldsOf(template, target, binding);
-      const warnings = stored.warnings?.map((warning) => {
-        const field = fields.find(({ propertyId }) => propertyId === warning.property);
-        return field ? { ...warning, property: `.${field.path}`, label: field.label } : warning;
-      });
+      const warnings = stored.warnings && warningsFor(stored);
       await finish({
         status: "succeeded",
         error: stored.linked === false ? (stored.linkError ?? "Folder link failed") : null,
@@ -922,12 +932,12 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
       return c.json({ renderId: row.id, ...stored, warnings }, 201);
     } catch (error) {
       if (committed) {
-        await onCommitted(committed);
+        await onReceipt(committed);
         return c.json(
           {
             renderId: row.id,
             ...committed,
-            warnings: followUpWarnings,
+            warnings: [...warningsFor(committed), ...followUpWarnings],
             ...(incompleteLink ? { linked: false, linkError: incompleteLink } : {}),
           },
           201,

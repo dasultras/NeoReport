@@ -99,6 +99,16 @@ Die Diagnose prüft Bindings gegen das Live-`objdef`. Für CI eignet sich ein be
 5. **Interaktiv ablegen:** Über den DMS-Dialog bereitstellen, wenn der Kunde Indexwerte im DMS bestätigen muss oder die interaktive Ablage für seine Hooks benötigt. Die DMSApp-Doku schließt d.3-Validate-Hooks für den direkten `o2m`-Store und -Update aus. Vorabvalidierung prüft Properties. Hook-Wirkung im Dialog mit dem Kunden verifizieren. [DMS-App-API – Direktablage](https://help.d-velop.de/docs/api/documentations/en/dms-developer/2.15.0/pdf)
 6. **Ergebnisse:** DMS-Objekt-ID, Version, Verknüpfung und Template-Commit protokollieren. Single-Store bleibt synchron. Ein unklarer Schreibaufruf bleibt unter der angezeigten Vorgangs-ID gesperrt. Die Administration prüft im DMS, ob das Dokument oder die Version gespeichert wurde, bevor sie einen neuen Versuch freigibt. Massen-Renders laufen über `pg-boss`, mit explizitem Zustand pro Empfänger und geklärtem Ausgang vor Wiederholung eines DMS-Writes.
 
+### Unklare Ablage im Pilotbetrieb
+
+Die Vorgangs-ID ist `render.id` und bei einer Neuanlage zugleich der `uniqueTag`. Warte, bis der ursprüngliche Request und die Verarbeitung im DMS beendet sind. Gleiche Repository, Dateiname, Zeitpunkt und Akte bzw. die bekannte Dokument-ID im DMS ab. Nutze den `uniqueTag`, wenn die Kundenversion dessen Suche unterstützt. Die Administration verbucht den bestätigten Ausgang in genau der Zeile mit der Vorgangs-ID, `dms = 'dvelop'` und `status = 'pending'`. Halte den Prüfnachweis und den Zeitpunkt fest.
+
+- **Ablage bestätigt.** Setze `status` auf `succeeded` und trage die bestätigte `dms_object_id` und, soweit bekannt, `dms_version_id` ein. Bei einer offenen Aktenverknüpfung hinterlege einen Hinweis in `error`, damit NeoReport die Link-Reparatur anbietet.
+- **Ausbleiben der Ablage bestätigt.** Setze `status` auf `failed` und halte die Prüfung in `error` fest. Jetzt kann derselbe Vorgang mit seiner ursprünglichen ID erneut ausgeführt werden.
+- **Ausgang offen.** Belasse die Zeile auf `pending`.
+
+NeoReport gibt den synchronen DMS-Routen bis zu 210 Sekunden Inaktivitätszeit. Prüfe das Gateway-Timeout für die Ablage auf der Zielinstanz. Falls OIDC zusätzlich genutzt wird, setze `BETTER_AUTH_URL` auf die öffentliche Gateway-Origin und registriere `<BETTER_AUTH_URL><DVELOP_APP_PATH>/api/auth/callback/oidc` beim Anbieter.
+
 ## 7. Cloud-Betrieb
 
 Die Referenz-App ist **eine** Codebasis mit dem Schalter `HostingMode` (`OnPrem` | `Cloud`). Das gelieferte Archiv ist der On-Premises-Build (`Hosting.Selfhosted.exe`, `"HostingMode": "OnPrem"`). Der Cloud-Pfad ist vollständig in `Remote`, `Domain` und den d.velop-SDK-Assemblies enthalten. Belege: Dekompilat von `Startup`, `ClaimTransformationMiddleware`, `Dvelop.Sdk.TenantMiddleware`, `Dvelop.Pubs.Sdk.Attributes` (`Dv1HmacSha256SignatureEndpointFilter`) und `Dvelop.Sdk.WebApiExtensions` (`CalculateDv1HmacSha256Signature`). Beide Signaturverfahren sind lokal gegen die Testvektoren der d.velop-Doku nachgerechnet.

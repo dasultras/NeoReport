@@ -98,6 +98,15 @@ test("serves the registered app path and sends expired sessions to the d.velop l
   );
 });
 
+test("signs in with OIDC through the gateway app path", async ({ context, page }) => {
+  await context.clearCookies();
+  await page.goto(appUrl);
+  await expect(page).toHaveURL(`${appUrl}/anmelden`);
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
+  expect(await (await page.request.get("api/v1/me")).json()).toMatchObject({ sessionSource: "oidc" });
+});
+
 test("creates an invoice from the customer file in the chosen target category", async ({ page }) => {
   await page.goto(entry(fakeObjects.folder, "create"));
   await expect(page).toHaveURL((url) => url.origin === fakeDvelopUrl && url.pathname === `${dvelopAppPath}/dms/dvelop`);
@@ -125,7 +134,7 @@ test("creates an invoice from the customer file in the chosen target category", 
   await expect(page.getByRole("heading", { name: "Im DMS abgelegt" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Im DMS öffnen" })).toHaveAttribute(
     "href",
-    `${fakeDvelopUrl}/dms/r/${fakeRepoId}/o2/${objectId}`,
+    `${fakeDvelopUrl}/dms/r/${fakeRepoId}/o2m/${objectId}`,
   );
   await expect(page.getByRole("main").getByText(objectId, { exact: true })).toBeVisible();
   await expect(page.getByRole("main").getByText("1_1", { exact: true })).toBeVisible();
@@ -158,6 +167,22 @@ test("keeps the stored file when the folder link fails and repairs the link", as
   expect(state.objects.filter(({ category }) => category === "RECH")).toHaveLength(2);
 });
 
+test("receives the confirmed receipt after a slow d.velop write", async ({ page }) => {
+  await fake(page, "slow-write", { enabled: true });
+  const response = await page.request.post(`api/v1/dms/dvelop/${fakeRepoId}/documents`, {
+    data: {
+      renderId: crypto.randomUUID(),
+      contextDocId: fakeObjects.folder,
+      bindingId: "rechnung-ausgang",
+      mode: "new",
+      payload: { ...invoice, rechnung: { ...invoice.rechnung, kostenstelle: "4711" } },
+    },
+  });
+  expect(response.status()).toBe(201);
+  const { objectId } = await response.json();
+  expect((await fake(page, "state")).children[fakeObjects.folder]).toEqual([objectId]);
+});
+
 test("re-edits a stored invoice as a new version and stops on a concurrent change", async ({ page }) => {
   const created = await page.request.post(`api/v1/dms/dvelop/${fakeRepoId}/documents`, {
     data: {
@@ -183,7 +208,7 @@ test("re-edits a stored invoice as a new version and stops on a concurrent chang
   await expect(page.getByText(`Neue Version von Dokument ${objectId}`)).toBeVisible();
   await page.getByLabel("Änderungsgrund").fill("Kostenstelle korrigiert");
   await page.getByRole("button", { name: "Weiter" }).click();
-  await expect(page.getByLabel("Kostenstelle")).toHaveValue("4711");
+  await expect(page.getByLabel("Kostenstelle").locator("option:checked")).toHaveText("4711");
   await page.getByLabel("Kostenstelle").selectOption("4800");
   await capturePrMedia(page, "dvelop-reedit");
 
