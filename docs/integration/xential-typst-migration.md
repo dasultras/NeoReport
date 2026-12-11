@@ -71,7 +71,26 @@ Für das Inventar des Fragenbaums liefert der gesperrte Installer Dateinamen wie
 | 3. Referenzen vergleichen  | Pro Vorlage synthetische Eingaben in Xential und Typst ausführen. Unattended per Ticket und Build, bei Rückfragen über den Wizard. Bestehenden MCP-Workflow auf Projekt-Branches für die manuelle Portierung von Layout, Komponenten und komplexen Regeln verwenden.                                                                                          | Pro Regel beide Zweige und Grenzfälle abdecken. Dazu Mehrfachwerte mit Lücken, Sprachvarianten, Empfängerreihenfolge, DMS-Rückschreibung sowie Abbruch und Fehler von Lookups testen. |
 | 4. Freigeben und umstellen | Pro UUID/Revision den Status `verified`, `blocked` oder `approved-deviation` führen. Fachliche Freigabe pro Vorlage. Xential-Vorlagen für den Rückwechsel weiter nutzbar halten, bis die neue Fassung abgenommen ist.                                                                                                                                         | Die Summe aller Status entspricht dem Quellinventar. Ausschließlich `verified` zählt als verlustfrei. Freigaben für Abweichungen bleiben sichtbar.                                    |
 
-Für den Pilot reichen ein Importlauf und die bestehende Git-/CI-Übergabe. Erst der reale Export legt fest, welche Konvertierung sich automatisieren lässt. `pg-boss` übernimmt Massen-Renders entsprechend dem Plattformkonzept.
+Für den Pilot reichen ein Importlauf und die bestehende Git-/CI-Übergabe. Der geprüfte `.xar2`-Export ließ sich mit 7-Zip, tar und dem .NET-ZIP-Leser nicht öffnen. Für die automatisierte Konvertierung fehlt daher ein lesbarer Fragenbaum mit UUID, Revision, Feldschlüsseln, Typen, Auswahlwerten und Regeln. Die dokumentierte Importvorschau in xential|manager kann den Objektbestand des Pakets anzeigen. [Xential – Objektexport und Importvorschau](https://support.xential.com/en/support/solutions/articles/80001217001-exporting-and-importing-objects-in-xential)
+
+XentialTools ermittelt verfügbare Vorlagen pro DMS-Kontext über `GET /templatemanagement/TemplateTree/{repositoryId}/{documentId}`. Die aufgezeichnete Antwort enthält Ordner, Vorlagen-UUIDs und Ziel-Dokumenttypen mit Ausgabeoptionen. Sie dient als Inventar für diesen Kontext. Formularfelder, Regeln und Revisionen fehlen dort. Für Referenzfälle mit DMS-Vorbelegung kann das aufgezeichnete Ticket-XML den Eingang belegen. Die vollständige Feldstruktur muss aus der Vorlagendefinition kommen.
+
+Der dmsdev-Mitschnitt enthält 69 DMS-Verknüpfungen zu 67 verschiedenen Vorlagen-UUIDs. Sechs Verknüpfungen haben `isDbInconsistent=true`. Für die DMS-Konfiguration bleiben alle Verknüpfungen mit ihren Kontext- und Zieltypen relevant. Das Vorlageninventar gruppiert sie nach UUID. Der Mitschnitt enthält Sitzungscookies und gehört zum lokalen Migrationsbestand.
+
+`documents.getScreenInfo` liefert die Wizard-Seiten. `documents.getInformationRuntimes` liefert Designs und Laufzeitwerte je Seite. Das Erfassungsskript speichert ausgewählte Designmerkmale. Im geprüften DMS-Testkontext waren elf Vorlagen sichtbar. Zehn Designs ließen sich erfassen und sieben davon in Beispiele umsetzen. Drei Captures enthalten Verzweigungen oder deaktivierte Seiten. Bei einer Vorlage antwortete die Seitenabfrage wiederholt mit HTTP 500.
+
+Die Werkzeuge liegen im eigenständigen Bun-Paket `scripts/xential`. Das TypeScript-Skript authentifiziert sich bei der direkten Xential-Testinstanz mit `XENTIAL_URL`, `XENTIAL_USER` und `XENTIAL_PASS`. Es erstellt ein Ticket mit leerem XML, öffnet ein temporäres Dokument zur angegebenen Vorlagen-UUID und prüft die Auswahl über `documents.getSelection`. Nach der Erfassung schließt es das temporäre Dokument. Die Auswertung des DMS-Inventars dient dem Abgleich der späteren Ablagezuordnungen.
+
+```powershell
+bun --no-env-file install --cwd scripts/xential --frozen-lockfile
+bun --env-file scripts/xential/.env --use-system-ca scripts/xential/capture-wizard.ts $templateId $capturePath
+bun --no-env-file scripts/xential/schema-from-wizard.ts $capturePath $templateRepository
+bun --no-env-file scripts/xential/generate-examples.ts $templateRepository
+```
+
+Der Konverter bildet Komponenten als verschachtelte Objekte ab. Eingabefelder unter einer Option erscheinen bei deren Auswahl über `if` und `then`. Alternative Ausgaben sind als `x-xential-alternatives` an ihrer Auswahl hinterlegt. Der Fixture-Generator wählt eine Option mit bedingten Feldern, wenn eine solche vorhanden ist, und validiert die synthetischen Eingaben gegen das Schema. Vorhandene `example.json` bleiben erhalten.
+
+Im direkten Xential-Testlauf ergaben die Pilotvorlage und die eine für das Testkonto sichtbare Vorlage im Ordner `FD 10` je ein Schema und ein validiertes `example.json`. Das Beispiel für `FD 10` enthält die Komponente und das bedingte Feld. Die beiden alternativen Ausgaben stehen im Schema.
 
 ## 5. Nachweis der Verlustfreiheit
 
@@ -79,4 +98,4 @@ Für den Pilot reichen ein Importlauf und die bestehende Git-/CI-Übergabe. Erst
 - **Layout:** Normalisierten Text, Seitenzahl, Seitenumbrüche und relevante Positionen gegen Xential-Referenz-PDFs prüfen. Überlagerung mit definierten Toleranzen und fachlicher Abnahme verwenden. Briefkopf, Fenster, Faltmarken, Tabellen und Barcodes als eigene Prüfpunkte erfassen.
 - **Format und Weiterbearbeitung:** `veraPDF` prüft PDF/A-3b. `extractEnvelope()` muss die freigegebenen Geschäftsdaten wieder in das aktuelle Schema laden können. Ein altes Xential-Dokument ohne eingebettetes Payload ist höchstens aus seinen DMS-Indexwerten vorbelegbar. Benötigte editierbare DOCX-/ODF-Ausgaben, Excel-Formeln, PowerPoint-Interaktion oder E-Mail-Outputs erfordern einen eigenen Ausgabepfad. Eine statische PDF-Fassung allein verliert diese Funktionen.
 
-Offen bleiben Paketformat und tatsächliche Vollständigkeit des Quellbestands. Für den Nachweis werden ein repräsentativer Manager-Export und Referenzläufe aus derselben Xential-Version benötigt. Ein Entsperren des Installers würde diese Kundenartefakte nicht ersetzen.
+Offen sind der Abgleich der Revisionen mit dem Manager-Export und die Erfassung der weiteren Vorlagen im direkten Client. Für DMS-spezifische Vorbelegung und Ablage bleiben Referenzläufe im jeweiligen DMS-Kontext erforderlich.
