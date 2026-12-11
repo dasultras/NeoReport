@@ -1,10 +1,15 @@
 import { Link, useParams } from "@tanstack/react-router";
-import { Check, Download, ExternalLink, Pencil } from "lucide-react";
+import { Check, CircleAlert, Download, ExternalLink, Link2Off, Pencil } from "lucide-react";
+import { useState } from "react";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { findDocument } from "@/lib/documents";
+import { Spinner } from "@/components/ui/spinner";
+import { toast } from "@/components/ui/toast";
+import { findDocument, type GeneratedDocument } from "@/lib/documents";
+import { objectParam, repos } from "@/lib/dvelop";
 import { formatNumber } from "@/lib/format";
 
 const envelope = [
@@ -12,6 +17,51 @@ const envelope = [
   { file: "schema.json", text: "Regeln der Eingabemaske" },
   { file: "manifest.json", text: "Vorlage, Commit und Typst-Version" },
 ];
+
+function LinkRepair({ dms }: { dms: NonNullable<GeneratedDocument["dms"]> }) {
+  const [linked, setLinked] = useState(dms.linked !== false);
+  const [repairing, setRepairing] = useState(false);
+  const { repoId, renderId } = dms;
+  if (linked || !repoId || !renderId) return null;
+
+  async function repair(repo: string, render: string) {
+    setRepairing(true);
+    const response = await repos.objects[":docId"].link
+      .$post({ param: objectParam(repo, dms.objectId), json: { renderId: render } })
+      .catch(() => undefined);
+    setRepairing(false);
+    if (!response?.ok) {
+      toast.add({
+        type: "error",
+        title: "Die Aktenverknüpfung ist wieder fehlgeschlagen.",
+        description:
+          response?.status === 401
+            ? "Deine d.velop-Sitzung ist abgelaufen. Melde dich in d.velop neu an."
+            : "Das PDF bleibt gespeichert. Versuch es gleich noch einmal.",
+      });
+      return;
+    }
+    setLinked(true);
+    toast.add({ type: "success", title: "Mit der Akte verknüpft" });
+  }
+
+  return (
+    <Alert variant="destructive">
+      <Link2Off />
+      <AlertTitle>Datei gespeichert, Aktenlink fehlgeschlagen</AlertTitle>
+      <AlertDescription>
+        Das PDF liegt in d.velop als Dokument <span className="font-mono">{dms.objectId}</span>, steht aber noch nicht
+        in der Akte. {dms.linkError}
+      </AlertDescription>
+      <AlertAction>
+        <Button variant="outline" size="sm" disabled={repairing} onClick={() => repair(repoId, renderId)}>
+          {repairing ? <Spinner data-icon="inline-start" /> : null}
+          Aktenverknüpfung reparieren
+        </Button>
+      </AlertAction>
+    </Alert>
+  );
+}
 
 export function FertigPage() {
   const { documentId } = useParams({ from: "/app/fertig/$documentId" });
@@ -53,6 +103,23 @@ export function FertigPage() {
           </div>
         </header>
 
+        {doc.dms ? <LinkRepair dms={doc.dms} /> : null}
+        {doc.dms?.warnings?.length ? (
+          <Alert>
+            <CircleAlert />
+            <AlertTitle>PDF gespeichert, DMS-Hinweise zur Ablage</AlertTitle>
+            <AlertDescription>
+              <ul className="list-disc pl-5">
+                {[
+                  ...new Set(doc.dms.warnings.map(({ label, message }) => (label ? `${label}: ${message}` : message))),
+                ].map((notice) => (
+                  <li key={notice}>{notice}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
         <Card size="sm">
           <CardContent className="flex flex-wrap items-center gap-x-5 gap-y-4">
             <div className="flex min-w-0 flex-1 basis-60 flex-col gap-1.5">
@@ -67,6 +134,11 @@ export function FertigPage() {
                     <span>
                       Dokument-ID <span className="font-mono text-foreground">{doc.dms.objectId}</span>
                     </span>
+                    {doc.dms.versionId ? (
+                      <span>
+                        Version <span className="font-mono text-foreground">{doc.dms.versionId}</span>
+                      </span>
+                    ) : null}
                   </>
                 ) : null}
                 <Badge variant="success">PDF/A-3b, archivfähig</Badge>
@@ -90,15 +162,26 @@ export function FertigPage() {
                   Im DMS öffnen
                 </a>
               ) : null}
-              <Link
-                to="/vorlagen/$templateId"
-                params={{ templateId: doc.templateId }}
-                search={{ dokument: doc.id }}
-                className={buttonVariants({ variant: "outline" })}
-              >
-                <Pencil data-icon="inline-start" />
-                Eingaben ändern
-              </Link>
+              {doc.dms?.adapter === "dvelop" && doc.dms.repoId ? (
+                <Link
+                  to="/dms/dvelop"
+                  search={{ repoId: doc.dms.repoId, docId: doc.dms.objectId, mode: "edit" }}
+                  className={buttonVariants({ variant: "outline" })}
+                >
+                  <Pencil data-icon="inline-start" />
+                  Eingaben ändern
+                </Link>
+              ) : (
+                <Link
+                  to="/vorlagen/$templateId"
+                  params={{ templateId: doc.templateId }}
+                  search={{ dokument: doc.id }}
+                  className={buttonVariants({ variant: "outline" })}
+                >
+                  <Pencil data-icon="inline-start" />
+                  Eingaben ändern
+                </Link>
+              )}
             </div>
           </CardContent>
         </Card>

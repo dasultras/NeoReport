@@ -13,6 +13,9 @@ test("signs in via single sign-on and signs out again", async ({ page }) => {
   expect(await (await page.request.get("/api/v1/me")).json()).toEqual({
     name: "Alice Example",
     email: "alice@neoreport.local",
+    role: "member",
+    sessionSource: "oidc",
+    organization: expect.objectContaining({ slug: "neoreport" }),
   });
 
   await page.getByRole("button", { name: "Abmelden" }).click();

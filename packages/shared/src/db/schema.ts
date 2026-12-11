@@ -1,4 +1,4 @@
-import { index, pgEnum, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { index, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { user } from "./auth-schema";
 
 export * from "./auth-schema";
@@ -28,6 +28,8 @@ export const render = pgTable(
     dmsParentId: text("dms_parent_id"),
     dmsObjectId: text("dms_object_id"),
     dmsVersionId: text("dms_version_id"),
+    dmsOperationHash: text("dms_operation_hash"),
+    dmsWarnings: jsonb("dms_warnings").$type<{ code: string; message: string; property?: string; label?: string }[]>(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .defaultNow()
@@ -38,4 +40,14 @@ export const render = pgTable(
     index("render_user_id_created_at_idx").on(table.userId, table.createdAt),
     index("render_batch_id_idx").on(table.batchId),
   ],
+);
+
+export const dvelopExtension = pgTable(
+  "dvelop_extension",
+  {
+    origin: text("origin").notNull(),
+    id: text("id").notNull(),
+    location: text("location").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.origin, table.id] })],
 );

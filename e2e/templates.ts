@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
+import { fakeBindings } from "../packages/adapter-dvelop/src/fake-dvelop";
 import { parseEnv } from "../packages/shared/src/env";
 
 // WHY: the upstream demo repo has no x-dms-property yet, so the E2E maps the invoice fields itself
@@ -18,4 +19,6 @@ rechnung.properties.nummer["x-dms-property"] = "title";
 rechnung.properties.datum["x-dms-property"] = "created";
 rechnung.properties.kostenstelle["x-dms-property"] = "Kostenstelle";
 await Bun.write(schemaPath, JSON.stringify(schema, null, 2));
-await $`git -C ${dir} -c user.name=E2E -c user.email=e2e@neoreport.local commit --quiet -am ${"test: map invoice fields to DMS properties"}`;
+await Bun.write(join(dir, "templates/rechnung/dms-bindings.json"), JSON.stringify(fakeBindings, null, 2));
+await $`git -C ${dir} add -A`;
+await $`git -C ${dir} -c user.name=E2E -c user.email=e2e@neoreport.local commit --quiet -m ${"test: map invoice fields to DMS properties"}`;

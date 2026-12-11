@@ -8,11 +8,14 @@ import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
 import { Scalar } from "@scalar/hono-api-reference";
 import { and, eq } from "drizzle-orm";
+import type { Handler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
-import { auth } from "./auth";
+import { auth, handleAuthRequest } from "./auth";
 import { database } from "./db";
+import { dvelopRoutes, dvelopUser } from "./dvelop";
 import { mcpRoute } from "./mcp";
+import { type AppEnv, membership, requireWriter } from "./rbac";
 import { loadTemplateRepo, render, templateRepo, validatePayload } from "./templates";
 import { verifyWebhook } from "./webhook";
 
@@ -23,6 +26,8 @@ const dms =
     ? createPaperlessAdapter({ baseUrl: env.PAPERLESS_URL, token: env.PAPERLESS_TOKEN })
     : undefined;
 const webDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
+const webIndex = Bun.file(join(webDist, "index.html"));
+const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : "";
 
 const healthRoute = createRoute({
   method: "get",
@@ -40,10 +45,21 @@ const meRoute = createRoute({
   path: "/api/v1/me",
   responses: {
     200: {
-      description: "Signed-in user",
-      content: { "application/json": { schema: z.object({ name: z.string(), email: z.email() }) } },
+      description: "Signed-in user with the role in the default organization",
+      content: {
+        "application/json": {
+          schema: z.object({
+            name: z.string(),
+            email: z.email(),
+            sessionSource: z.enum(["dvelop", "oidc"]),
+            role: z.enum(["admin", "member", "reader"]),
+            organization: z.object({ id: z.string(), name: z.string(), slug: z.string() }),
+          }),
+        },
+      },
     },
     401: { description: "No session" },
+    403: { description: "Missing organization membership or d.velop role" },
   },
 });
 
@@ -234,7 +250,7 @@ const dmsEnvelopeRoute = createRoute({
 const dmsStoreRoute = createRoute({
   method: "post",
   path: "/api/v1/dms/store",
-  middleware: [payloadLimit] as const,
+  middleware: [payloadLimit, requireWriter] as const,
   request: {
     body: {
       required: true,
@@ -268,6 +284,7 @@ const dmsStoreRoute = createRoute({
     },
     201: { description: "PDF/A-3b stored in the DMS", content: { "application/json": { schema: dmsStoredSchema } } },
     401: { description: "No session" },
+    403: { description: "Readers cannot store" },
     404: {
       description: "No DMS configured, unknown template or unknown render",
       content: { "application/json": { schema: errorSchema } },
@@ -329,15 +346,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export const app = new OpenAPIHono<{ Variables: { user: typeof auth.$Infer.Session.user } }>();
+export const app = new OpenAPIHono<AppEnv>();
 
-app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
+app.on(["GET", "POST"], "/api/auth/*", (c) => handleAuthRequest(c.req.raw));
 app.on(["GET", "HEAD"], "/.well-known/*", (c) => auth.handler(c.req.raw));
 app.all("/api/mcp", bodyLimit({ maxSize: 1024 * 1024 }), (c) => mcp(c.req.raw));
 app.use("/api/v1/*", async (c, next) => {
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
-  if (!session) return c.json({ error: "Unauthorized" }, 401);
-  c.set("user", session.user);
+  const dvelop = await dvelopUser(c, session?.user.id);
+  if (dvelop instanceof Response) return dvelop;
+  const user = dvelop?.user ?? session?.user;
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  const access = await membership(user.id);
+  if (!access) return c.json({ error: "Forbidden" }, 403);
+  c.set("user", user);
+  c.set("membership", dvelop ? { ...access, role: dvelop.role } : access);
+  if (dvelop) c.set("dvelopHeaders", dvelop.headers);
   await next();
 });
 
@@ -351,9 +375,10 @@ const routes = app
     const { commitSha } = await loadTemplateRepo(env, dirname(templateRepo().dir));
     return c.json({ commitSha }, 200);
   })
-  .openapi(meRoute, (c) => {
+  .openapi(meRoute, async (c) => {
     const { name, email } = c.get("user");
-    return c.json({ name, email }, 200);
+    const sessionSource = c.get("dvelopHeaders") ? "dvelop" : "oidc";
+    return c.json({ name, email, sessionSource, ...c.get("membership") }, 200);
   })
   .openapi(templatesRoute, (c) =>
     c.json(
@@ -423,7 +448,9 @@ const routes = app
     if (!row) return c.json({ error: "Unknown render" }, 404);
     return c.json({ ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() }, 200);
   })
-  .openapi(dmsStatusRoute, (c) => c.json(dms ? { enabled: true, adapter: dms.name } : { enabled: false }, 200))
+  .openapi(dmsStatusRoute, (c) =>
+    c.json(env.DMS_ADAPTER ? { enabled: true, adapter: env.DMS_ADAPTER } : { enabled: false }, 200),
+  )
   .openapi(dmsPrefillRoute, async (c) => {
     if (!dms) return c.json({ error: "No DMS configured" }, 404);
     const { templateId, repositoryId } = c.req.valid("query");
@@ -528,7 +555,8 @@ const routes = app
       await finish({ status: "failed", error: errorMessage(error) });
       return c.json({ error: errorMessage(error), renderId: row.id }, error instanceof DmsConflictError ? 409 : 502);
     }
-  });
+  })
+  .route("/", dvelopRoutes);
 
 // WHY: OpenAPI path parameters cannot span slashes, so the raw file route stays undocumented
 app.get("/api/v1/repo/*", (c) => {
@@ -539,7 +567,7 @@ app.get("/api/v1/repo/*", (c) => {
 });
 
 app.doc31("/api/openapi.json", { openapi: "3.1.0", info: { title: "NeoReport API", version: "1" } });
-app.get("/api/docs", Scalar({ url: "/api/openapi.json" }));
+app.get("/api/docs", Scalar({ url: `${appPath}/api/openapi.json` }));
 app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 app.use(
   "/assets/*",
@@ -549,7 +577,21 @@ app.use(
     onFound: (_, c) => c.header("Cache-Control", "public, max-age=31536000, immutable"),
   }),
 );
+const serveWebIndex: Handler<AppEnv> = async (c) => {
+  if (!(await webIndex.exists())) return c.notFound();
+  const response = new Response(webIndex, { headers: { "Content-Type": webIndex.type } });
+  if (!appPath) return response;
+  return new HTMLRewriter()
+    .on("base", {
+      element: (element) => {
+        element.setAttribute("href", `${appPath}/`);
+      },
+    })
+    .transform(response);
+};
+
+app.on("GET", ["/", "/index.html"], serveWebIndex);
 app.use(serveStatic({ root: webDist }));
-app.get("*", serveStatic({ root: webDist, path: "index.html" }));
+app.get("*", serveWebIndex);
 
 export type App = typeof routes;
