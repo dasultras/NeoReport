@@ -9,6 +9,7 @@ import {
 import type { RJSFSchema } from "@rjsf/utils";
 import { AppHeader } from "@/components/app-header";
 import { api, appBase, me } from "@/lib/api";
+import { findDocument, loadDocument } from "@/lib/documents";
 import { loadDvelopContext, loadDvelopForm } from "@/lib/dvelop";
 import {
   actionKinds,
@@ -93,6 +94,7 @@ export type DvelopSearch = { repoId?: string; docId?: string; bindingId?: string
 const formularRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "vorlagen/$templateId",
+  gcTime: 0,
   validateSearch: (
     search: Record<string, unknown>,
   ): { schritt?: number; dokument?: string; dmsObjectId?: string } & DvelopSearch => ({
@@ -104,21 +106,24 @@ const formularRoute = createRoute({
     bindingId: text(search.bindingId),
     version: id(search.version),
   }),
-  loaderDeps: ({ search: { dmsObjectId, repoId, docId, bindingId, version } }) => ({
+  loaderDeps: ({ search: { dmsObjectId, dokument, repoId, docId, bindingId, version } }) => ({
     dmsObjectId,
+    dokument,
     repoId,
     docId,
     bindingId,
     version,
   }),
-  loader: async ({ params: { templateId }, deps: { dmsObjectId, repoId, docId, bindingId, version } }) => {
-    const [schema, example, dms] = await Promise.all([
+  loader: async ({ params: { templateId }, deps: { dmsObjectId, dokument, repoId, docId, bindingId, version } }) => {
+    const [schema, example, dms, document] = await Promise.all([
       api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } }),
       fetch(`${appBase}api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`),
       api.api.v1.dms.status.$get(),
+      dokument ? (findDocument(dokument) ?? loadDocument(dokument)) : undefined,
     ]);
     if (schema.status === 404) return undefined;
     if (!schema.ok || !dms.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
+    if (dokument && !document) throw redirect({ to: "/fertig/$documentId", params: { documentId: dokument } });
     const dmsStatus = await dms.json();
     const dvelop =
       dmsStatus.adapter === "dvelop" && repoId && docId && bindingId
@@ -136,6 +141,7 @@ const formularRoute = createRoute({
     return {
       schema: (await schema.json()) as RJSFSchema,
       example: example.ok ? ((await example.json()) as unknown) : undefined,
+      documentPayload: document?.templateId === templateId ? document.payload : undefined,
       dms: dmsStatus,
       prefill: prefill?.ok ? await prefill.json() : undefined,
       prefillFailed: Boolean(dmsObjectId && dmsStatus.enabled && !prefill?.ok),
@@ -148,6 +154,12 @@ const formularRoute = createRoute({
 const fertigRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "fertig/$documentId",
+  gcTime: 0,
+  // INVARIANT: only DMS results come from the tab; generated PDFs are re-checked against session and owner on every visit
+  loader: ({ params: { documentId } }) => {
+    const document = findDocument(documentId);
+    return document?.dms ? document : loadDocument(documentId);
+  },
   component: lazyRouteComponent(() => import("@/routes/fertig"), "FertigPage"),
 });
 
@@ -180,6 +192,33 @@ const importRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "import",
   component: lazyRouteComponent(() => import("@/routes/import"), "ImportPage"),
+});
+
+const serienbriefRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "serienbrief",
+  loader: async () => {
+    const [templates, dms, batches] = await Promise.all([
+      api.api.v1.templates.$get(),
+      api.api.v1.dms.status.$get(),
+      api.api.v1.batches.$get(),
+    ]);
+    if (!templates.ok || !dms.ok || !batches.ok) throw new Error("Die Serienbriefe konnten nicht geladen werden.");
+    return { templates: await templates.json(), dms: await dms.json(), batches: await batches.json() };
+  },
+  component: lazyRouteComponent(() => import("@/routes/serienbrief"), "SerienbriefPage"),
+});
+
+const serienbriefBatchRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "serienbrief/$batchId",
+  loader: async ({ params: { batchId } }) => {
+    const response = await api.api.v1.batches[":batchId"].$get({ param: { batchId } });
+    if (response.ok) return response.json();
+    if (response.status < 500) return undefined;
+    throw new Error("Der Serienbrief konnte nicht geladen werden.");
+  },
+  component: lazyRouteComponent(() => import("@/routes/serienbrief"), "SerienbriefBatchPage"),
 });
 
 const mockRoute = createRoute({
@@ -254,7 +293,7 @@ const routeTree = rootRoute.addChildren([
   anmeldenRoute,
   zugriffRoute,
   dvelopRoute.addChildren([dvelopPageRoute]),
-  appRoute.addChildren([startRoute, formularRoute, fertigRoute, importRoute]),
+  appRoute.addChildren([startRoute, formularRoute, fertigRoute, importRoute, serienbriefRoute, serienbriefBatchRoute]),
   mockRoute.addChildren([
     akteRoute,
     verwaltungRoute.addChildren([

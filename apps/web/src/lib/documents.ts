@@ -1,3 +1,7 @@
+import { isRecord } from "@neoreport/shared/migrate";
+import { redirect } from "@tanstack/react-router";
+import { api, appBase } from "@/lib/api";
+
 export type GeneratedDocument = {
   id: string;
   templateId: string;
@@ -29,4 +33,31 @@ export function saveDocument(document: Omit<GeneratedDocument, "id">): Generated
 
 export function findDocument(id: string | undefined): GeneratedDocument | undefined {
   return id === undefined ? undefined : documents.get(id);
+}
+
+export async function loadDocument(renderId: string): Promise<GeneratedDocument | undefined> {
+  const [response, templates, { extractEnvelope }] = await Promise.all([
+    api.api.v1.renders[":renderId"].pdf.$get({ param: { renderId } }),
+    api.api.v1.templates.$get(),
+    import("@neoreport/shared/envelope"),
+  ]);
+  if (response.status === 401) throw redirect({ to: "/anmelden", reloadDocument: true });
+  if (!response.ok && response.status < 500) return undefined;
+  if (!response.ok || !templates.ok) throw new Error("Das PDF konnte nicht geladen werden.");
+  const pdf = await response.arrayBuffer();
+  const envelope = await extractEnvelope(pdf);
+  const templateId = isRecord(envelope?.manifest) ? envelope.manifest.templateId : undefined;
+  if (!envelope || !isRecord(envelope.payload) || typeof templateId !== "string") {
+    throw new Error("Im PDF fehlen die eingebetteten Eingaben.");
+  }
+  const fileName = /filename\*=UTF-8''([^;]+)/.exec(response.headers.get("Content-Disposition") ?? "")?.[1];
+  return {
+    id: renderId,
+    templateId,
+    title: (await templates.json()).find((template) => template.id === templateId)?.title ?? templateId,
+    fileName: fileName ? decodeURIComponent(fileName) : `${templateId}.pdf`,
+    payload: envelope.payload,
+    manifest: envelope.manifest,
+    pdf: { url: `${appBase}api/v1/renders/${renderId}/pdf`, size: pdf.byteLength },
+  };
 }

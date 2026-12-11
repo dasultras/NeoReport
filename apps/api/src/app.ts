@@ -7,21 +7,26 @@ import { DmsConflictError, DmsNotFoundError, extractDmsProperties, prefillFromDm
 import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
 import { Scalar } from "@scalar/hono-api-reference";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { Handler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
+import { PgBoss } from "pg-boss";
 import { auth, handleAuthRequest } from "./auth";
+import { batchRoutes } from "./batch";
 import { database } from "./db";
 import { dvelopRoutes, dvelopUser } from "./dvelop";
 import { mcpRoute } from "./mcp";
+import { PdfTooLargeError, createPdfStore, pdfHeaders } from "./pdf-store";
 import { type AppEnv, membership, requireWriter } from "./rbac";
-import { loadTemplateRepo, render, templateRepo, validatePayload } from "./templates";
+import { loadTemplateRepo, payloadMaxBytes, render, templateRepo, validatePayload } from "./templates";
 import { verifyWebhook } from "./webhook";
 
 const env = parseEnv(process.env);
 const mcp = mcpRoute(env);
-const dms =
+export const boss = new PgBoss(env.DATABASE_URL);
+export const pdfs = createPdfStore(env);
+export const dms =
   env.DMS_ADAPTER === "paperless"
     ? createPaperlessAdapter({ baseUrl: env.PAPERLESS_URL, token: env.PAPERLESS_TOKEN })
     : undefined;
@@ -63,8 +68,7 @@ const meRoute = createRoute({
   },
 });
 
-// WHY: Typst receives the payload as one CLI argument, which Linux caps at 128 KiB
-const payloadLimit = bodyLimit({ maxSize: 100 * 1024 });
+const payloadLimit = bodyLimit({ maxSize: payloadMaxBytes });
 const errorSchema = z.object({ error: z.string() });
 const invalidPayloadSchema = errorSchema.extend({
   details: z.array(z.object({ property: z.string().optional(), message: z.string().optional() })),
@@ -131,7 +135,8 @@ const renderRoute = createRoute({
   },
   responses: {
     200: {
-      description: "PDF/A-3b with payload.json, schema.json and manifest.json attached",
+      description:
+        "PDF/A-3b with payload.json, schema.json and manifest.json attached, also stored for /api/v1/renders/{renderId}/pdf",
       headers: z.object({ "X-Render-Id": z.uuid().openapi({ description: "See /api/v1/renders/{renderId}" }) }),
       content: { "application/pdf": { schema: z.string().openapi({ format: "binary" }) } },
     },
@@ -141,6 +146,10 @@ const renderRoute = createRoute({
     422: {
       description: "Payload does not match the template schema",
       content: { "application/json": { schema: invalidPayloadSchema } },
+    },
+    507: {
+      description: "PDF larger than the whole PDF storage (PDF_MAX_MIB)",
+      content: { "application/json": { schema: errorSchema } },
     },
   },
 });
@@ -173,6 +182,23 @@ const renderStatusRoute = createRoute({
     },
     401: { description: "No session" },
     404: { description: "Unknown render", content: { "application/json": { schema: errorSchema } } },
+  },
+});
+
+const renderPdfRoute = createRoute({
+  method: "get",
+  path: "/api/v1/renders/{renderId}/pdf",
+  request: { params: z.object({ renderId: z.uuid() }) },
+  responses: {
+    200: {
+      description: "Stored PDF/A-3b of a finished download render of the signed-in user",
+      content: { "application/pdf": { schema: z.string().openapi({ format: "binary" }) } },
+    },
+    401: { description: "No session" },
+    404: {
+      description: "Unknown render, or PDF expired or evicted",
+      content: { "application/json": { schema: errorSchema } },
+    },
   },
 });
 
@@ -416,14 +442,15 @@ const routes = app
       database.update(renders).set(values).where(eq(renders.id, row.id));
     try {
       const pdf = await render(repo, template, payload);
+      await pdfs.write(row.id, pdf);
       await finish({ status: "succeeded" });
       return c.body(pdf, 200, {
-        "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="${fileName}"`,
+        ...pdfHeaders(fileName),
         "X-Render-Id": row.id,
       });
     } catch (error) {
       await finish({ status: "failed", error: errorMessage(error) });
+      if (error instanceof PdfTooLargeError) return c.json({ error: error.message }, 507);
       throw error;
     }
   })
@@ -447,6 +474,22 @@ const routes = app
       .where(and(eq(renders.id, c.req.valid("param").renderId), eq(renders.userId, c.get("user").id)));
     if (!row) return c.json({ error: "Unknown render" }, 404);
     return c.json({ ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() }, 200);
+  })
+  .openapi(renderPdfRoute, async (c) => {
+    const [row] = await database
+      .select({ id: renders.id, fileName: renders.fileName })
+      .from(renders)
+      .where(
+        and(
+          eq(renders.id, c.req.valid("param").renderId),
+          eq(renders.userId, c.get("user").id),
+          eq(renders.target, "download"),
+          eq(renders.status, "succeeded"),
+        ),
+      );
+    const pdf = row && (await pdfs.read(row.id));
+    if (!row || !pdf) return c.json({ error: "Unknown render or PDF not available" }, 404);
+    return c.body(pdf, 200, pdfHeaders(row.fileName));
   })
   .openapi(dmsStatusRoute, (c) =>
     c.json(env.DMS_ADAPTER ? { enabled: true, adapter: env.DMS_ADAPTER } : { enabled: false }, 200),
@@ -507,6 +550,7 @@ const routes = app
               eq(renders.userId, userId),
               eq(renders.templateId, templateId),
               eq(renders.dms, dms.name),
+              isNull(renders.batchId),
             ),
           )
       : await database
@@ -556,6 +600,7 @@ const routes = app
       return c.json({ error: errorMessage(error), renderId: row.id }, error instanceof DmsConflictError ? 409 : 502);
     }
   })
+  .route("/", batchRoutes({ boss, database, dms, pdfs }))
   .route("/", dvelopRoutes);
 
 // WHY: OpenAPI path parameters cannot span slashes, so the raw file route stays undocumented

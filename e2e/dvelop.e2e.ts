@@ -231,3 +231,29 @@ test("re-edits a stored invoice as a new version and stops on a concurrent chang
   expect(object?.properties["42"]).toEqual(["4800"]);
   expect(object?.versions).toHaveLength(3);
 });
+
+test("downloads single and batch PDFs through the d.velop gateway", async ({ page }) => {
+  const render = await page.request.post("api/v1/render", { data: { templateId: "rechnung", payload: invoice } });
+  expect(render.status()).toBe(200);
+  const renderId = render.headers()["x-render-id"];
+  await page.goto(`fertig/${renderId}`);
+  await expect(page.getByRole("link", { name: "Herunterladen" })).toHaveAttribute(
+    "href",
+    `${dvelopAppPath}/api/v1/renders/${renderId}/pdf`,
+  );
+
+  await page.getByRole("link", { name: "Serienbrief", exact: true }).click();
+  await page.getByLabel("Vorlage", { exact: true }).selectOption("rechnung");
+  await expect(page.getByRole("radio", { name: /im DMS ablegen/i })).toHaveCount(0);
+  await page.getByRole("button", { name: "Beispieldaten einfügen" }).click();
+  await expect(page.getByLabel("Empfänger als JSON-Array")).not.toHaveValue("");
+  await page.getByRole("button", { name: "Serienbrief starten" }).click();
+
+  const download = page.getByRole("link", { name: "PDF herunterladen" }).first();
+  await expect(download).toHaveAttribute("href", new RegExp(`^${dvelopAppPath}/api/v1/batches/.+/pdf$`), {
+    timeout: 15_000,
+  });
+  const pdf = await page.request.get((await download.getAttribute("href")) ?? "");
+  expect(pdf.headers()["content-type"]).toBe("application/pdf");
+  await capturePrMedia(page, "dvelop-serienbrief-download");
+});
