@@ -34,10 +34,10 @@ const previousEnv = Object.fromEntries(Object.keys(testEnv).map((key) => [key, p
 const admin = createDatabase(adminUrl);
 await admin.$client.query(`CREATE DATABASE ${databaseName}`);
 Object.assign(process.env, testEnv);
-const { app } = await import("./app");
-const { auth } = await import("./auth");
 const { database } = await import("./db");
 const { groupRole } = await import("./rbac");
+let app: typeof import("./app").app;
+let auth: typeof import("./auth").auth;
 
 const invoice = {
   kunde: { name: "Hofmann Bau GmbH", strasse: "Am Werkhof 7", plz: "54321", ort: "Beispielstadt", kundennummer: "K-1" },
@@ -98,6 +98,8 @@ beforeAll(async () => {
     databaseName,
   );
   await migrateDatabase(database);
+  ({ app } = await import("./app"));
+  ({ auth } = await import("./auth"));
   workDir = await mkdtemp(join(tmpdir(), "neoreport-dvelop-"));
   const source = join(workDir, "source");
   await $`git clone --quiet --depth 1 ${parseEnv({}).GIT_REPO_URL} ${source}`;
@@ -109,7 +111,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await database.$client.end();
-  await admin.$client.query(`DROP DATABASE IF EXISTS ${databaseName} WITH (FORCE)`);
+  await admin.$client.query(`DROP DATABASE IF EXISTS ${databaseName}`);
   await admin.$client.end();
   await dms.stop(true);
   await rm(workDir, { recursive: true, force: true });
