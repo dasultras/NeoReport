@@ -51,6 +51,7 @@ const meRoute = createRoute({
           schema: z.object({
             name: z.string(),
             email: z.email(),
+            sessionSource: z.enum(["dvelop", "oidc"]),
             role: z.enum(["admin", "member", "reader"]),
             organization: z.object({ id: z.string(), name: z.string(), slug: z.string() }),
           }),
@@ -376,7 +377,8 @@ const routes = app
   })
   .openapi(meRoute, async (c) => {
     const { name, email } = c.get("user");
-    return c.json({ name, email, ...c.get("membership") }, 200);
+    const sessionSource = c.get("dvelopHeaders") ? "dvelop" : "oidc";
+    return c.json({ name, email, sessionSource, ...c.get("membership") }, 200);
   })
   .openapi(templatesRoute, (c) =>
     c.json(

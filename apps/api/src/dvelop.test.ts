@@ -128,6 +128,7 @@ describe("gateway and silent SSO", () => {
       name: "Wim Writer",
       email: "wim@dvelop.test",
       role: "member",
+      sessionSource: "dvelop",
       organization: { id: expect.any(String), name: "NeoReport", slug: "neoreport" },
     });
   });
@@ -178,7 +179,7 @@ describe("gateway and silent SSO", () => {
     const { session } = await platformSession("separate@neoreport.test");
 
     const me = await call(fakeSessions.writer, "/api/v1/me", { session });
-    expect(await me.json()).toMatchObject({ name: "OIDC User", role: "member" });
+    expect(await me.json()).toMatchObject({ name: "OIDC User", role: "member", sessionSource: "oidc" });
     expect((await call(fakeSessions.writer, `${objects}/${fakeObjects.folder}/templates`, { session })).status).toBe(
       403,
     );
