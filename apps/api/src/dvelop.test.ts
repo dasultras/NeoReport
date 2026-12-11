@@ -1,0 +1,461 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  createFakeDvelop,
+  fakeBindings,
+  fakeGroups,
+  fakeObjects,
+  fakeRepoId,
+  fakeSessions,
+} from "@neoreport/adapter-dvelop/fake";
+import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
+import { parseEnv } from "@neoreport/shared/env";
+import { $ } from "bun";
+import { groupRole } from "./rbac";
+import { loadTemplateRepo } from "./templates";
+
+const fake = createFakeDvelop();
+const dms = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: fake.fetch });
+const adminUrl = parseEnv(process.env).DATABASE_URL;
+const databaseName = `neoreport_test_${crypto.randomUUID().replaceAll("-", "")}`;
+const testEnv = {
+  DATABASE_URL: Object.assign(new URL(adminUrl), { pathname: `/${databaseName}` }).href,
+  DMS_ADAPTER: "dvelop",
+  DVELOP_BASE_URL: dms.url.origin,
+  DVELOP_ADMIN_GROUPS: fakeGroups.admin,
+  DVELOP_USER_GROUPS: fakeGroups.writer,
+  DVELOP_READER_GROUPS: fakeGroups.reader,
+};
+const previousEnv = Object.fromEntries(Object.keys(testEnv).map((key) => [key, process.env[key]]));
+const admin = createDatabase(adminUrl);
+await admin.$client.query(`CREATE DATABASE ${databaseName}`);
+Object.assign(process.env, testEnv);
+const { app } = await import("./app");
+const { database } = await import("./db");
+
+const invoice = {
+  kunde: { name: "Hofmann Bau GmbH", strasse: "Am Werkhof 7", plz: "54321", ort: "Beispielstadt", kundennummer: "K-1" },
+  rechnung: { nummer: "RE-2026-0001", datum: "2026-12-10", kostenstelle: "4711" },
+  positionen: [{ beschreibung: "Wartung", menge: 1, einheit: "Pauschal", einzelpreis: 480, ust: 19 }],
+};
+const objects = `/api/v1/dms/dvelop/${fakeRepoId}/objects`;
+let workDir: string;
+
+type Stored = { renderId: string; objectId: string; versionId?: string; href?: string; linked?: boolean };
+const read = <T = Record<string, unknown>>(response: Response) => response.json() as Promise<T>;
+
+function call(token: string | undefined, path: string, init: { method?: string; body?: unknown } = {}) {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (token) headers.set("Cookie", `AuthSessionId=${encodeURIComponent(token)}`);
+  return app.request(path, {
+    method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+}
+
+function store(token: string, body: Record<string, unknown>) {
+  return call(token, `/api/v1/dms/dvelop/${fakeRepoId}/documents`, {
+    body: { contextDocId: fakeObjects.folder, bindingId: "rechnung-ausgang", mode: "new", payload: invoice, ...body },
+  });
+}
+
+beforeAll(async () => {
+  await migrateDatabase(database);
+  workDir = await mkdtemp(join(tmpdir(), "neoreport-dvelop-"));
+  const source = join(workDir, "source");
+  await $`git clone --quiet --depth 1 ${parseEnv({}).GIT_REPO_URL} ${source}`;
+  await Bun.write(join(source, "templates/rechnung/dms-bindings.json"), JSON.stringify(fakeBindings));
+  await $`git -C ${source} add -A`;
+  await $`git -C ${source} -c user.name=Test -c user.email=test@neoreport.local commit --quiet -m ${"test: bind invoices"}`;
+  await loadTemplateRepo(parseEnv({ GIT_REPO_URL: source }), join(workDir, "repo"));
+}, 60_000);
+
+afterAll(async () => {
+  await database.$client.end();
+  await admin.$client.query(`DROP DATABASE IF EXISTS ${databaseName} WITH (FORCE)`);
+  await admin.$client.end();
+  await dms.stop(true);
+  await rm(workDir, { recursive: true, force: true });
+  for (const [key, value] of Object.entries(previousEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+describe("gateway and silent SSO", () => {
+  test("a valid AuthSessionId signs in the d.velop user with the role of their IdP group", async () => {
+    const response = await call(fakeSessions.writer, "/api/v1/me");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      name: "Wim Writer",
+      email: "wim@dvelop.test",
+      role: "member",
+      organization: { id: expect.any(String), name: "NeoReport", slug: "neoreport" },
+    });
+  });
+
+  test("an expired session answers 401 with a local login URL, the context entry redirects to it", async () => {
+    const response = await call("expired", "/api/v1/me");
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({
+      error: "d.velop session expired",
+      loginUrl: `/identityprovider/login?redirect=${encodeURIComponent("/neoreport/")}`,
+    });
+
+    const entry = `/api/v1/dms/dvelop/client?repoId=${fakeRepoId}&docId=${fakeObjects.folder}&mode=create`;
+    const redirect = await call("expired", entry);
+    expect(redirect.status).toBe(302);
+    expect(redirect.headers.get("Location")).toBe(
+      `/identityprovider/login?redirect=${encodeURIComponent(`/neoreport${entry}`)}`,
+    );
+  });
+
+  test("the context entry opens the web UI for a valid session", async () => {
+    const response = await call(
+      fakeSessions.writer,
+      `/api/v1/dms/dvelop/client?repoId=${fakeRepoId}&docId=${fakeObjects.plainPdf}&mode=edit`,
+    );
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe(
+      `/dms/dvelop?repoId=${fakeRepoId}&docId=${fakeObjects.plainPdf}&mode=edit`,
+    );
+  });
+
+  test("without d.velop credentials the API stays closed", async () => {
+    expect((await call(undefined, "/api/v1/me")).status).toBe(401);
+    expect((await call(undefined, `${objects}/${fakeObjects.folder}/templates`)).status).toBe(401);
+  });
+});
+
+describe("roles", () => {
+  test("maps IdP groups to organization roles, the strongest group wins", () => {
+    const groups = { admin: ["a"], user: ["u"], reader: ["r"] };
+
+    expect(groupRole(["r", "a"], groups)).toBe("admin");
+    expect(groupRole(["u", "r"], groups)).toBe("member");
+    expect(groupRole(["r"], groups)).toBe("reader");
+    expect(groupRole(["x"], groups)).toBeUndefined();
+  });
+
+  test("users without a configured IdP group get no access", async () => {
+    expect((await call(fakeSessions.outsider, "/api/v1/me")).status).toBe(403);
+  });
+
+  test("readers read the context but cannot store, version or link", async () => {
+    expect((await call(fakeSessions.reader, `${objects}/${fakeObjects.folder}/templates`)).status).toBe(200);
+    expect((await store(fakeSessions.reader, {})).status).toBe(403);
+    expect(
+      (
+        await call(fakeSessions.reader, `${objects}/${fakeObjects.plainPdf}/link`, {
+          body: { renderId: crypto.randomUUID() },
+        })
+      ).status,
+    ).toBe(403);
+    expect((await call(fakeSessions.reader, "/api/v1/dms/store", { body: {} })).status).toBe(403);
+  });
+
+  test("only admins run the installation test and register the context actions", async () => {
+    const installation = `/api/v1/admin/dvelop/${fakeRepoId}/installation-test`;
+    const extensions = `/api/v1/admin/dvelop/${fakeRepoId}/extensions`;
+
+    expect((await call(fakeSessions.writer, installation)).status).toBe(403);
+    expect((await call(fakeSessions.reader, extensions, { body: {} })).status).toBe(403);
+
+    const registered = await call(fakeSessions.admin, extensions, { body: {} });
+    expect(registered.status).toBe(200);
+    expect(await registered.json()).toEqual({ extensions: ["neoreport.create", "neoreport.edit"] });
+    expect(fake.state.extensions.get("neoreport.create")).toMatchObject({
+      context: "DmsObjectDetailsContextAction",
+      uriTemplate:
+        "/neoreport/api/v1/dms/dvelop/client?repoId={repository.id}&docId={dmsobject.property_document_id}&mode=create",
+      activationConditions: [
+        { propertyId: "repository.id", operator: "or", values: [fakeRepoId] },
+        { propertyId: "dmsobject.property_category", operator: "or", values: ["AKTE", "RECH"] },
+      ],
+    });
+    expect(fake.state.extensions.get("neoreport.edit")?.activationConditions).toContainEqual({
+      propertyId: "dmsobject.type",
+      operator: "or",
+      values: ["Document"],
+    });
+
+    const report = await call(fakeSessions.admin, installation);
+    expect(report.status).toBe(200);
+    expect(await report.json()).toEqual({
+      repository: { id: fakeRepoId, name: "Kundenarchiv" },
+      sourceId: `/dms/r/${fakeRepoId}/source`,
+      categories: 3,
+      extensions: ["neoreport.create", "neoreport.edit"],
+      bindings: [
+        { bindingId: "rechnung-ausgang", templateId: "rechnung", problems: [], unmapped: [] },
+        {
+          bindingId: "rechnung-kopie",
+          templateId: "rechnung",
+          problems: [],
+          unmapped: ["Kundennummer", "created", "Kostenstelle"],
+        },
+      ],
+    });
+  });
+});
+
+describe("create from a folder or a document", () => {
+  test("offers both target categories of the invoice template for the customer file", async () => {
+    const response = await call(fakeSessions.writer, `${objects}/${fakeObjects.folder}/templates`);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      context: {
+        repoId: fakeRepoId,
+        objectId: fakeObjects.folder,
+        isFolder: true,
+        category: { id: "AKTE", name: "Kundenakte" },
+        properties: [
+          { label: "Aktenzeichen", value: "KD-2026-0042" },
+          { label: "Kunde", value: "Hofmann Bau GmbH" },
+          { label: "Kundennummer", value: "K-10233" },
+        ],
+      },
+      templates: [
+        {
+          bindingId: "rechnung-ausgang",
+          templateId: "rechnung",
+          title: "Ausgangsrechnung",
+          templateTitle: "Rechnung",
+          targetCategory: { id: "RECH", name: "Ausgangsrechnung" },
+        },
+        {
+          bindingId: "rechnung-kopie",
+          templateId: "rechnung",
+          title: "Kopie an Schriftverkehr",
+          templateTitle: "Rechnung",
+          targetCategory: { id: "KORR", name: "Schriftverkehr" },
+        },
+      ],
+    });
+    const internal = await read<{ templates: { bindingId: string }[] }>(
+      await call(fakeSessions.writer, `${objects}/${fakeObjects.internalFolder}/templates`),
+    );
+    expect(internal.templates.map(({ bindingId }) => bindingId)).toEqual(["rechnung-kopie"]);
+  });
+
+  test("prefills from the folder and reports missing DMS fields and value lists", async () => {
+    const response = await call(
+      fakeSessions.writer,
+      `${objects}/${fakeObjects.folder}/prefill?bindingId=rechnung-ausgang`,
+    );
+
+    expect(response.status).toBe(200);
+    const prefill = await read(response);
+    expect(prefill.payload).toEqual({ kunde: { name: "Hofmann Bau GmbH", kundennummer: "K-10233" } });
+    expect(prefill.missing).toEqual([
+      { label: "Rechnungsnummer", property: ".rechnung.nummer", message: "Bitte einen Wert angeben." },
+    ]);
+    expect(prefill.fields).toContainEqual({
+      name: "Kostenstelle",
+      path: "rechnung.kostenstelle",
+      propertyId: "42",
+      label: "Kostenstelle",
+    });
+    expect(prefill.binding).toMatchObject({ bindingId: "rechnung-ausgang", targetCategory: { id: "RECH" } });
+
+    const values = `/api/v1/dms/dvelop/${fakeRepoId}/valid-values`;
+    const list = await call(fakeSessions.writer, `${values}/Kostenstelle`, { body: { bindingId: "rechnung-ausgang" } });
+    expect(await list.json()).toEqual({ values: ["4711", "4712", "4800"] });
+    const free = await call(fakeSessions.writer, `${values}/title`, { body: { bindingId: "rechnung-ausgang" } });
+    expect(await free.json()).toEqual({ values: null });
+    const unbound = await call(fakeSessions.writer, `${values}/Unbekannt`, { body: { bindingId: "rechnung-ausgang" } });
+    expect(unbound.status).toBe(404);
+  });
+
+  test("stores in the folder with link, retries without duplicate and tracks the render", async () => {
+    const response = await store(fakeSessions.writer, {});
+    expect(response.status).toBe(201);
+    const stored = await read<Stored>(response);
+    expect(stored).toEqual({
+      renderId: expect.any(String),
+      objectId: expect.stringMatching(/^D\d+$/),
+      versionId: "1_1",
+      href: `${dms.url.origin}/dms/r/${fakeRepoId}/o2/${stored.objectId}`,
+      linked: true,
+    });
+    expect(fake.state.children.get(fakeObjects.folder)?.has(stored.objectId)).toBe(true);
+    expect(fake.state.objects.get(stored.objectId)).toMatchObject({
+      category: "RECH",
+      properties: {
+        "31": ["Hofmann Bau GmbH"],
+        "32": ["K-1"],
+        "40": ["RE-2026-0001"],
+        "41": ["2026-12-10"],
+        "42": ["4711"],
+      },
+    });
+
+    const count = fake.state.objects.size;
+    const retry = await store(fakeSessions.writer, { renderId: stored.renderId });
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({ renderId: stored.renderId, objectId: stored.objectId });
+    expect(fake.state.objects.size).toBe(count);
+
+    const render = await call(fakeSessions.writer, `/api/v1/renders/${stored.renderId}`);
+    expect(await render.json()).toMatchObject({
+      target: "create",
+      status: "succeeded",
+      dms: "dvelop",
+      dmsObjectId: stored.objectId,
+      dmsVersionId: "1_1",
+    });
+  });
+
+  test("stores from a document without implicit folder link and to a second target category", async () => {
+    const fromDocument = await store(fakeSessions.writer, { contextDocId: fakeObjects.plainPdf });
+    expect(fromDocument.status).toBe(201);
+    const stored = await read<Stored>(fromDocument);
+    expect(stored.linked).toBeUndefined();
+    expect([...fake.state.children.values()].some((children) => children.has(stored.objectId))).toBe(false);
+
+    const copy = await store(fakeSessions.writer, { bindingId: "rechnung-kopie" });
+    expect(copy.status).toBe(201);
+    const { objectId } = await read<Stored>(copy);
+    expect(fake.state.objects.get(objectId)).toMatchObject({
+      category: "KORR",
+      properties: { "31": ["Hofmann Bau GmbH"], "40": ["RE-2026-0001"] },
+    });
+  });
+
+  test("rejects a binding that does not match the context object", async () => {
+    const response = await store(fakeSessions.writer, { contextDocId: fakeObjects.internalFolder });
+    expect(response.status).toBe(422);
+  });
+
+  test("maps invalid value lists and missing required DMS fields to form fields", async () => {
+    const invalid = await store(fakeSessions.writer, {
+      payload: { ...invoice, rechnung: { ...invoice.rechnung, kostenstelle: "9999" } },
+    });
+    expect(invalid.status).toBe(422);
+    expect(await invalid.json()).toEqual({
+      error: "DMS validation failed",
+      details: [{ property: ".rechnung.kostenstelle", message: "Der Wert ist in der Werteliste nicht enthalten." }],
+    });
+
+    const { kostenstelle: _, ...withoutCostCenter } = invoice.rechnung;
+    const missing = await store(fakeSessions.writer, { payload: { ...invoice, rechnung: withoutCostCenter } });
+    expect(missing.status).toBe(422);
+    expect((await read(missing)).details).toEqual([
+      { property: ".rechnung.kostenstelle", message: "Bitte einen Wert angeben." },
+    ]);
+  });
+});
+
+describe("re-edit as new version", () => {
+  test("loads the envelope with base version and stores a new version, a stale base answers 409", async () => {
+    const created = await read<Stored>(await store(fakeSessions.writer, {}));
+    const envelope = await call(fakeSessions.writer, `${objects}/${created.objectId}/envelope`);
+    expect(envelope.status).toBe(200);
+    const loaded = await read<{ baseVersionId: string; payload: unknown }>(envelope);
+    expect(loaded).toMatchObject({
+      templateId: "rechnung",
+      baseVersionId: "1_1",
+      manifest: { templateId: "rechnung" },
+      bindings: [{ bindingId: "rechnung-ausgang", targetCategory: { id: "RECH" } }],
+    });
+    expect(loaded.payload).toMatchObject({ rechnung: { nummer: "RE-2026-0001" } });
+
+    const version = {
+      contextDocId: created.objectId,
+      mode: "version",
+      expectedVersion: loaded.baseVersionId,
+      alterationText: "Kostenstelle korrigiert",
+      payload: { ...invoice, rechnung: { ...invoice.rechnung, kostenstelle: "4800" } },
+    };
+    const updated = await store(fakeSessions.writer, version);
+    expect(updated.status).toBe(201);
+    expect(await updated.json()).toMatchObject({ objectId: created.objectId, versionId: "2_2" });
+    expect(fake.state.objects.get(created.objectId)).toMatchObject({
+      properties: { "42": ["4800"] },
+      versions: [{ id: "1_1" }, { id: "2_2", alterationText: "Kostenstelle korrigiert" }],
+    });
+
+    const stale = await store(fakeSessions.writer, version);
+    expect(stale.status).toBe(409);
+    expect(fake.state.objects.get(created.objectId)?.versions).toHaveLength(2);
+  });
+
+  test("a PDF without NeoReport envelope answers 422", async () => {
+    const response = await call(fakeSessions.writer, `${objects}/${fakeObjects.plainPdf}/envelope`);
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "The PDF has no NeoReport envelope" });
+  });
+
+  test("a version requires the expected base version", async () => {
+    const response = await store(fakeSessions.writer, { contextDocId: fakeObjects.plainPdf, mode: "version" });
+    expect(response.status).toBe(422);
+  });
+});
+
+describe("partial failure: file stored, folder link failed", () => {
+  test("reports linked false and repairs the link without storing the file again", async () => {
+    fake.state.failLinks = true;
+    const response = await store(fakeSessions.writer, {});
+    expect(response.status).toBe(201);
+    const stored = await read<Stored>(response);
+    expect(stored).toMatchObject({ linked: false, linkError: "Keine Berechtigung zum Verknüpfen." });
+
+    const link = `${objects}/${stored.objectId}/link`;
+    expect((await call(fakeSessions.writer, link, { body: { renderId: stored.renderId } })).status).toBe(502);
+    fake.state.failLinks = false;
+    const count = fake.state.objects.size;
+    const repaired = await call(fakeSessions.writer, link, { body: { renderId: stored.renderId } });
+    expect(repaired.status).toBe(200);
+    expect(await repaired.json()).toEqual({ linked: true });
+    expect(fake.state.children.get(fakeObjects.folder)?.has(stored.objectId)).toBe(true);
+    expect(fake.state.objects.size).toBe(count);
+
+    const other = await call(fakeSessions.writer, `${objects}/${fakeObjects.plainPdf}/link`, {
+      body: { renderId: stored.renderId },
+    });
+    expect(other.status).toBe(404);
+  });
+});
+
+describe("untrusted input", () => {
+  test("rejects foreign download links from the DMS", async () => {
+    const created = await read<Stored>(await store(fakeSessions.writer, {}));
+    fake.state.untrustedLinks = true;
+    try {
+      const response = await call(fakeSessions.writer, `${objects}/${created.objectId}/envelope`);
+      expect(response.status).toBe(502);
+      expect((await read<{ error: string }>(response)).error).toStartWith("Untrusted DMS link");
+    } finally {
+      fake.state.untrustedLinks = false;
+    }
+  });
+
+  test("a failed store answers with the render id, the retry reuses it", async () => {
+    fake.state.untrustedLinks = true;
+    let failed: Response;
+    try {
+      failed = await store(fakeSessions.writer, {});
+    } finally {
+      fake.state.untrustedLinks = false;
+    }
+    expect(failed.status).toBe(502);
+    const { renderId } = await read<{ renderId: string }>(failed);
+    expect(renderId).toEqual(expect.any(String));
+
+    const retry = await store(fakeSessions.writer, { renderId });
+    expect(retry.status).toBe(201);
+    expect(await retry.json()).toMatchObject({ renderId, linked: true });
+  });
+
+  test("rejects path injection in DMS ids", async () => {
+    const response = await call(fakeSessions.writer, `${objects}/..%2F..%2Fidentityprovider/templates`);
+    expect(response.status).toBe(404);
+  });
+});

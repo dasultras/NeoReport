@@ -4,7 +4,8 @@ import { mcp } from "@better-auth/mcp";
 import { parseEnv } from "@neoreport/shared/env";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { genericOAuth, jwt } from "better-auth/plugins";
+import { genericOAuth, jwt, organization } from "better-auth/plugins";
+import { adminAc, memberAc } from "better-auth/plugins/organization/access";
 import { database } from "./db";
 
 const env = parseEnv(process.env);
@@ -32,5 +33,10 @@ export const auth = betterAuth({
     jwt({ disableSettingJwtHeader: true }),
     mcp({ loginPage: "/anmelden", consentPage: "/zugriff", resource: mcpResource }),
     cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
+    // WHY: one instance per customer, so roles live in one server-managed default organization
+    organization({
+      roles: { admin: adminAc, member: memberAc, reader: memberAc },
+      allowUserToCreateOrganization: false,
+    }),
   ],
 });

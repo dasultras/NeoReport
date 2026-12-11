@@ -18,10 +18,28 @@ export type DmsStoreRequest = {
   expectedVersion?: string;
 };
 
-export type DmsStoreResult = { objectId: string; versionId?: string; href?: string };
+export type DmsStoreResult = {
+  objectId: string;
+  versionId?: string;
+  href?: string;
+  linked?: boolean;
+  linkError?: string;
+};
 
 export class DmsConflictError extends Error {}
 export class DmsNotFoundError extends Error {}
+
+export class DmsSessionExpiredError extends Error {
+  constructor(readonly loginUrl: string) {
+    super("The DMS session expired");
+  }
+}
+
+export class DmsValidationError extends Error {
+  constructor(readonly fields: { property: string; message: string }[]) {
+    super(fields.map(({ property, message }) => `${property}: ${message}`).join("; "));
+  }
+}
 
 export interface DmsAdapter {
   readonly name: string;
@@ -36,7 +54,7 @@ export interface DmsAdapter {
 }
 
 type SchemaNode = Record<string, unknown>;
-type Mapping = { path: string[]; node: SchemaNode; read?: string; write?: string };
+export type DmsMapping = { path: string[]; node: SchemaNode; read?: string; write?: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -70,7 +88,7 @@ function resolvePointer(root: SchemaNode, ref: string): unknown {
     .reduce<unknown>((node, token) => (isRecord(node) ? node[token] : undefined), root);
 }
 
-function mappings(node: SchemaNode, root: SchemaNode, path: string[], refs: ReadonlySet<string>): Mapping[] {
+function mappings(node: SchemaNode, root: SchemaNode, path: string[], refs: ReadonlySet<string>): DmsMapping[] {
   const { $ref, ...siblings } = node;
   if (typeof $ref === "string") {
     const target = refs.has($ref) ? undefined : resolvePointer(root, $ref);
@@ -85,7 +103,7 @@ function mappings(node: SchemaNode, root: SchemaNode, path: string[], refs: Read
   ];
 }
 
-function schemaMappings(schema: object): Mapping[] {
+export function schemaMappings(schema: object): DmsMapping[] {
   return isRecord(schema) ? mappings(schema, schema, [], new Set()) : [];
 }
 

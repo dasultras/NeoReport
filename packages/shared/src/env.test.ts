@@ -20,6 +20,23 @@ describe("environment", () => {
     expect(parseEnv(source)).toMatchObject(source);
   });
 
+  test("accepts a d.velop DMS adapter with IdP group lists", () => {
+    const env = parseEnv({
+      DMS_ADAPTER: "dvelop",
+      DVELOP_BASE_URL: "https://dms.example.com",
+      DVELOP_ADMIN_GROUPS: "admins, tm-admins",
+      DVELOP_READER_GROUPS: "readers",
+    });
+    expect(env).toMatchObject({
+      DMS_ADAPTER: "dvelop",
+      DVELOP_BASE_URL: "https://dms.example.com",
+      DVELOP_APP_PATH: "/neoreport",
+      DVELOP_ADMIN_GROUPS: ["admins", "tm-admins"],
+      DVELOP_USER_GROUPS: [],
+      DVELOP_READER_GROUPS: ["readers"],
+    });
+  });
+
   test("derives the discovery URL from an issuer with trailing slash", () => {
     expect(parseEnv({ OIDC_ISSUER: "https://login.example.com/tenant/" }).OIDC_DISCOVERY_URL).toBe(
       "https://login.example.com/tenant/.well-known/openid-configuration",
@@ -49,6 +66,9 @@ describe("environment", () => {
     { GIT_REPO_URL: "" },
     { GIT_BRANCH: "" },
     { DMS_ADAPTER: "dvelop" },
+    { DMS_ADAPTER: "dvelop", DVELOP_BASE_URL: "ftp://dms.example.com" },
+    { DMS_ADAPTER: "dvelop", DVELOP_BASE_URL: "https://dms.example.com", DVELOP_APP_PATH: "neoreport" },
+    { DMS_ADAPTER: "dvelop", DVELOP_BASE_URL: "https://dms.example.com", DVELOP_APP_PATH: "//evil.example.com" },
     { DMS_ADAPTER: "paperless" },
     { DMS_ADAPTER: "paperless", PAPERLESS_URL: "http://127.0.0.1:8000" },
     { DMS_ADAPTER: "paperless", PAPERLESS_URL: "ftp://paperless", PAPERLESS_TOKEN: "token" },

@@ -12,7 +12,9 @@ import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
 import { auth } from "./auth";
 import { database } from "./db";
+import { dvelopRoutes, dvelopUser } from "./dvelop";
 import { mcpRoute } from "./mcp";
+import { type AppEnv, membership, requireWriter } from "./rbac";
 import { loadTemplateRepo, render, templateRepo, validatePayload } from "./templates";
 import { verifyWebhook } from "./webhook";
 
@@ -40,10 +42,20 @@ const meRoute = createRoute({
   path: "/api/v1/me",
   responses: {
     200: {
-      description: "Signed-in user",
-      content: { "application/json": { schema: z.object({ name: z.string(), email: z.email() }) } },
+      description: "Signed-in user with the role in the default organization",
+      content: {
+        "application/json": {
+          schema: z.object({
+            name: z.string(),
+            email: z.email(),
+            role: z.enum(["admin", "member", "reader"]),
+            organization: z.object({ id: z.string(), name: z.string(), slug: z.string() }),
+          }),
+        },
+      },
     },
     401: { description: "No session" },
+    403: { description: "d.velop user without a configured IdP group" },
   },
 });
 
@@ -234,7 +246,7 @@ const dmsEnvelopeRoute = createRoute({
 const dmsStoreRoute = createRoute({
   method: "post",
   path: "/api/v1/dms/store",
-  middleware: [payloadLimit] as const,
+  middleware: [payloadLimit, requireWriter] as const,
   request: {
     body: {
       required: true,
@@ -268,6 +280,7 @@ const dmsStoreRoute = createRoute({
     },
     201: { description: "PDF/A-3b stored in the DMS", content: { "application/json": { schema: dmsStoredSchema } } },
     401: { description: "No session" },
+    403: { description: "Readers cannot store" },
     404: {
       description: "No DMS configured, unknown template or unknown render",
       content: { "application/json": { schema: errorSchema } },
@@ -329,15 +342,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export const app = new OpenAPIHono<{ Variables: { user: typeof auth.$Infer.Session.user } }>();
+export const app = new OpenAPIHono<AppEnv>();
 
 app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 app.on(["GET", "HEAD"], "/.well-known/*", (c) => auth.handler(c.req.raw));
 app.all("/api/mcp", bodyLimit({ maxSize: 1024 * 1024 }), (c) => mcp(c.req.raw));
 app.use("/api/v1/*", async (c, next) => {
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
-  if (!session) return c.json({ error: "Unauthorized" }, 401);
-  c.set("user", session.user);
+  const user = session?.user ?? (await dvelopUser(c));
+  if (user instanceof Response) return user;
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+  c.set("user", user);
   await next();
 });
 
@@ -351,9 +366,9 @@ const routes = app
     const { commitSha } = await loadTemplateRepo(env, dirname(templateRepo().dir));
     return c.json({ commitSha }, 200);
   })
-  .openapi(meRoute, (c) => {
-    const { name, email } = c.get("user");
-    return c.json({ name, email }, 200);
+  .openapi(meRoute, async (c) => {
+    const { id, name, email } = c.get("user");
+    return c.json({ name, email, ...(await membership(id)) }, 200);
   })
   .openapi(templatesRoute, (c) =>
     c.json(
@@ -423,7 +438,9 @@ const routes = app
     if (!row) return c.json({ error: "Unknown render" }, 404);
     return c.json({ ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() }, 200);
   })
-  .openapi(dmsStatusRoute, (c) => c.json(dms ? { enabled: true, adapter: dms.name } : { enabled: false }, 200))
+  .openapi(dmsStatusRoute, (c) =>
+    c.json(env.DMS_ADAPTER ? { enabled: true, adapter: env.DMS_ADAPTER } : { enabled: false }, 200),
+  )
   .openapi(dmsPrefillRoute, async (c) => {
     if (!dms) return c.json({ error: "No DMS configured" }, 404);
     const { templateId, repositoryId } = c.req.valid("query");
@@ -528,7 +545,8 @@ const routes = app
       await finish({ status: "failed", error: errorMessage(error) });
       return c.json({ error: errorMessage(error), renderId: row.id }, error instanceof DmsConflictError ? 409 : 502);
     }
-  });
+  })
+  .route("/", dvelopRoutes);
 
 // WHY: OpenAPI path parameters cannot span slashes, so the raw file route stays undocumented
 app.get("/api/v1/repo/*", (c) => {

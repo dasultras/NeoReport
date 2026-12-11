@@ -1,0 +1,533 @@
+import {
+  DmsConflictError,
+  DmsNotFoundError,
+  DmsSessionExpiredError,
+  DmsValidationError,
+  type DmsProperties,
+  type DmsStoreResult,
+} from "@neoreport/shared/dms";
+import { z } from "zod";
+
+type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
+const href = z.object({ href: z.string() }).optional();
+const propertyField = z.object({
+  id: z.string(),
+  uniqueId: z.string().default(""),
+  displayName: z.string(),
+  dataType: z.number().optional(),
+  isList: z.boolean().optional(),
+  isSystemProperty: z.boolean().optional(),
+});
+const objectDefinition = z.object({
+  id: z.string(),
+  uniqueId: z.string().default(""),
+  displayName: z.string(),
+  objectType: z.number(),
+  propertyFields: z.array(propertyField).default([]),
+});
+const mappingObject = z.object({
+  id: z.string(),
+  _links: z.object({ mainblobcontent: href }).optional(),
+  sourceProperties: z
+    .array(
+      z.object({ key: z.string(), value: z.string().nullish(), values: z.record(z.string(), z.string()).nullish() }),
+    )
+    .default([]),
+  sourceCategories: z.array(z.string()).default([]),
+});
+const versionList = z.object({
+  versions: z.array(
+    z.object({
+      id: z.string(),
+      alterationText: z.string().nullish(),
+      _links: z.object({ mainblobcontent: href }).optional(),
+    }),
+  ),
+});
+const scimUser = z.object({
+  id: z.string(),
+  userName: z.string().nullish(),
+  displayName: z.string().nullish(),
+  emails: z.array(z.object({ value: z.string() })).nullish(),
+  groups: z.array(z.object({ value: z.string() })).nullish(),
+});
+const validationFailure = z.object({
+  message: z.string().optional(),
+  details: z.string().optional(),
+  propertyFieldId: z.string().optional(),
+});
+const linkFailures = z.object({
+  linkDocumentErrorPageModels: z
+    .array(
+      z.object({
+        dmsObjectId: z.string(),
+        errorPageModel: z.object({ reason: z.string().optional(), errorCode: z.number().optional() }),
+      }),
+    )
+    .default([]),
+});
+
+export const bindingsSchema = z.array(
+  z.object({
+    bindingId: z.string().regex(/^[\w-]+$/),
+    templateId: z.string().optional(),
+    title: z.string().optional(),
+    sourceCategories: z.array(z.string()).min(1),
+    targetCategory: z.string(),
+    propertyFilters: z.array(z.object({ property: z.string(), pattern: z.string() })).default([]),
+    properties: z.record(z.string(), z.string()).default({}),
+  }),
+);
+
+export type Binding = Omit<z.infer<typeof bindingsSchema>[number], "templateId"> & { templateId: string };
+export type DvelopCategory = z.infer<typeof objectDefinition>;
+export type DvelopProperty = z.infer<typeof propertyField>;
+export type DvelopUser = { id: string; name: string; email: string; groups: string[] };
+export type DvelopObject = {
+  id: string;
+  category: string;
+  properties: Record<string, string[]>;
+  mainblobHref?: string;
+};
+export type DvelopVersion = { id: string; alterationText: string; mainblobHref?: string };
+export type DvelopExtension = { id: string; context: string; uriTemplate: string; [key: string]: unknown };
+
+const dossier = 1;
+const alreadyLinked = 71;
+const noValueList = 254;
+const folderMimeType = "application/vnd.dvelop.folder";
+
+export function isLocalPath(value: string): boolean {
+  return /^\/(?![/\\])/.test(value) && new URL(value, "http://local.invalid").origin === "http://local.invalid";
+}
+
+export function findCategory(categories: DvelopCategory[], ref: string): DvelopCategory | undefined {
+  return categories.find(({ id, uniqueId }) => id === ref || (uniqueId !== "" && uniqueId === ref));
+}
+
+export function isFolder(object: DvelopObject, categories: DvelopCategory[]): boolean {
+  return (
+    findCategory(categories, object.category)?.objectType === dossier ||
+    object.properties.property_filemimetype?.[0] === folderMimeType
+  );
+}
+
+export function findProperty(category: DvelopCategory, name: string, binding?: Binding): DvelopProperty | undefined {
+  const ref = binding?.properties[name] ?? name;
+  return (
+    category.propertyFields.find(({ id, uniqueId }) => id === ref || (uniqueId !== "" && uniqueId === ref)) ??
+    category.propertyFields.find(({ displayName }) => displayName === name)
+  );
+}
+
+export function matchesCreate(binding: Binding, object: DvelopObject, categories: DvelopCategory[]): boolean {
+  const category = findCategory(categories, object.category);
+  if (!category || !binding.sourceCategories.some((ref) => findCategory(categories, ref)?.id === category.id)) {
+    return false;
+  }
+  return binding.propertyFilters.every(({ property, pattern }) => {
+    const field = findProperty(category, property, binding);
+    const values = field ? (object.properties[field.id] ?? []) : [];
+    return values.some((value) => new RegExp(pattern).test(value));
+  });
+}
+
+export function matchesEdit(
+  binding: Binding,
+  templateId: string,
+  object: DvelopObject,
+  categories: DvelopCategory[],
+): boolean {
+  return binding.templateId === templateId && findCategory(categories, binding.targetCategory)?.id === object.category;
+}
+
+export function contextProperties(
+  object: DvelopObject,
+  category: DvelopCategory,
+  binding: Binding,
+): Record<string, string | string[]> {
+  const properties: Record<string, string | string[]> = {};
+  const names = (field: DvelopProperty) => [
+    field.displayName,
+    ...Object.keys(binding.properties).filter((name) => findProperty(category, name, binding) === field),
+  ];
+  for (const field of category.propertyFields) {
+    const values = object.properties[field.id];
+    if (!values?.length) continue;
+    for (const name of names(field)) properties[name] = field.isList ? values : values[0]!;
+  }
+  return properties;
+}
+
+export function writeProperties(
+  properties: DmsProperties,
+  category: DvelopCategory,
+  binding: Binding,
+): { values: Record<string, string[]>; unmapped: string[] } {
+  const values: Record<string, string[]> = {};
+  const unmapped: string[] = [];
+  for (const [name, value] of Object.entries(properties)) {
+    const field = findProperty(category, name, binding);
+    if (field) values[field.id] = (Array.isArray(value) ? value : [value]).map(String);
+    else unmapped.push(name);
+  }
+  return { values, unmapped };
+}
+
+function segment(value: string): string {
+  if (!/^[\w-]+$/.test(value)) throw new DmsNotFoundError(`Invalid d.velop id: ${value}`);
+  return value;
+}
+
+function sessionToken(headers: Headers): string | undefined {
+  const bearer = headers.get("Authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  const cookie = headers.get("Cookie")?.match(/(?:^|;\s*)AuthSessionId=([^;]+)/)?.[1];
+  if (bearer) return bearer;
+  if (!cookie) return undefined;
+  try {
+    return decodeURIComponent(cookie);
+  } catch {
+    return undefined;
+  }
+}
+
+function slotValues(values: Record<string, string>): string[] {
+  return Object.entries(values)
+    .toSorted(([a], [b]) => Number(a) - Number(b))
+    .map(([, value]) => value);
+}
+
+const sourceId = (repoId: string) => `/dms/r/${segment(repoId)}/source`;
+const repoPath = (repoId: string, path = "") => `/dms/r/${segment(repoId)}${path}`;
+const sourceProperties = (properties: Record<string, string[]>) =>
+  Object.entries(properties).map(([key, values]) => ({ key, values }));
+
+async function ok(response: Response, path: string): Promise<Response> {
+  if (response.ok) return response;
+  throw new Error(`d.velop ${path} failed with ${response.status}: ${await response.text()}`);
+}
+
+export function createDvelopAdapter({
+  baseUrl,
+  appPath,
+  fetchImpl = fetch,
+}: {
+  baseUrl: string;
+  appPath: string;
+  fetchImpl?: Fetch;
+}) {
+  const origin = new URL(baseUrl).origin;
+
+  function loginUrl(redirect?: string): string {
+    const target = redirect !== undefined && isLocalPath(redirect) ? redirect : `${appPath}/`;
+    return `/identityprovider/login?redirect=${encodeURIComponent(target)}`;
+  }
+
+  // INVARIANT: every link the DMS returns stays on the configured origin and inside the DMSApp
+  function trustedPath(link: string, prefix = "/dms/"): string {
+    const url = new URL(link, origin);
+    const path = `${url.pathname}${url.search}`;
+    if (url.origin !== origin || !(isLocalPath(link) || link.startsWith(`${origin}/`)) || !path.startsWith(prefix)) {
+      throw new Error(`Untrusted DMS link: ${link}`);
+    }
+    return path;
+  }
+
+  async function request(headers: Headers, path: string, init: RequestInit = {}): Promise<Response> {
+    const token = sessionToken(headers);
+    if (!token) throw new DmsSessionExpiredError(loginUrl());
+    const response = await fetchImpl(`${origin}${path}`, {
+      ...init,
+      redirect: "manual",
+      headers: { Accept: "application/hal+json, application/json", ...init.headers, Authorization: `Bearer ${token}` },
+    });
+    if (response.status === 401) throw new DmsSessionExpiredError(loginUrl());
+    if (response.status === 404) throw new DmsNotFoundError(`d.velop ${init.method ?? "GET"} ${path} returned 404`);
+    return response;
+  }
+
+  async function get<T extends z.ZodType>(headers: Headers, path: string, schema: T): Promise<z.infer<T>> {
+    return schema.parse(await (await ok(await request(headers, path), path)).json());
+  }
+
+  async function send(headers: Headers, method: string, path: string, body: unknown, type = "application/json") {
+    return request(headers, path, { method, body: JSON.stringify(body), headers: { "Content-Type": type } });
+  }
+
+  async function versions(headers: Headers, repoId: string, objectId: string): Promise<DvelopVersion[]> {
+    const { versions: list } = await get(headers, repoPath(repoId, `/o2m/${segment(objectId)}/v`), versionList);
+    return list.map((version) => ({
+      id: version.id,
+      alterationText: version.alterationText ?? "",
+      mainblobHref: version["_links"]?.mainblobcontent?.href,
+    }));
+  }
+
+  async function upload(headers: Headers, repoId: string, pdf: ArrayBuffer): Promise<string> {
+    const path = repoPath(repoId, "/blob/chunk");
+    const response = await ok(
+      await request(headers, path, {
+        method: "POST",
+        body: pdf,
+        headers: { "Content-Type": "application/octet-stream" },
+      }),
+      path,
+    );
+    const location = response.headers.get("Location");
+    if (!location) throw new Error("d.velop blob upload returned no Location");
+    return trustedPath(location, `${path}/`);
+  }
+
+  async function linkToFolder(headers: Headers, repoId: string, parentId: string, objectId: string): Promise<void> {
+    const path = repoPath(repoId, `/o2m/${segment(parentId)}/children`);
+    const response = await ok(
+      await send(headers, "POST", path, { dmsObjectIds: [segment(objectId)] }, "application/hal+json"),
+      path,
+    );
+    if (response.status !== 207) return;
+    const failure = linkFailures
+      .parse(await response.json())
+      .linkDocumentErrorPageModels.find(
+        ({ dmsObjectId, errorPageModel }) => dmsObjectId === objectId && errorPageModel.errorCode !== alreadyLinked,
+      );
+    if (failure) throw new Error(failure.errorPageModel.reason ?? "The folder link failed");
+  }
+
+  const detailsHref = (repoId: string, objectId: string) => `${origin}${repoPath(repoId, `/o2/${segment(objectId)}`)}`;
+
+  return {
+    name: "dvelop",
+    loginUrl,
+    hasSession: (headers: Headers) => sessionToken(headers) !== undefined,
+    linkToFolder,
+    versions,
+
+    async validateSession(headers: Headers, redirect?: string): Promise<DvelopUser> {
+      const token = sessionToken(headers);
+      const path = "/identityprovider/validate?allowExternalValidation=false";
+      const response = token
+        ? await fetchImpl(`${origin}${path}`, {
+            redirect: "manual",
+            headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+          })
+        : undefined;
+      // UPSTREAM: 401 invalid, 403 external user, 404 deleted user
+      if (!response || [401, 403, 404].includes(response.status)) throw new DmsSessionExpiredError(loginUrl(redirect));
+      const user = scimUser.parse(await (await ok(response, path)).json());
+      return {
+        id: user.id,
+        name: user.displayName ?? user.userName ?? user.id,
+        email: user.emails?.[0]?.value ?? `${user.id}@dvelop.invalid`,
+        groups: user.groups?.map(({ value }) => value) ?? [],
+      };
+    },
+
+    repository: (headers: Headers, repoId: string) =>
+      get(headers, repoPath(repoId), z.object({ id: z.string(), name: z.string().optional() })),
+
+    source: (headers: Headers, repoId: string) =>
+      get(
+        headers,
+        repoPath(repoId, "/source"),
+        z.object({
+          id: z.string(),
+          categories: z.array(z.object({ key: z.string() })).default([]),
+          properties: z.array(z.object({ key: z.string() })).default([]),
+        }),
+      ),
+
+    async objectDefinitions(headers: Headers, repoId: string): Promise<DvelopCategory[]> {
+      return (
+        await get(headers, repoPath(repoId, "/objdef"), z.object({ objectDefinitions: z.array(objectDefinition) }))
+      ).objectDefinitions;
+    },
+
+    async getObject(headers: Headers, repoId: string, objectId: string): Promise<DvelopObject> {
+      const path = repoPath(repoId, `/o2m/${segment(objectId)}?sourceid=${encodeURIComponent(sourceId(repoId))}`);
+      const object = await get(headers, path, mappingObject);
+      const category = object.sourceCategories[0];
+      if (!category) throw new DmsNotFoundError(`d.velop object ${objectId} has no category in the default source`);
+      return {
+        id: object.id,
+        category,
+        properties: Object.fromEntries(
+          object.sourceProperties.map(({ key, value, values }) => [
+            key,
+            values ? slotValues(values) : value ? [value] : [],
+          ]),
+        ),
+        mainblobHref: object["_links"]?.mainblobcontent?.href,
+      };
+    },
+
+    async download(headers: Headers, link: string): Promise<ArrayBuffer> {
+      const path = trustedPath(link);
+      return (await ok(await request(headers, path, { headers: { Accept: "application/pdf" } }), path)).arrayBuffer();
+    },
+
+    async validate(
+      headers: Headers,
+      repoId: string,
+      {
+        categoryId,
+        properties,
+        parentId,
+        objectId,
+      }: { categoryId: string; properties: Record<string, string[]>; parentId?: string; objectId?: string },
+    ): Promise<void> {
+      const single = Object.entries(properties).filter(([, values]) => values.length === 1);
+      const multi = Object.entries(properties).filter(([, values]) => values.length !== 1);
+      const body = {
+        type: objectId ? 1 : 2,
+        objectDefinitionId: categoryId,
+        extendedProperties: Object.fromEntries(single.map(([key, [value]]) => [key, value])),
+        multivalueExtendedProperties: Object.fromEntries(
+          multi.map(([key, values]) => [key, Object.fromEntries(values.map((value, slot) => [slot + 1, value]))]),
+        ),
+        ...(objectId ? { id: objectId } : parentId ? { dossierId: parentId } : {}),
+      };
+      const path = objectId
+        ? repoPath(repoId, `/o2/${segment(objectId)}/update/validate`)
+        : repoPath(repoId, "/storevalidate");
+      const response = await send(headers, "POST", path, body);
+      if (response.status === 400) {
+        const failure = validationFailure.parse(await response.json());
+        throw new DmsValidationError([
+          { property: failure.propertyFieldId ?? "", message: failure.details ?? failure.message ?? "Ungültig" },
+        ]);
+      }
+      await ok(response, path);
+    },
+
+    async validValues(
+      headers: Headers,
+      repoId: string,
+      propertyId: string,
+      categoryId: string,
+    ): Promise<string[] | undefined> {
+      const path = repoPath(repoId, `/validvalues/p/${segment(propertyId)}`);
+      const response = await send(headers, "POST", path, { type: 1, objectDefinitionId: categoryId });
+      if (response.status === 400) {
+        const { errorCode, reason } = z
+          .object({ errorCode: z.number().optional(), reason: z.string().optional() })
+          .parse(await response.json());
+        if (errorCode === noValueList) return undefined;
+        throw new DmsNotFoundError(reason ?? `Property ${propertyId} is not part of category ${categoryId}`);
+      }
+      const { values } = z
+        .object({ values: z.array(z.object({ value: z.string() })) })
+        .parse(await (await ok(response, path)).json());
+      return values.map(({ value }) => value);
+    },
+
+    async create(
+      headers: Headers,
+      repoId: string,
+      {
+        renderId,
+        fileName,
+        pdf,
+        categoryId,
+        properties,
+        parentId,
+      }: {
+        renderId: string;
+        fileName: string;
+        pdf: ArrayBuffer;
+        categoryId: string;
+        properties: Record<string, string[]>;
+        parentId?: string;
+      },
+    ): Promise<DmsStoreResult> {
+      const contentLocationUri = await upload(headers, repoId, pdf);
+      const path = repoPath(repoId, "/o2m");
+      // WHY: without parentId the target category wins over a folder's default category; the link follows separately
+      const body = {
+        filename: fileName,
+        sourceId: sourceId(repoId),
+        sourceCategory: categoryId,
+        contentLocationUri,
+        sourceProperties: { properties: sourceProperties(properties), uniqueTag: renderId },
+      };
+      const response = await ok(await send(headers, "POST", path, body, "application/hal+json"), path);
+      const location = response.headers.get("Location");
+      if (!location) throw new Error("d.velop store returned no Location");
+      const objectId = new URL(trustedPath(location, `${path}/`), origin).pathname.split("/").at(-1)!;
+      const [current] = await versions(headers, repoId, objectId);
+      const stored = { objectId, versionId: current?.id, href: detailsHref(repoId, objectId) };
+      if (!parentId) return stored;
+      try {
+        await linkToFolder(headers, repoId, parentId, objectId);
+        return { ...stored, linked: true };
+      } catch (error) {
+        if (error instanceof DmsSessionExpiredError) throw error;
+        return { ...stored, linked: false, linkError: error instanceof Error ? error.message : String(error) };
+      }
+    },
+
+    async update(
+      headers: Headers,
+      repoId: string,
+      objectId: string,
+      {
+        fileName,
+        pdf,
+        properties,
+        expectedVersion,
+        alterationText,
+      }: {
+        fileName: string;
+        pdf: ArrayBuffer;
+        properties: Record<string, string[]>;
+        expectedVersion: string;
+        alterationText?: string;
+      },
+    ): Promise<DmsStoreResult> {
+      const [current] = await versions(headers, repoId, objectId);
+      // WHY: the DMSApp contract offers no atomic revision condition, so the base version is compared first
+      if (current?.id !== expectedVersion) {
+        throw new DmsConflictError(`d.velop object ${objectId} is at version ${current?.id}, not ${expectedVersion}`);
+      }
+      const contentLocationUri = await upload(headers, repoId, pdf);
+      const path = repoPath(repoId, `/o2m/${segment(objectId)}`);
+      const body = {
+        filename: fileName,
+        sourceId: sourceId(repoId),
+        contentLocationUri,
+        sourceProperties: { properties: sourceProperties(properties) },
+        ...(alterationText && { alterationText }),
+      };
+      await ok(await send(headers, "PUT", path, body), path);
+      const [stored] = await versions(headers, repoId, objectId);
+      return { objectId, versionId: stored?.id, href: detailsHref(repoId, objectId) };
+    },
+
+    async registerExtensions(headers: Headers, extensions: DvelopExtension[]): Promise<string[]> {
+      const locations: string[] = [];
+      for (const extension of extensions) {
+        // oxlint-disable-next-line no-await-in-loop -- WHY: each action is replaced before the next one is added
+        await request(headers, `/dms/extensions/${encodeURIComponent(extension.id)}`, { method: "DELETE" }).catch(
+          (error: unknown) => {
+            if (!(error instanceof DmsNotFoundError)) throw error;
+          },
+        );
+        // oxlint-disable-next-line no-await-in-loop -- WHY: see above
+        const response = await ok(await send(headers, "POST", "/dms/extensions", extension), "/dms/extensions");
+        locations.push(response.headers.get("Location") ?? "");
+      }
+      return locations;
+    },
+
+    async extensions(headers: Headers): Promise<string[] | undefined> {
+      const response = await ok(await request(headers, "/dms/extensions"), "/dms/extensions");
+      if (!response.headers.get("Content-Type")?.includes("json")) return undefined;
+      const { extensions } = z
+        .object({ extensions: z.array(z.object({ id: z.string() })) })
+        .parse(await response.json());
+      return extensions.map(({ id }) => id);
+    },
+  };
+}
+
+export type DvelopAdapter = ReturnType<typeof createDvelopAdapter>;

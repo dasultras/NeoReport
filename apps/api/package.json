@@ -10,13 +10,14 @@
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test --isolate"
   },
   "dependencies": {
     "@better-auth/cimd": "1.7.30",
     "@better-auth/mcp": "1.7.30",
     "@hono/zod-openapi": "^1.6.4",
     "@modelcontextprotocol/server": "2.5.0",
+    "@neoreport/adapter-dvelop": "workspace:*",
     "@neoreport/adapter-paperless": "workspace:*",
     "@neoreport/shared": "workspace:*",
     "@rjsf/utils": "^6.11.1",
