@@ -10,13 +10,16 @@ import { Scalar } from "@scalar/hono-api-reference";
 import { and, eq } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
+import { PgBoss } from "pg-boss";
 import { auth } from "./auth";
+import { batchDir, batchRoutes } from "./batch";
 import { database } from "./db";
 import { loadTemplateRepo, render, templateRepo, validatePayload } from "./templates";
 import { verifyWebhook } from "./webhook";
 
 const env = parseEnv(process.env);
-const dms =
+export const boss = new PgBoss(env.DATABASE_URL);
+export const dms =
   env.DMS_ADAPTER === "paperless"
     ? createPaperlessAdapter({ baseUrl: env.PAPERLESS_URL, token: env.PAPERLESS_TOKEN })
     : undefined;
@@ -524,7 +527,8 @@ const routes = app
       await finish({ status: "failed", error: errorMessage(error) });
       return c.json({ error: errorMessage(error), renderId: row.id }, error instanceof DmsConflictError ? 409 : 502);
     }
-  });
+  })
+  .route("/", batchRoutes({ boss, database, dms, batchDir }));
 
 // WHY: OpenAPI path parameters cannot span slashes, so the raw file route stays undocumented
 app.get("/api/v1/repo/*", (c) => {

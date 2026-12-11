@@ -21,6 +21,11 @@ describe("HTTP API", () => {
     ["GET", "/api/v1/dms/objects/42/prefill?templateId=rechnung"],
     ["GET", "/api/v1/dms/objects/42/envelope"],
     ["POST", "/api/v1/dms/store"],
+    ["POST", "/api/v1/batches"],
+    ["GET", "/api/v1/batches"],
+    ["GET", "/api/v1/batches/6f9c2f4e-8a51-4c1e-9d1e-3c2b8f0a7d11"],
+    ["POST", "/api/v1/batches/6f9c2f4e-8a51-4c1e-9d1e-3c2b8f0a7d11/retry"],
+    ["GET", "/api/v1/batches/6f9c2f4e-8a51-4c1e-9d1e-3c2b8f0a7d11/items/6f9c2f4e-8a51-4c1e-9d1e-3c2b8f0a7d11/pdf"],
   ])("%s %s requires a session", async (method, path) => {
     expect((await app.request(path, { method })).status).toBe(401);
   });
@@ -42,6 +47,10 @@ describe("HTTP API", () => {
         "/api/v1/dms/objects/{objectId}/prefill": expect.any(Object),
         "/api/v1/dms/objects/{objectId}/envelope": expect.any(Object),
         "/api/v1/dms/store": expect.any(Object),
+        "/api/v1/batches": expect.any(Object),
+        "/api/v1/batches/{batchId}": expect.any(Object),
+        "/api/v1/batches/{batchId}/retry": expect.any(Object),
+        "/api/v1/batches/{batchId}/items/{renderId}/pdf": expect.any(Object),
         "/api/webhooks/git": expect.any(Object),
       },
     });
