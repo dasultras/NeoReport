@@ -50,6 +50,12 @@ jobs:
         run: bun run check
       - name: Unit tests
         run: bun run test
+      - name: Xential fixture tooling
+        working-directory: scripts/xential
+        run: |
+          bun --no-env-file install --frozen-lockfile
+          bun --no-env-file run check
+          bun --no-env-file run test
       - name: Build
         run: bun run build
 

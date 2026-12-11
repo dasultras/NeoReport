@@ -79,7 +79,9 @@ Der dmsdev-Mitschnitt enthält 69 DMS-Verknüpfungen zu 67 verschiedenen Vorlage
 
 `documents.getScreenInfo` liefert die Wizard-Seiten. `documents.getInformationRuntimes` liefert Designs und Laufzeitwerte je Seite. Das Erfassungsskript speichert ausgewählte Designmerkmale. Im geprüften DMS-Testkontext waren elf Vorlagen sichtbar. Zehn Designs ließen sich erfassen und sieben davon in Beispiele umsetzen. Drei Captures enthalten Verzweigungen oder deaktivierte Seiten. Bei einer Vorlage antwortete die Seitenabfrage wiederholt mit HTTP 500.
 
-Die Werkzeuge liegen im eigenständigen Bun-Paket `scripts/xential`. Das TypeScript-Skript authentifiziert sich bei der direkten Xential-Testinstanz mit `XENTIAL_URL`, `XENTIAL_USER` und `XENTIAL_PASS`. Es erstellt ein Ticket mit leerem XML, öffnet ein temporäres Dokument zur angegebenen Vorlagen-UUID und prüft die Auswahl über `documents.getSelection`. Nach der Erfassung schließt es das temporäre Dokument. Die Auswertung des DMS-Inventars dient dem Abgleich der späteren Ablagezuordnungen.
+Die Werkzeuge liegen im eigenständigen Bun-Paket `scripts/xential`. Das TypeScript-Skript authentifiziert sich bei der direkten Xential-Testinstanz mit `XENTIAL_URL`, `XENTIAL_USER` und `XENTIAL_PASS`. Es erstellt ein Ticket mit leerem XML, öffnet ein temporäres Dokument zur angegebenen Vorlagen-UUID und prüft die Auswahl über `documents.getSelection`. Nach der Erfassung versucht es das temporäre Dokument zu schließen und meldet einen Fehler dabei als Warnung. Die Auswertung des DMS-Inventars dient dem Abgleich der späteren Ablagezuordnungen.
+
+Als Ziel dient ein separates Arbeitsverzeichnis oder ein Vorlagen-Branch für Kandidaten außerhalb des veröffentlichten Katalogs. Der Generator prüft alle Vorlagen im Zielverzeichnis. Eine Vorlage wird gemeinsam mit `main.typ` und den geprüften Beispieldaten für den Katalog freigegeben.
 
 ```powershell
 bun --no-env-file install --cwd scripts/xential --frozen-lockfile
@@ -88,9 +90,13 @@ bun --no-env-file scripts/xential/schema-from-wizard.ts $capturePath $templateRe
 bun --no-env-file scripts/xential/generate-examples.ts $templateRepository
 ```
 
-Der Konverter bildet Komponenten als verschachtelte Objekte ab. Eingabefelder unter einer Option erscheinen bei deren Auswahl über `if` und `then`. Alternative Ausgaben sind als `x-xential-alternatives` an ihrer Auswahl hinterlegt. Der Fixture-Generator wählt eine Option mit bedingten Feldern, wenn eine solche vorhanden ist, und validiert die synthetischen Eingaben gegen das Schema. Vorhandene `example.json` bleiben erhalten.
+Der Konverter bildet Komponenten als verschachtelte Objekte ab und übernimmt die Quell-IDs von Seiten und Feldern als `x-xential-id`. Eingabefelder unter einer Option erscheinen bei deren Auswahl über `if` und `then`. Nach einem Auswahlwechsel können erfasste Werte eines ausgeblendeten Felds erhalten bleiben. Das Schema begrenzt die Schlüssel auf die erfassten Felder eines Objekts. Verschachtelte Optionszweige im selben Objekt und mehrdeutige Feldschlüssel führen zu einem Fehler. Alternative Ausgaben sind als `x-xential-alternatives` an ihrer Auswahl hinterlegt. Der Fixture-Generator wählt eine Option mit bedingten Feldern, wenn eine solche vorhanden ist. Er validiert auch bereits vorhandene Beispiele und erhält deren Inhalt.
+
+Die Konvertierung liefert einen Schemaentwurf für die erfassten Eingaben. Die NeoReport-Vorschau ergänzt aktuell statisch deklarierte Pflichtfelder. Beim Übertragen von Typst-Vorlagen mit bedingten Pflichtfeldern muss die Vorschau daher auch mit noch leeren aktiven Zweigen getestet werden.
 
 Im direkten Xential-Testlauf ergaben die Pilotvorlage und die eine für das Testkonto sichtbare Vorlage im Ordner `FD 10` je ein Schema und ein validiertes `example.json`. Das Beispiel für `FD 10` enthält die Komponente und das bedingte Feld. Die beiden alternativen Ausgaben stehen im Schema.
+
+Für die FD-10-Referenz die Vorlage im Xential-Testclient öffnen, die Werte aus `example.json` übernehmen und auf der ersten Seite die zweite Option mit dem zusätzlichen Textfeld wählen. Die Ausgabe als DOCX über den lokalen Download speichern. Der geprüfte Testlauf bestätigte alle 15 Eingaben. Im erzeugten Briefkopf blieb das Datumsfeld leer. Beim Wiederholen die verwendete Xential-Revision zum Ergebnis festhalten.
 
 ## 5. Nachweis der Verlustfreiheit
 

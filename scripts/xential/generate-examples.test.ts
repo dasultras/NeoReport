@@ -10,6 +10,7 @@ test("generates valid examples and reports per-template failures without overwri
   const schemas = {
     invalid: { type: "object", properties: { code: { type: "string", pattern: "^XYZ-[0-9]+$" } } },
     kept: { type: "object" },
+    outdated: { type: "object", additionalProperties: false },
     valid: {
       type: "object",
       additionalProperties: false,
@@ -52,6 +53,7 @@ test("generates valid examples and reports per-template failures without overwri
       mkdir(join(checkout, "templates", "missing"), { recursive: true }),
     ]);
     await Bun.write(template("kept", "example.json"), '{"manual":true}');
+    await Bun.write(template("outdated", "example.json"), '{"manual":true}');
 
     const script = join(import.meta.dir, "generate-examples.ts");
     const first = await $`${process.execPath} --no-env-file ${script} ${checkout}`.nothrow().quiet();
@@ -59,10 +61,12 @@ test("generates valid examples and reports per-template failures without overwri
     expect(first.text()).toContain("valid: Wrote example.json");
     expect(first.text()).toContain("kept: Kept existing example.json");
     expect(first.stderr.toString()).toContain("invalid: Generated payload fails schema validation at .code");
+    expect(first.stderr.toString()).toContain("outdated: Existing example fails schema validation");
     expect(first.stderr.toString()).toContain("missing: Missing schema.json");
     expect(first.stderr.toString()).toContain("malformed: Cannot read schema.json as JSON");
     expect(await Bun.file(template("invalid", "example.json")).exists()).toBe(false);
     expect(await Bun.file(template("kept", "example.json")).text()).toBe('{"manual":true}');
+    expect(await Bun.file(template("outdated", "example.json")).text()).toBe('{"manual":true}');
     const example = Bun.file(template("valid", "example.json"));
     expect(await example.json()).toEqual({
       customer: { name: "Exam", birthDate: "2025-01-15" },

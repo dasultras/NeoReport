@@ -131,13 +131,16 @@ test("generates an example with component and conditional inputs, keeping altern
     screens: [{ enabled: true, elements: [page, component, date, mode, regular, custom, note, alternate, output] }],
   });
   const pageSchema = schema.properties?.Start_Page as RJSFSchema;
+  expect(pageSchema["x-xential-id"]).toBe("page");
   expect(pageSchema.properties?.Mode).toMatchObject({
+    "x-xential-id": "mode",
     "x-xential-alternatives": [{ id: "alternate", name: "Output", options: [{ id: "output", name: "Short" }] }],
   });
   const validator = customizeValidator();
   expect(retrieveSchema(validator, pageSchema, schema, { Mode: "regular" }).properties).not.toHaveProperty("Note");
   expect(retrieveSchema(validator, pageSchema, schema, { Mode: "custom" }).properties).toHaveProperty("Note");
   expect(validator.validateFormData({ Mode: "custom" }, pageSchema).errors.length).toBeGreaterThan(0);
+  expect(validator.validateFormData({ Mode: "regular", Unknown: 1 }, pageSchema).errors.length).toBeGreaterThan(0);
 
   const checkout = await mkdtemp(join(tmpdir(), "neoreport-conditional-"));
   try {
@@ -151,6 +154,23 @@ test("generates an example with component and conditional inputs, keeping altern
   } finally {
     await rm(checkout, { recursive: true, force: true });
   }
+});
+
+test("rejects colliding field keys and nested option branches on the same object", () => {
+  const capture = wizard();
+  const page = capture.screens[0]!;
+  const pickup = page.elements.find(({ id }) => id === "pickup")!;
+  const conflicting = element("conflicting", "Delivery", "textinput");
+  pickup.childDesignRuntimeIds = [conflicting.runtimeId];
+  page.elements.push(conflicting);
+  expect(() => schemaFromWizard(capture)).toThrow("Duplicate schema property name");
+
+  const note = element("note", "Note", "textinput");
+  const innerOption = element("inner-option", "Custom", "option", [note]);
+  const nested = { ...element("nested", "Nested", "selection", [innerOption]), selectiontype: "single" };
+  pickup.childDesignRuntimeIds = [nested.runtimeId];
+  page.elements.splice(-1, 1, nested, innerOption, note);
+  expect(() => schemaFromWizard(capture)).toThrow("Nested option branches");
 });
 
 test.each([

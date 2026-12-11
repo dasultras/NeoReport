@@ -72,12 +72,18 @@ function parseElement(raw: unknown): Element {
   return { id, runtimeId, name, type, children, required };
 }
 
-function addProperty(properties: Map<string, RJSFSchema>, name: string, schema: RJSFSchema): string {
+function addProperty(
+  properties: Map<string, RJSFSchema>,
+  name: string,
+  schema: RJSFSchema,
+  scope?: Set<string>,
+): string {
   const key = name.replaceAll(".", "_");
   if (["__proto__", "constructor", "prototype"].includes(key) || /^(0|[1-9]\d*)$/.test(key)) {
     throw new Error("Unsupported schema property name");
   }
-  if (properties.has(key)) throw new Error("Duplicate schema property name");
+  if ((scope ?? properties).has(key)) throw new Error("Duplicate schema property name");
+  scope?.add(key);
   properties.set(key, schema);
   return key;
 }
@@ -121,11 +127,12 @@ function screenSchema(raw: unknown): [string, RJSFSchema] {
     return { id: field.id, name: field.name, options };
   }
 
-  function fieldsSchema(ids: string[], branch = false): RJSFSchema {
+  function fieldsSchema(ids: string[], branchScope?: Set<string>): RJSFSchema {
     const properties = new Map<string, RJSFSchema>();
     const required: string[] = [];
     const conditions: RJSFSchema[] = [];
     const outputs: ReturnType<typeof alternateOutput>[] = [];
+    const scope = branchScope ?? new Set<string>();
     for (const id of ids) {
       const field = takeChild(id);
       if (field.type === "ad_selection") {
@@ -133,8 +140,8 @@ function screenSchema(raw: unknown): [string, RJSFSchema] {
         continue;
       }
 
-      const schema: RJSFSchema = { type: "string", title: field.name };
-      const key = addProperty(properties, field.name, schema);
+      const schema: RJSFSchema = { type: "string", title: field.name, "x-xential-id": field.id };
+      const key = addProperty(properties, field.name, schema, scope);
       if (field.type === "component") {
         Object.assign(schema, fieldsSchema(field.children));
       } else if (field.type === "selection") {
@@ -150,10 +157,11 @@ function screenSchema(raw: unknown): [string, RJSFSchema] {
           if (optionIds.has(option.id)) throw new Error("Duplicate selection option ID");
           optionIds.add(option.id);
           if (option.children.length) {
+            if (branchScope) throw new Error("Nested option branches on the same object are unsupported");
             conditions.push({
               if: { properties: { [key]: { const: option.id } }, required: [key] },
               // oxlint-disable-next-line no-thenable -- Draft-07 uses then as a schema keyword.
-              then: fieldsSchema(option.children, true),
+              then: fieldsSchema(option.children, scope),
             });
           }
           return [{ const: option.id, title: option.name }];
@@ -169,15 +177,18 @@ function screenSchema(raw: unknown): [string, RJSFSchema] {
       }
       if (field.required || schema.required?.length) required.push(key);
     }
-    const schema = objectSchema(properties, required, !branch && !conditions.length);
-    if (conditions.length) schema.allOf = conditions;
+    const schema = objectSchema(properties, required, !branchScope && !conditions.length);
+    if (conditions.length) {
+      schema.allOf = conditions;
+      schema.propertyNames = { enum: [...scope] };
+    }
     if (outputs.length) schema["x-xential-alternatives"] = outputs;
     return schema;
   }
 
   const schema = fieldsSchema(screen.children);
   if (elements.size) throw new Error("Wizard screen has unreachable elements");
-  return [screen.name, { title: screen.name, ...schema }];
+  return [screen.name, { title: screen.name, "x-xential-id": screen.id, ...schema }];
 }
 
 export function schemaFromWizard(capture: unknown): { templateId: string; schema: RJSFSchema } {

@@ -91,7 +91,7 @@ async function generateExample(dir: string): Promise<string> {
   const schemaFile = Bun.file(join(dir, "schema.json"));
   if (!(await schemaFile.exists())) throw new Error("Missing schema.json");
   const examplePath = join(dir, "example.json");
-  if (await Bun.file(examplePath).exists()) return "Kept existing example.json";
+  const example = Bun.file(examplePath);
 
   let schema: RJSFSchema;
   try {
@@ -101,26 +101,32 @@ async function generateExample(dir: string): Promise<string> {
   }
   if (!schema || typeof schema !== "object" || Array.isArray(schema)) throw new Error("Invalid schema.json");
 
-  const payload = samplePayload(schema);
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    throw new Error("Expected an object payload");
-  }
+  const existing = await example.exists();
+  const payload: unknown = existing
+    ? await example.json().catch(() => {
+        throw new Error("Cannot read existing example.json as JSON");
+      })
+    : samplePayload(schema);
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Expected an object example");
   const { errors } = validator.validateFormData(payload, schema);
   if (errors.length) {
     const paths = [...new Set(errors.map(({ property }) => property || "<root>"))];
-    throw new Error(`Generated payload fails schema validation at ${paths.join(", ")}`);
+    throw new Error(
+      `${existing ? "Existing example" : "Generated payload"} fails schema validation at ${paths.join(", ")}`,
+    );
   }
+  if (existing) return "Kept existing example.json";
 
   const content = JSON.stringify(payload, null, 2) + "\n";
-  const example = await open(examplePath, "wx");
+  const file = await open(examplePath, "wx");
   try {
-    await example.writeFile(content);
+    await file.writeFile(content);
   } catch (error) {
-    await example.close();
+    await file.close();
     await unlink(examplePath);
     throw error;
   }
-  await example.close();
+  await file.close();
   return "Wrote example.json";
 }
 
