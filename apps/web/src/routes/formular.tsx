@@ -1,6 +1,12 @@
 import { defaultFormStateBehavior, isRecord } from "@neoreport/shared/migrate";
 import Form from "@rjsf/core";
-import { createSchemaUtils, toErrorSchema, type RJSFSchema, type RJSFValidationError } from "@rjsf/utils";
+import {
+  createSchemaUtils,
+  toErrorSchema,
+  type RJSFSchema,
+  type RJSFValidationError,
+  type SchemaUtilsType,
+} from "@rjsf/utils";
 import { Link, useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
@@ -27,7 +33,8 @@ import { toast } from "@/components/ui/toast";
 import { api, me } from "@/lib/api";
 import { saveDocument } from "@/lib/documents";
 import { clientUrl, type DvelopForm, objectParam, repos } from "@/lib/dvelop";
-import { renderPreview, withRequiredExamples } from "@/lib/preview";
+import { renderPreview } from "@/lib/preview";
+import { withRequiredExamples } from "@/lib/preview-payload";
 
 type FormData = Record<string, unknown>;
 
@@ -68,13 +75,13 @@ function focusField(id: string) {
 function Preview({
   templateId,
   title,
-  schema,
+  schemaUtils,
   example,
   formData,
 }: {
   templateId: string;
   title: string;
-  schema: RJSFSchema;
+  schemaUtils: SchemaUtilsType;
   example: unknown;
   formData: FormData;
 }) {
@@ -85,7 +92,8 @@ function Preview({
     let current = true;
     const timer = setTimeout(async () => {
       try {
-        const svg = await renderPreview(templateId, withRequiredExamples(schema, schema, formData, example));
+        const payload = withRequiredExamples(schemaUtils, schemaUtils.getRootSchema(), formData, example);
+        const svg = await renderPreview(templateId, payload);
         if (!current) return;
         setUrl(URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })));
         setFailed(false);
@@ -98,7 +106,7 @@ function Preview({
       current = false;
       clearTimeout(timer);
     };
-  }, [templateId, schema, example, formData]);
+  }, [templateId, schemaUtils, example, formData]);
 
   useEffect(() => () => (url ? URL.revokeObjectURL(url) : undefined), [url]);
 
@@ -529,7 +537,13 @@ function TemplateForm({
           </div>
         </section>
 
-        <Preview templateId={templateId} title={title} schema={schema} example={example} formData={formData} />
+        <Preview
+          templateId={templateId}
+          title={title}
+          schemaUtils={schemaUtils}
+          example={example}
+          formData={formData}
+        />
       </div>
     </main>
   );

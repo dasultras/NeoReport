@@ -92,7 +92,7 @@ bun --no-env-file scripts/xential/generate-examples.ts $templateRepository
 
 Der Konverter bildet Komponenten als verschachtelte Objekte ab und übernimmt die Quell-IDs von Seiten und Feldern als `x-xential-id`. Eingabefelder unter einer Option erscheinen bei deren Auswahl über `if` und `then`. Nach einem Auswahlwechsel können erfasste Werte eines ausgeblendeten Felds erhalten bleiben. Das Schema begrenzt die Schlüssel auf die erfassten Felder eines Objekts. Verschachtelte Optionszweige im selben Objekt und mehrdeutige Feldschlüssel führen zu einem Fehler. Alternative Ausgaben sind als `x-xential-alternatives` an ihrer Auswahl hinterlegt. Der Fixture-Generator wählt eine Option mit bedingten Feldern, wenn eine solche vorhanden ist. Er validiert auch bereits vorhandene Beispiele und erhält deren Inhalt.
 
-Die Konvertierung liefert einen Schemaentwurf für die erfassten Eingaben. Die NeoReport-Vorschau ergänzt aktuell statisch deklarierte Pflichtfelder. Beim Übertragen von Typst-Vorlagen mit bedingten Pflichtfeldern muss die Vorschau daher auch mit noch leeren aktiven Zweigen getestet werden.
+Die Konvertierung liefert einen Schemaentwurf für die erfassten Eingaben. Die NeoReport-Vorschau ergänzt fehlende Pflichtfelder des aktiven Zweigs aus `example.json`. Prüfe beim Übertragen der Typst-Vorlage, ob für jeden Ausgabezweig die benötigten Beispielwerte vorliegen.
 
 Im direkten Xential-Testlauf ergaben die Pilotvorlage und die eine für das Testkonto sichtbare Vorlage im Ordner `FD 10` je ein Schema und ein validiertes `example.json`. Das Beispiel für `FD 10` enthält die Komponente und das bedingte Feld. Die beiden alternativen Ausgaben stehen im Schema.
 

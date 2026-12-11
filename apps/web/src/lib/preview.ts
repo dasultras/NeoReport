@@ -5,10 +5,8 @@ import {
   FetchPackageRegistry,
   initOptions,
 } from "@myriaddreamin/typst.ts";
-import { isRecord } from "@neoreport/shared/migrate";
 import compilerWasm from "@myriaddreamin/typst-ts-web-compiler/wasm?url";
 import rendererWasm from "@myriaddreamin/typst-ts-renderer/wasm?url";
-import { findSchemaDefinition, type RJSFSchema } from "@rjsf/utils";
 import { api, appBase } from "@/lib/api";
 
 const repoRoot = `${appBase}api/v1/repo`;
@@ -61,29 +59,4 @@ export async function renderPreview(templateId: string, payload: unknown): Promi
   });
   // WORKAROUND: typst.ts inlines an unescaped <script> meant for HTML embedding, which breaks the SVG as an image
   return svg.replace(/<script[\s\S]*?<\/script>/g, "");
-}
-
-// WHY: templates read required fields unguarded, so the preview borrows them from example.json until they are filled
-export function withRequiredExamples(schema: RJSFSchema, root: RJSFSchema, value: unknown, example: unknown): unknown {
-  const node = schema.$ref ? findSchemaDefinition(schema.$ref, root) : schema;
-  if (node.type === "array") {
-    const examples = Array.isArray(example) ? example : [];
-    const items = Array.isArray(value) && value.length > 0 ? value : (node.minItems ?? 0) > 0 ? examples : value;
-    const itemSchema = node.items;
-    if (!Array.isArray(items) || !isRecord(itemSchema)) return items;
-    return items.map((item, index) => {
-      const itemExample = examples[index] ?? examples[0];
-      return withRequiredExamples(itemSchema, root, item ?? itemExample, itemExample);
-    });
-  }
-  if (node.type !== "object" || (value !== undefined && !isRecord(value))) return value;
-  const examples = isRecord(example) ? example : {};
-  const result: Record<string, unknown> = { ...value };
-  for (const key of node.required ?? []) result[key] ??= examples[key];
-  for (const [key, property] of Object.entries(node.properties ?? {})) {
-    if (result[key] !== undefined && isRecord(property)) {
-      result[key] = withRequiredExamples(property, root, result[key], examples[key]);
-    }
-  }
-  return result;
 }
