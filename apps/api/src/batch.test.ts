@@ -8,8 +8,8 @@ import type { render as renders } from "@neoreport/shared/db/schema";
 import type { DmsAdapter, DmsStoreRequest } from "@neoreport/shared/dms";
 import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
-import type { PgBoss } from "pg-boss";
-import { batchRoutes, runBatchItem } from "./batch";
+import type { Job, PgBoss } from "pg-boss";
+import { batchRoutes, runBatchItem, startBatchWorker } from "./batch";
 import { PdfTooLargeError, type PdfStore, createPdfStore } from "./pdf-store";
 import { type TemplateRepo, loadTemplateRepo } from "./templates";
 
@@ -192,18 +192,33 @@ describe("batch worker", () => {
     expect(await extractEnvelope(pdf!)).toMatchObject({ manifest: { templateId: "rechnung" } });
   }, 30_000);
 
-  test("download stays pending with the storage error when the PDF cannot be stored", async () => {
+  test("a PDF larger than the storage limit skips automatic retries", async () => {
     const row = renderRow({});
     const { database, updates } = fakeDatabase(row);
     const full = {
+      ...pdfs,
       write: async () => {
         throw new PdfTooLargeError("PDF exceeds the PDF storage limit");
       },
-    } as unknown as PdfStore;
+    };
+    type Run = (jobs: Pick<Job<Parameters<typeof runBatchItem>[1]>, "id" | "data">[]) => Promise<unknown>;
+    const workers: Run[] = [];
+    const boss = {
+      createQueue: async () => undefined,
+      work: async (
+        _queue: string,
+        optionsOrRun: { perJobResults?: boolean; transactional?: boolean } | Run,
+        run?: Run,
+      ) => {
+        const handler = typeof optionsOrRun === "function" ? optionsOrRun : run;
+        if (handler) workers.push(handler);
+      },
+    } as unknown as PgBoss;
+    await startBatchWorker({ boss, database, pdfs: full });
 
-    await expect(runBatchItem({ database, pdfs: full }, { renderId: row.id, payload: example })).rejects.toThrow(
-      PdfTooLargeError,
-    );
+    await expect(workers[0]!([{ id: row.id, data: { renderId: row.id, payload: example } }])).resolves.toEqual([
+      { id: row.id, status: "deadletter", output: expect.any(PdfTooLargeError) },
+    ]);
     expect(updates).toEqual([{ error: "PDF exceeds the PDF storage limit" }]);
   }, 30_000);
 

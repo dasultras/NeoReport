@@ -1,3 +1,4 @@
+import { redirect } from "@tanstack/react-router";
 import { api } from "@/lib/api";
 import { isRecord } from "@/lib/migrate";
 
@@ -30,6 +31,7 @@ export async function loadDocument(renderId: string): Promise<GeneratedDocument 
     api.api.v1.templates.$get(),
     import("@neoreport/shared/envelope"),
   ]);
+  if (response.status === 401) throw redirect({ to: "/anmelden", reloadDocument: true });
   if (!response.ok && response.status < 500) return undefined;
   if (!response.ok || !templates.ok) throw new Error("Das PDF konnte nicht geladen werden.");
   const pdf = await response.arrayBuffer();

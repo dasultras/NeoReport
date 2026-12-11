@@ -85,3 +85,16 @@ test("explains that an expired PDF is no longer available", async ({ page }) => 
   expect((await page.request.get(`/api/v1/renders/${renderId}/pdf`)).status()).toBe(404);
   await capturePrMedia(page, "pdf-abgelaufen");
 });
+
+test("asks for sign-in when the session ends on the open completion page", async ({ page }) => {
+  await signIn(page);
+  const { renderId } = await renderInvoice(page);
+  await page.goto(`/fertig/${renderId}`);
+  await expect(page.getByRole("heading", { name: "PDF erzeugt" })).toBeVisible();
+
+  await page.context().clearCookies();
+  await page.getByRole("link", { name: "Eingaben ändern" }).click();
+
+  await expect(page).toHaveURL("/anmelden");
+  await expect(page.getByRole("button", { name: "Mit Single Sign-on anmelden" })).toBeVisible();
+});

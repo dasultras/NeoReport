@@ -6,7 +6,7 @@ import { and, asc, count, desc, eq, inArray, isNotNull, max, min, sql } from "dr
 import { bodyLimit } from "hono/body-limit";
 import { fromDrizzle, type Job, type PgBoss } from "pg-boss";
 import type { auth } from "./auth";
-import { type PdfStore, pdfHeaders } from "./pdf-store";
+import { type PdfStore, PdfTooLargeError, pdfHeaders } from "./pdf-store";
 import { payloadMaxBytes, render, templateRepo, validatePayload } from "./templates";
 
 const queue = "batch-render";
@@ -70,8 +70,14 @@ export async function runBatchItem(
 export async function startBatchWorker(deps: BatchDeps): Promise<void> {
   await deps.boss.createQueue(deadLetterQueue);
   await deps.boss.createQueue(queue, { retryLimit, retryDelay: 2, retryBackoff: true, deadLetter: deadLetterQueue });
-  await deps.boss.work<BatchJob>(queue, async ([job]) => {
-    if (job) await runBatchItem(deps, job.data);
+  await deps.boss.work(queue, { perJobResults: true }, async ([job]: Job<BatchJob>[]) => {
+    if (!job) return [];
+    try {
+      await runBatchItem(deps, job.data);
+      return [{ id: job.id, status: "completed" }];
+    } catch (error) {
+      return [{ id: job.id, status: error instanceof PdfTooLargeError ? "deadletter" : "failed", output: error }];
+    }
   });
   await deps.boss.work(deadLetterQueue, { transactional: true }, async ([job]: Job<BatchJob>[], tx) => {
     if (!job) return;

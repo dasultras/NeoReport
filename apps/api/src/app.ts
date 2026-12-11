@@ -420,9 +420,7 @@ const routes = app
       await pdfs.write(row.id, pdf);
       await finish({ status: "succeeded" });
       return c.body(pdf, 200, {
-        "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="${fileName}"`,
-        "Cache-Control": "private, no-store",
+        ...pdfHeaders(fileName),
         "X-Render-Id": row.id,
       });
     } catch (error) {
