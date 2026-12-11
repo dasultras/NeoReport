@@ -28,6 +28,7 @@ Nicht rein gehören Fachregeln und Abläufe (sie stehen in [APP.md](../APP.md)),
 | [0006](0006-pg-boss-als-job-queue.md)               | pg-boss in PostgreSQL als Job-Queue                                  |
 | [0007](0007-envelope-per-wrapper.md)                | Ein Wrapper des Servers hängt den Envelope an                        |
 | [0008](0008-dms-mapping-im-schema.md)               | DMS-Feldzuordnung über `x-dms-property` im `schema.json`             |
+| [0009](0009-pdf-ablage-im-volume.md)                | Erzeugte PDFs liegen befristet in einem Volume                       |
 
 ## Vorlage
 

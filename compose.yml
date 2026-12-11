@@ -12,6 +12,8 @@ services:
       DATABASE_URL: postgres://neoreport:${POSTGRES_PASSWORD:?}@postgres:5432/neoreport
     ports:
       - "${PORT:-3000}:3000"
+    volumes:
+      - pdf-data:/var/lib/neoreport/pdfs
     depends_on:
       postgres:
         condition: service_healthy
@@ -39,3 +41,4 @@ services:
 
 volumes:
   postgres-data:
+  pdf-data:

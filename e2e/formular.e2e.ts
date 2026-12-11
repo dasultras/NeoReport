@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { extractEnvelope } from "../packages/shared/src/envelope";
 import { capturePrMedia } from "./pr-media";
 
 test("fills an invoice with live preview, downloads the PDF and edits it again", async ({ page }) => {
@@ -30,6 +31,11 @@ test("fills an invoice with live preview, downloads the PDF and edits it again",
 
   await page.getByRole("button", { name: "PDF erzeugen" }).first().click();
   await expect(page.getByRole("heading", { name: "PDF erzeugt" })).toBeVisible();
+  await expect(page).toHaveURL(/\/fertig\/[0-9a-f-]{36}$/);
+
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "PDF erzeugt" })).toBeVisible();
+  await expect(page.getByText("Rechnung", { exact: true })).toBeVisible();
   await expect(page.getByText('"templateId": "rechnung"')).toBeVisible();
   await capturePrMedia(page, "pdf-erzeugt");
 
@@ -38,7 +44,8 @@ test("fills an invoice with live preview, downloads the PDF and edits it again",
     page.getByRole("link", { name: "Herunterladen" }).click(),
   ]);
   expect(download.suggestedFilename()).toBe("rechnung.pdf");
-  expect((await readFile(await download.path())).subarray(0, 5).toString()).toBe("%PDF-");
+  const envelope = await extractEnvelope(await readFile(await download.path()));
+  expect(envelope?.payload).toMatchObject({ kunde: { name: "Hofmann Bau GmbH" } });
 
   await page.getByRole("link", { name: "Eingaben ändern" }).click();
   await expect(page.getByLabel("Firma oder Name")).toHaveValue("Hofmann Bau GmbH");

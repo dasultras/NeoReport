@@ -6,6 +6,7 @@ import { paperlessUrl } from "./paperless";
 const baseURL = "http://127.0.0.1:3000";
 const templateRepo = join(tmpdir(), "neoreport-e2e-templates");
 export const webhookSecret = "e2e-webhook-secret";
+export const pdfStorageDir = join(tmpdir(), "neoreport-e2e-pdfs");
 
 export default defineConfig({
   testMatch: "*.e2e.ts",
@@ -33,6 +34,7 @@ export default defineConfig({
       GIT_REPO_URL: `file://${templateRepo}`,
       DMS_ADAPTER: "paperless",
       PAPERLESS_URL: paperlessUrl,
+      PDF_STORAGE_DIR: pdfStorageDir,
     },
   },
 });

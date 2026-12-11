@@ -1,10 +1,9 @@
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useLoaderData } from "@tanstack/react-router";
 import { Check, Download, ExternalLink, Pencil } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { findDocument } from "@/lib/documents";
 import { formatNumber } from "@/lib/format";
 
 const envelope = [
@@ -14,8 +13,7 @@ const envelope = [
 ];
 
 export function FertigPage() {
-  const { documentId } = useParams({ from: "/app/fertig/$documentId" });
-  const doc = findDocument(documentId);
+  const doc = useLoaderData({ from: "/app/fertig/$documentId" });
 
   if (!doc) {
     return (
@@ -24,7 +22,9 @@ export function FertigPage() {
           <EmptyHeader>
             <EmptyTitle>Dokument nicht mehr verfügbar</EmptyTitle>
             <EmptyDescription>
-              Erzeugte PDFs hält NeoReport nur bis zum Neuladen der Seite. Erzeuge es noch einmal über das Formular.
+              NeoReport hält erzeugte PDFs nur für das Konto bereit, das sie erzeugt hat, und nur begrenzt lange. Bei
+              knappem Speicher fallen die ältesten früher weg. Im DMS abgelegte Dokumente findest du im DMS, alle
+              anderen erzeugst du über das Formular neu.
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>

@@ -1,5 +1,3 @@
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { AppDatabase } from "@neoreport/shared/db";
 import { render as renders, renderStatus } from "@neoreport/shared/db/schema";
@@ -8,22 +6,18 @@ import { and, asc, count, desc, eq, inArray, isNotNull, max, min, sql } from "dr
 import { bodyLimit } from "hono/body-limit";
 import { fromDrizzle, type Job, type PgBoss } from "pg-boss";
 import type { auth } from "./auth";
+import { type PdfStore, pdfHeaders } from "./pdf-store";
 import { payloadMaxBytes, render, templateRepo, validatePayload } from "./templates";
 
-export const batchDir = join(tmpdir(), "neoreport-batches");
 const queue = "batch-render";
 const deadLetterQueue = "batch-render-failed";
 const retryLimit = 3;
 
 type BatchJob = { renderId: string; payload: Record<string, unknown> };
-type BatchDeps = { boss: PgBoss; database: AppDatabase; dms?: DmsAdapter; batchDir: string };
-
-export function batchPdfPath(dir: string, batchId: string, renderId: string): string {
-  return join(dir, batchId, `${renderId}.pdf`);
-}
+type BatchDeps = { boss: PgBoss; database: AppDatabase; dms?: DmsAdapter; pdfs: PdfStore };
 
 export async function runBatchItem(
-  { database, dms, batchDir: dir }: Omit<BatchDeps, "boss">,
+  { database, dms, pdfs }: Omit<BatchDeps, "boss">,
   { renderId, payload }: BatchJob,
 ): Promise<void> {
   const [row] = await database.select().from(renders).where(eq(renders.id, renderId));
@@ -38,7 +32,7 @@ export async function runBatchItem(
     const template = repo.templates.get(row.templateId);
     if (!template) throw new Error(`Unknown template ${row.templateId}`);
     if (row.target === "download") {
-      await Bun.write(batchPdfPath(dir, row.batchId, row.id), await render(repo, template, payload));
+      await pdfs.write(row.id, await render(repo, template, payload));
       await finish({ status: "succeeded", error: null, commitSha: repo.commitSha });
       return;
     }
@@ -201,6 +195,7 @@ const batchRoute = createRoute({
                 error: z.string().nullable(),
                 dmsObjectId: z.string().nullable(),
                 dmsVersionId: z.string().nullable(),
+                pdfAvailable: z.boolean().openapi({ description: "PDF of a download item can still be downloaded" }),
                 createdAt: z.iso.datetime(),
                 updatedAt: z.iso.datetime(),
               }),
@@ -247,14 +242,17 @@ const batchPdfRoute = createRoute({
       content: { "application/pdf": { schema: z.string().openapi({ format: "binary" }) } },
     },
     401: { description: "No session" },
-    404: { description: "Unknown item or PDF not ready", content: { "application/json": { schema: errorSchema } } },
+    404: {
+      description: "Unknown item, PDF not ready, expired or evicted",
+      content: { "application/json": { schema: errorSchema } },
+    },
   },
 });
 
 const countWhere = (status: (typeof renderStatus.enumValues)[number]) =>
   sql<number>`count(*) filter (where ${renders.status} = ${status})`.mapWith(Number);
 
-export function batchRoutes({ boss, database, dms, batchDir: dir }: BatchDeps) {
+export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
   async function summaries(userId: string, batchId?: string) {
     const rows = await database
       .select({
@@ -352,11 +350,14 @@ export function batchRoutes({ boss, database, dms, batchDir: dir }: BatchDeps) {
       return c.json(
         {
           ...summary,
-          items: items.map((item) => ({
-            ...item,
-            createdAt: item.createdAt.toISOString(),
-            updatedAt: item.updatedAt.toISOString(),
-          })),
+          items: await Promise.all(
+            items.map(async (item) => ({
+              ...item,
+              pdfAvailable: summary.target === "download" && item.status === "succeeded" && (await pdfs.has(item.id)),
+              createdAt: item.createdAt.toISOString(),
+              updatedAt: item.updatedAt.toISOString(),
+            })),
+          ),
         },
         200,
       );
@@ -402,7 +403,7 @@ export function batchRoutes({ boss, database, dms, batchDir: dir }: BatchDeps) {
     .openapi(batchPdfRoute, async (c) => {
       const { batchId, renderId } = c.req.valid("param");
       const [row] = await database
-        .select({ fileName: renders.fileName })
+        .select({ id: renders.id, fileName: renders.fileName })
         .from(renders)
         .where(
           and(
@@ -413,11 +414,8 @@ export function batchRoutes({ boss, database, dms, batchDir: dir }: BatchDeps) {
             eq(renders.status, "succeeded"),
           ),
         );
-      const file = Bun.file(batchPdfPath(dir, batchId, renderId));
-      if (!row || !(await file.exists())) return c.json({ error: "Unknown item or PDF not ready" }, 404);
-      return c.body(await file.arrayBuffer(), 200, {
-        "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(row.fileName)}`,
-      });
+      const pdf = row && (await pdfs.read(row.id));
+      if (!row || !pdf) return c.json({ error: "Unknown item or PDF not available" }, 404);
+      return c.body(pdf, 200, pdfHeaders(row.fileName));
     });
 }

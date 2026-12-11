@@ -13,6 +13,9 @@ describe("environment", () => {
     expect(env.GIT_REPO_URL).toBe("https://github.com/dasultras/NeoReport-Vorlagen.git");
     expect(env.GIT_BRANCH).toBe("main");
     expect(env.DMS_ADAPTER).toBeUndefined();
+    expect(env.PDF_STORAGE_DIR).toEndWith("neoreport-pdfs");
+    expect(env.PDF_RETENTION_DAYS).toBe(7);
+    expect(env.PDF_MAX_MIB).toBe(1024);
   });
 
   test("accepts a Paperless-ngx DMS adapter", () => {
@@ -33,7 +36,9 @@ describe("environment", () => {
       BETTER_AUTH_URL: "https://neoreport.example.com",
       OIDC_DISCOVERY_URL: "https://login.example.com/.well-known/openid-configuration",
     };
-    expect(parseEnv({ ...source, PORT: "8080" })).toMatchObject({ ...source, PORT: 8080 });
+    expect(
+      parseEnv({ ...source, PORT: "8080", PDF_STORAGE_DIR: "/var/lib/neoreport/pdfs", PDF_RETENTION_DAYS: "30" }),
+    ).toMatchObject({ ...source, PORT: 8080, PDF_STORAGE_DIR: "/var/lib/neoreport/pdfs", PDF_RETENTION_DAYS: 30 });
   });
 
   test.each([
@@ -48,6 +53,11 @@ describe("environment", () => {
     { OIDC_CLIENT_ID: "" },
     { GIT_REPO_URL: "" },
     { GIT_BRANCH: "" },
+    { PDF_STORAGE_DIR: "" },
+    { PDF_RETENTION_DAYS: "0" },
+    { PDF_RETENTION_DAYS: "1.5" },
+    { PDF_MAX_MIB: "-1" },
+    { PDF_MAX_MIB: "9007199254740993" },
     { DMS_ADAPTER: "dvelop" },
     { DMS_ADAPTER: "paperless" },
     { DMS_ADAPTER: "paperless", PAPERLESS_URL: "http://127.0.0.1:8000" },

@@ -47,6 +47,7 @@ type Item = {
   status: "pending" | "succeeded" | "failed";
   error: string | null;
   dmsObjectId: string | null;
+  pdfAvailable: boolean;
 };
 
 function BatchStatusBadge({ batch }: { batch: Pick<Batch, "pending" | "failed"> }) {
@@ -361,6 +362,7 @@ function itemColumns(batchId: string, target: Target) {
             </span>
           );
         }
+        if (!item.pdfAvailable) return <span className="text-sm text-muted-foreground">PDF nicht mehr verfügbar</span>;
         return (
           <a
             href={`/api/v1/batches/${batchId}/items/${item.id}/pdf`}

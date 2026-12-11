@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, utimes } from "node:fs/promises";
+import { join } from "node:path";
 import { type APIRequestContext, type Page, expect, test } from "@playwright/test";
 import { createDatabase } from "../packages/shared/src/db";
 import { parseEnv } from "../packages/shared/src/env";
 import { extractEnvelope } from "../packages/shared/src/envelope";
 import { invoice } from "./fixtures";
 import { paperlessToken, paperlessUrl } from "./paperless";
+import { pdfStorageDir } from "./playwright.config";
 import { capturePrMedia } from "./pr-media";
 
 function recipient(name: string, nummer: string) {
@@ -69,6 +71,17 @@ test("renders a serial letter as PDF files and restores each recipient from its 
   expect(download.suggestedFilename()).toBe("rechnung-2.pdf");
   const envelope = await extractEnvelope(await readFile(await download.path()));
   expect(envelope?.payload).toEqual(recipients[1]);
+
+  const { items } = await (await page.request.get(`/api/v1/batches/${batchId}`)).json();
+  const expired = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+  await utimes(join(pdfStorageDir, `${items[0].id}.pdf`), expired, expired);
+  await page.reload();
+  const first = table.getByRole("row", { name: /rechnung-1\.pdf/ });
+  await expect(first.getByText("PDF nicht mehr verfügbar")).toBeVisible();
+  await expect(first.getByText("Fertig")).toBeVisible();
+  await expect(first.getByRole("link", { name: "PDF herunterladen" })).toBeHidden();
+  await capturePrMedia(page, "serienbrief-pdf-abgelaufen");
+  expect((await page.request.get(`/api/v1/batches/${batchId}/items/${items[0].id}/pdf`)).status()).toBe(404);
 
   await page.getByRole("link", { name: "Alle Serienbriefe" }).click();
   const batches = page.getByRole("table", { name: "Deine Serienbriefe" });

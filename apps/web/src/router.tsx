@@ -9,6 +9,7 @@ import {
 import type { RJSFSchema } from "@rjsf/utils";
 import { AppHeader } from "@/components/app-header";
 import { api, me } from "@/lib/api";
+import { findDocument, loadDocument } from "@/lib/documents";
 import {
   actionKinds,
   channels,
@@ -122,6 +123,11 @@ const formularRoute = createRoute({
 const fertigRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "fertig/$documentId",
+  // INVARIANT: only DMS results come from the tab; generated PDFs are re-checked against session and owner on every visit
+  loader: ({ params: { documentId } }) => {
+    const document = findDocument(documentId);
+    return document?.dms ? document : loadDocument(documentId);
+  },
   component: lazyRouteComponent(() => import("@/routes/fertig"), "FertigPage"),
 });
 

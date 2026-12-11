@@ -9,6 +9,8 @@ Konfiguration per Env-Vars (`GIT_REPO_URL`, `GIT_BRANCH`, Deploy Key per `GIT_SS
 - **App-Service (Bun + Hono + Typst-CLI):** hält lokale Git-Klone (Sync per Deploy Key & Push-Webhook `POST /api/webhooks/git`, signiert per HMAC oder GitLab-Token, ohne S3), liefert Templates/Fonts aus und bündelt Rendering, Formular-UI, MCP-Server und DMS-Adapter.
 - **PostgreSQL:** persistiert Better Auth (SSO, RBAC, MCP-OAuth), Audit-Logs und `pg-boss` (transaktionale Job-Queue für Massen-Renders & DMS-Webhooks; keine Template-Duplikate in der DB).
 
+Zum Herunterladen erzeugte PDFs aus Formular und Serienbrief legt der App-Service im Volume `pdf-data` ab (`PDF_STORAGE_DIR`). Abrufen kann sie nur das erzeugende Konto über die API, standardmäßig 7 Tage lang (`PDF_RETENTION_DAYS`) und bis zusammen 1 GiB (`PDF_MAX_MIB`). Passt ein neues PDF nicht mehr hinein, fallen die ältesten zuerst weg. Ins DMS abgelegte PDFs bleiben nur im DMS ([ADR 0009](decisions/0009-pdf-ablage-im-volume.md)).
+
 ## 2. Vorlagenpflege & Nutzung
 
 - **Git als Single Source of Truth:** Ein Kunden-Repo enthält Templates (`main.typ`, `schema.json`), Textbausteine, Corporate Design (`@corp/design`) und Fonts (`fonts/`). Weitere Repos (z. B. konzernweites Design-Paket, Abteilungs-Textbausteine) lassen sich optional per Tag unter eigenem Pfad bzw. Package-Namespace einbinden.

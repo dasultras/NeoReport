@@ -1,4 +1,3 @@
-import { extractEnvelope } from "@neoreport/shared/envelope";
 import Form from "@rjsf/core";
 import { createSchemaUtils, toErrorSchema, type RJSFSchema, type RJSFValidationError } from "@rjsf/utils";
 import { Link, useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -186,17 +185,11 @@ function TemplateForm({
     setGenerating(true);
     try {
       const response = await api.api.v1.render.$post({ json: { templateId, payload: formData } });
+      if (response.status === 507) throw new Error("Das PDF ist größer als der gesamte PDF-Speicher.");
       if (!response.ok) throw new Error(`Die Render-API antwortet mit ${response.status}.`);
-      const pdf = await response.blob();
-      const document = saveDocument({
-        templateId,
-        title,
-        fileName: `${templateId}.pdf`,
-        pdf: { url: URL.createObjectURL(pdf), size: pdf.size },
-        payload: formData,
-        manifest: (await extractEnvelope(await pdf.arrayBuffer()))?.manifest,
-      });
-      await navigate({ to: "/fertig/$documentId", params: { documentId: document.id } });
+      const renderId = response.headers.get("X-Render-Id");
+      if (!renderId) throw new Error("Die Render-API liefert keine Render-ID.");
+      await navigate({ to: "/fertig/$documentId", params: { documentId: renderId } });
     } catch (error) {
       setGenerating(false);
       toast.add({

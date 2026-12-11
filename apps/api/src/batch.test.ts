@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OpenAPIHono } from "@hono/zod-openapi";
@@ -9,7 +9,8 @@ import type { DmsAdapter, DmsStoreRequest } from "@neoreport/shared/dms";
 import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
 import type { PgBoss } from "pg-boss";
-import { batchPdfPath, batchRoutes, runBatchItem } from "./batch";
+import { batchRoutes, runBatchItem } from "./batch";
+import { PdfTooLargeError, type PdfStore, createPdfStore } from "./pdf-store";
 import { type TemplateRepo, loadTemplateRepo } from "./templates";
 
 type Row = typeof renders.$inferSelect;
@@ -17,9 +18,11 @@ type Row = typeof renders.$inferSelect;
 let workDir: string;
 let repo: TemplateRepo;
 let example: Record<string, unknown>;
+let pdfs: PdfStore;
 
 beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), "neoreport-batch-"));
+  pdfs = createPdfStore({ PDF_STORAGE_DIR: join(workDir, "pdfs"), PDF_RETENTION_DAYS: 7, PDF_MAX_MIB: 1 });
   repo = await loadTemplateRepo(parseEnv({}), join(workDir, "repo"));
   example = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();
 }, 60_000);
@@ -45,6 +48,16 @@ function fakeDatabase(row: Row | undefined) {
     }),
   } as unknown as AppDatabase;
   return { database, updates };
+}
+
+function queryResult(rows: unknown[]) {
+  const query = Promise.resolve(rows);
+  const chain = () => query;
+  return Object.assign(query, { from: chain, where: chain, groupBy: chain, orderBy: chain });
+}
+
+function readOnlyDatabase(...results: unknown[][]) {
+  return { select: () => queryResult(results.shift() ?? []) } as unknown as AppDatabase;
 }
 
 function fakeDms(stored?: { objectId: string; versionId?: string }) {
@@ -90,19 +103,28 @@ function renderRow(overrides: Partial<Row>): Row {
   };
 }
 
-function client(dms?: DmsAdapter) {
+function routes(database: AppDatabase = untouched, dms?: DmsAdapter) {
   const app = new OpenAPIHono<{ Variables: { user: { id: string } } }>();
   app.use(async (c, next) => {
     c.set("user", { id: "alice" });
     await next();
   });
-  app.route("/", batchRoutes({ boss: untouched as PgBoss, database: untouched, dms, batchDir: workDir }));
+  return app.route("/", batchRoutes({ boss: untouched as PgBoss, database, dms, pdfs }));
+}
+
+function client(dms?: DmsAdapter) {
+  const app = routes(untouched, dms);
   return (body: unknown) =>
     app.request("/api/v1/batches", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+}
+
+async function expire(renderId: string) {
+  const time = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+  await utimes(join(workDir, "pdfs", `${renderId}.pdf`), time, time);
 }
 
 describe("POST /api/v1/batches validates every item before anything is stored", () => {
@@ -159,23 +181,37 @@ describe("POST /api/v1/batches validates every item before anything is stored", 
 });
 
 describe("batch worker", () => {
-  test("download renders a PDF/A-3b into the batch directory", async () => {
-    const batchId = crypto.randomUUID();
-    const row = renderRow({ batchId });
+  test("download stores a PDF/A-3b in the shared PDF store", async () => {
+    const row = renderRow({});
     const { database, updates } = fakeDatabase(row);
 
-    await runBatchItem({ database, batchDir: workDir }, { renderId: row.id, payload: example });
+    await runBatchItem({ database, pdfs }, { renderId: row.id, payload: example });
 
     expect(updates).toEqual([{ status: "succeeded", error: null, commitSha: repo.commitSha }]);
-    const pdf = await Bun.file(batchPdfPath(workDir, batchId, row.id)).arrayBuffer();
-    expect(await extractEnvelope(pdf)).toMatchObject({ manifest: { templateId: "rechnung" } });
+    const pdf = await pdfs.read(row.id);
+    expect(await extractEnvelope(pdf!)).toMatchObject({ manifest: { templateId: "rechnung" } });
+  }, 30_000);
+
+  test("download stays pending with the storage error when the PDF cannot be stored", async () => {
+    const row = renderRow({});
+    const { database, updates } = fakeDatabase(row);
+    const full = {
+      write: async () => {
+        throw new PdfTooLargeError("PDF exceeds the PDF storage limit");
+      },
+    } as unknown as PdfStore;
+
+    await expect(runBatchItem({ database, pdfs: full }, { renderId: row.id, payload: example })).rejects.toThrow(
+      PdfTooLargeError,
+    );
+    expect(updates).toEqual([{ error: "PDF exceeds the PDF storage limit" }]);
   }, 30_000);
 
   test("skips renders that are missing or already succeeded", async () => {
     const missing = fakeDatabase(undefined);
-    await runBatchItem({ database: missing.database, batchDir: workDir }, { renderId: "x", payload: example });
+    await runBatchItem({ database: missing.database, pdfs }, { renderId: "x", payload: example });
     const done = fakeDatabase(renderRow({ status: "succeeded" }));
-    await runBatchItem({ database: done.database, batchDir: workDir }, { renderId: "x", payload: example });
+    await runBatchItem({ database: done.database, pdfs }, { renderId: "x", payload: example });
 
     expect([...missing.updates, ...done.updates]).toEqual([]);
   });
@@ -195,7 +231,7 @@ describe("batch worker", () => {
     const { database, updates } = fakeDatabase(row);
     const { dms, calls, requests } = fakeDms();
     try {
-      await runBatchItem({ database, dms, batchDir: workDir }, { renderId: row.id, payload: example });
+      await runBatchItem({ database, dms, pdfs }, { renderId: row.id, payload: example });
     } finally {
       template.schema = original;
     }
@@ -219,7 +255,7 @@ describe("batch worker", () => {
     const { database, updates } = fakeDatabase(row);
     const { dms, calls } = fakeDms({ objectId: "7" });
 
-    await runBatchItem({ database, dms, batchDir: workDir }, { renderId: row.id, payload: example });
+    await runBatchItem({ database, dms, pdfs }, { renderId: row.id, payload: example });
 
     expect(calls).toEqual([`find:${row.id}`]);
     expect(updates).toEqual([{ status: "succeeded", error: null, dmsObjectId: "7", dmsVersionId: undefined }]);
@@ -228,10 +264,84 @@ describe("batch worker", () => {
   test("a failed attempt records its error while pg-boss decides whether to retry", async () => {
     const row = renderRow({ target: "create", dms: "fake" });
     const { database, updates } = fakeDatabase(row);
-    await expect(runBatchItem({ database, batchDir: workDir }, { renderId: row.id, payload: example })).rejects.toThrow(
+    await expect(runBatchItem({ database, pdfs }, { renderId: row.id, payload: example })).rejects.toThrow(
       "No DMS configured",
     );
 
     expect(updates).toEqual([{ error: "No DMS configured" }]);
+  });
+});
+
+function succeededItem(id: string) {
+  return {
+    id,
+    fileName: "rechnung-1.pdf",
+    status: "succeeded",
+    error: null,
+    dmsObjectId: null,
+    dmsVersionId: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+}
+
+describe("batch PDF downloads", () => {
+  const batchId = crypto.randomUUID();
+  const summary = {
+    batchId,
+    templateId: "rechnung",
+    target: "download",
+    dms: null,
+    total: 3,
+    pending: 0,
+    succeeded: 3,
+    failed: 0,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+  test("serve the stored bytes privately to the owner", async () => {
+    const renderId = crypto.randomUUID();
+    const bytes = new TextEncoder().encode("%PDF-batch");
+    await pdfs.write(renderId, bytes.buffer);
+    const database = readOnlyDatabase([{ id: renderId, fileName: "Hofmann Bau.pdf" }]);
+
+    const response = await routes(database).request(`/api/v1/batches/${batchId}/items/${renderId}/pdf`);
+
+    expect(response.status).toBe(200);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(response.headers.get("Content-Disposition")).toBe("attachment; filename*=UTF-8''Hofmann%20Bau.pdf");
+  });
+
+  test("return 404 for an expired PDF even though the render succeeded", async () => {
+    const renderId = crypto.randomUUID();
+    await pdfs.write(renderId, new TextEncoder().encode("%PDF-old").buffer);
+    await expire(renderId);
+    const database = readOnlyDatabase([{ id: renderId, fileName: "rechnung-1.pdf" }]);
+
+    const response = await routes(database).request(`/api/v1/batches/${batchId}/items/${renderId}/pdf`);
+
+    expect(response.status).toBe(404);
+  });
+
+  test("batch detail marks evicted and expired PDFs as unavailable", async () => {
+    const [stored, evicted, expired] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    await pdfs.write(stored, new TextEncoder().encode("%PDF-1").buffer);
+    await pdfs.write(expired, new TextEncoder().encode("%PDF-3").buffer);
+    await expire(expired);
+    const database = readOnlyDatabase(
+      [summary],
+      [succeededItem(stored), succeededItem(evicted), succeededItem(expired)],
+    );
+
+    const response = await routes(database).request(`/api/v1/batches/${batchId}`);
+
+    expect(response.status).toBe(200);
+    const { items } = (await response.json()) as { items: { id: string; status: string; pdfAvailable: boolean }[] };
+    expect(items.map(({ id, status, pdfAvailable }) => ({ id, status, pdfAvailable }))).toEqual([
+      { id: stored, status: "succeeded", pdfAvailable: true },
+      { id: evicted, status: "succeeded", pdfAvailable: false },
+      { id: expired, status: "succeeded", pdfAvailable: false },
+    ]);
   });
 });
