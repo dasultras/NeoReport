@@ -47,14 +47,13 @@ describe("PDF store", () => {
     expect(await readdir(dir)).toEqual([`${id}.pdf`]);
   });
 
-  test("prune deletes expired PDFs and stale temp files but keeps fresh PDFs and foreign files", async () => {
+  test("prune deletes expired PDFs and interrupted writes but keeps fresh PDFs and foreign files", async () => {
     const [expired, fresh, interrupted] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
     await store().write(expired, pdf(10));
     await store().write(fresh, pdf(10));
     await age(expired, 8 * day);
     const old = new Date(Date.now() - 8 * day);
     await writeFile(join(dir, `${interrupted}.tmp`), "partial");
-    await utimes(join(dir, `${interrupted}.tmp`), old, old);
     await writeFile(join(dir, "notes.txt"), "not ours");
     await utimes(join(dir, "notes.txt"), old, old);
     await mkdir(join(dir, "lost+found"));

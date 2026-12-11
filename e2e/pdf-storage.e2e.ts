@@ -77,8 +77,9 @@ test("explains that an expired PDF is no longer available", async ({ page }) => 
 
   const expired = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
   await utimes(join(pdfStorageDir, `${renderId}.pdf`), expired, expired);
-  await page.reload();
+  await page.getByRole("link", { name: "Eingaben ändern" }).click();
 
+  await expect(page).toHaveURL(`/fertig/${renderId}`);
   await expect(page.getByText("Dokument nicht mehr verfügbar")).toBeVisible();
   await expect(page.getByText("nur begrenzt lange")).toBeVisible();
   expect((await page.request.get(`/api/v1/renders/${renderId}/pdf`)).status()).toBe(404);

@@ -5,8 +5,6 @@ import type { Environment } from "@neoreport/shared/env";
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const renderIdPattern = new RegExp(`^${uuid}$`);
 const ownFilePattern = new RegExp(`^${uuid}\\.(pdf|tmp)$`);
-// WHY: another process sharing the directory may still be writing a younger temp file
-const staleTempMs = 60 * 60 * 1000;
 const mib = 1024 * 1024;
 
 export class PdfTooLargeError extends Error {}
@@ -55,8 +53,8 @@ export function createPdfStore({
         }),
     );
     const own = files.filter((file) => file !== undefined);
-    const stale = own.filter((file) => file.age >= (file.temp ? staleTempMs : retentionMs));
-    const kept = own.filter((file) => !file.temp && !stale.includes(file)).toSorted((a, b) => b.age - a.age);
+    const stale = own.filter((file) => file.temp || file.age >= retentionMs);
+    const kept = own.filter((file) => !file.temp && file.age < retentionMs).toSorted((a, b) => b.age - a.age);
     let total = kept.reduce((sum, file) => sum + file.size, 0);
     const evicted = [];
     for (const file of kept) {

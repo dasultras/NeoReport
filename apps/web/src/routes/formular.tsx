@@ -11,7 +11,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
-import { findDocument, saveDocument } from "@/lib/documents";
+import { saveDocument } from "@/lib/documents";
 import { isRecord } from "@/lib/migrate";
 import { renderPreview, withRequiredExamples } from "@/lib/preview";
 
@@ -102,6 +102,7 @@ function TemplateForm({
   templateId,
   schema,
   example,
+  documentPayload,
   dms,
   prefill,
   prefillFailed,
@@ -109,6 +110,7 @@ function TemplateForm({
   templateId: string;
   schema: RJSFSchema;
   example: unknown;
+  documentPayload?: FormData;
   dms: { adapter?: string };
   prefill?: { context: { objectId: string }; payload: FormData };
   prefillFailed?: boolean;
@@ -126,10 +128,7 @@ function TemplateForm({
   );
   const title = schema.title ?? templateId;
   const [formData, setFormData] = useState<FormData>(() => {
-    const defaults = schemaUtils.getDefaultFormState(
-      schema,
-      findDocument(search.dokument)?.payload ?? prefill?.payload ?? {},
-    );
+    const defaults = schemaUtils.getDefaultFormState(schema, documentPayload ?? prefill?.payload ?? {});
     return defaults && !Array.isArray(defaults) ? defaults : {};
   });
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
@@ -379,9 +378,10 @@ function TemplateForm({
 
 export function FormularPage() {
   const { templateId } = useParams({ from: "/app/vorlagen/$templateId" });
+  const { dokument } = useSearch({ from: "/app/vorlagen/$templateId" });
   const template = useLoaderData({ from: "/app/vorlagen/$templateId" });
 
-  if (template) return <TemplateForm key={templateId} templateId={templateId} {...template} />;
+  if (template) return <TemplateForm key={`${templateId}:${dokument ?? ""}`} templateId={templateId} {...template} />;
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-16">

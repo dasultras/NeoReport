@@ -39,7 +39,7 @@ export async function loadDocument(renderId: string): Promise<GeneratedDocument 
     throw new Error("Im PDF fehlen die eingebetteten Eingaben.");
   }
   const fileName = /filename\*=UTF-8''([^;]+)/.exec(response.headers.get("Content-Disposition") ?? "")?.[1];
-  const document: GeneratedDocument = {
+  return {
     id: renderId,
     templateId,
     title: (await templates.json()).find((template) => template.id === templateId)?.title ?? templateId,
@@ -48,6 +48,4 @@ export async function loadDocument(renderId: string): Promise<GeneratedDocument 
     manifest: envelope.manifest,
     pdf: { url: `/api/v1/renders/${renderId}/pdf`, size: pdf.byteLength },
   };
-  documents.set(renderId, document);
-  return document;
 }

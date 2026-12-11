@@ -84,21 +84,24 @@ const startRoute = createRoute({
 const formularRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "vorlagen/$templateId",
+  gcTime: 0,
   validateSearch: (search: Record<string, unknown>): { schritt?: number; dokument?: string; dmsObjectId?: string } => ({
     schritt: positiveInt(search.schritt),
     dokument: text(search.dokument),
     // WHY: the default search parser turns numeric ids like ?dmsObjectId=42 into numbers
     dmsObjectId: typeof search.dmsObjectId === "number" ? String(search.dmsObjectId) : text(search.dmsObjectId),
   }),
-  loaderDeps: ({ search }) => ({ dmsObjectId: search.dmsObjectId }),
-  loader: async ({ params: { templateId }, deps: { dmsObjectId } }) => {
-    const [schema, example, dms] = await Promise.all([
+  loaderDeps: ({ search: { dmsObjectId, dokument } }) => ({ dmsObjectId, dokument }),
+  loader: async ({ params: { templateId }, deps: { dmsObjectId, dokument } }) => {
+    const [schema, example, dms, document] = await Promise.all([
       api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } }),
       fetch(`/api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`),
       api.api.v1.dms.status.$get(),
+      dokument ? (findDocument(dokument) ?? loadDocument(dokument)) : undefined,
     ]);
     if (schema.status === 404) return undefined;
     if (!schema.ok || !dms.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
+    if (dokument && !document) throw redirect({ to: "/fertig/$documentId", params: { documentId: dokument } });
     const dmsStatus = await dms.json();
     const prefill =
       dmsObjectId && dmsStatus.enabled
@@ -112,6 +115,7 @@ const formularRoute = createRoute({
     return {
       schema: (await schema.json()) as RJSFSchema,
       example: example.ok ? ((await example.json()) as unknown) : undefined,
+      documentPayload: document?.templateId === templateId ? document.payload : undefined,
       dms: dmsStatus,
       prefill: prefill?.ok ? await prefill.json() : undefined,
       prefillFailed: Boolean(dmsObjectId && dmsStatus.enabled && !prefill?.ok),
@@ -123,6 +127,7 @@ const formularRoute = createRoute({
 const fertigRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "fertig/$documentId",
+  gcTime: 0,
   // INVARIANT: only DMS results come from the tab; generated PDFs are re-checked against session and owner on every visit
   loader: ({ params: { documentId } }) => {
     const document = findDocument(documentId);
