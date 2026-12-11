@@ -3,16 +3,30 @@ import Form from "@rjsf/core";
 import { createSchemaUtils, toErrorSchema, type RJSFSchema, type RJSFValidationError } from "@rjsf/utils";
 import { Link, useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { cn } from "cn";
-import { Check, ChevronLeft, ChevronRight, CircleAlert, FileInput, FileText, FolderInput } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  FileInput,
+  FileText,
+  FolderInput,
+  FolderOpen,
+  LogIn,
+  RefreshCw,
+} from "lucide-react";
+import { use, useEffect, useMemo, useRef, useState } from "react";
 import { defaultFormStateBehavior, fieldId, templates, transformErrors, validator, widgets } from "@/components/rjsf";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
-import { api } from "@/lib/api";
+import { api, me } from "@/lib/api";
 import { findDocument, saveDocument } from "@/lib/documents";
+import { clientUrl, type DvelopForm, objectParam, repos } from "@/lib/dvelop";
 import { isRecord } from "@/lib/migrate";
 import { renderPreview, withRequiredExamples } from "@/lib/preview";
 
@@ -30,6 +44,18 @@ function fieldIdOf(error: RJSFValidationError): string {
 
 function missingText(count: number): string {
   return `${count} ${count === 1 ? "Angabe fehlt" : "Angaben fehlen"}`;
+}
+
+function withOptions(schema: RJSFSchema, options: Record<string, string[]>): RJSFSchema {
+  const copy = structuredClone(schema);
+  for (const [path, values] of Object.entries(options)) {
+    const property = path.split(".").reduce<RJSFSchema | undefined>((node, key) => {
+      const child = node?.properties?.[key];
+      return isRecord(child) ? child : undefined;
+    }, copy);
+    if (property?.type === "string" && !property.enum && !property.oneOf) property.enum = values;
+  }
+  return copy;
 }
 
 function focusField(id: string) {
@@ -106,6 +132,7 @@ function TemplateForm({
   dms,
   prefill,
   prefillFailed,
+  dvelop,
 }: {
   templateId: string;
   schema: RJSFSchema;
@@ -113,6 +140,7 @@ function TemplateForm({
   dms: { adapter?: string };
   prefill?: { context: { objectId: string }; payload: FormData };
   prefillFailed?: boolean;
+  dvelop?: DvelopForm;
 }) {
   const search = useSearch({ from: "/app/vorlagen/$templateId" });
   const navigate = useNavigate({ from: "/vorlagen/$templateId" });
@@ -126,10 +154,15 @@ function TemplateForm({
     [schema],
   );
   const title = schema.title ?? templateId;
+  const dvelopForm = dvelop?.kind === "ready" ? dvelop : undefined;
+  const formSchema = useMemo(
+    () => (dvelopForm ? withOptions(schema, dvelopForm.options) : schema),
+    [schema, dvelopForm],
+  );
   const [formData, setFormData] = useState<FormData>(() => {
     const defaults = schemaUtils.getDefaultFormState(
       schema,
-      findDocument(search.dokument)?.payload ?? prefill?.payload ?? {},
+      findDocument(search.dokument)?.payload ?? prefill?.payload ?? dvelopForm?.payload ?? {},
     );
     return defaults && !Array.isArray(defaults) ? defaults : {};
   });
@@ -141,7 +174,13 @@ function TemplateForm({
   const pendingFocus = useRef<string | undefined>(undefined);
   // WHY: a retry under the same render id lets the DMS uniqueTag prevent a duplicate
   const retryRenderId = useRef<string | undefined>(undefined);
+  const [dmsErrors, setDmsErrors] = useState<RJSFValidationError[]>([]);
+  const [alterationText, setAlterationText] = useState("");
+  const [dvelopState, setDvelopState] = useState<"expired" | "conflict">();
   const { adapter } = dms;
+  const canStore = use(me)?.role !== "reader";
+  const isVersion = Boolean(search.version);
+  const dvelopMode = isVersion ? "edit" : "create";
 
   useEffect(() => {
     if (!prefillFailed) return;
@@ -163,8 +202,11 @@ function TemplateForm({
   if (!current) throw new Error(`Template ${templateId} has no steps`);
   const next = steps[stepIndex + 1];
 
-  const { errors } = validator.validateFormData(formData, schema, undefined, transformErrors);
-  const shown = errors.filter((error) => revealAll || visited.has(stepOf(error)) || touched.has(fieldIdOf(error)));
+  const { errors } = validator.validateFormData(formData, formSchema, undefined, transformErrors);
+  const shown = [
+    ...errors.filter((error) => revealAll || visited.has(stepOf(error)) || touched.has(fieldIdOf(error))),
+    ...dmsErrors,
+  ];
   const missingIn = (key: string) => errors.filter((error) => stepOf(error) === key).length;
   const complete = errors.length === 0;
 
@@ -238,10 +280,79 @@ function TemplateForm({
     }
   }
 
+  async function storeInDvelop(form: NonNullable<typeof dvelopForm>) {
+    setStoring(true);
+    try {
+      const response = await repos.documents.$post({
+        param: objectParam(form.context.repoId),
+        json: {
+          contextDocId: form.context.objectId,
+          bindingId: form.binding.bindingId,
+          mode: isVersion ? "version" : "new",
+          payload: formData,
+          fileName: `${templateId}.pdf`,
+          expectedVersion: search.version,
+          alterationText: alterationText.trim() || undefined,
+          renderId: retryRenderId.current,
+        },
+      });
+      if (response.status === 401 || response.status === 409) {
+        setStoring(false);
+        setDvelopState(response.status === 401 ? "expired" : "conflict");
+        return;
+      }
+      if (response.status === 422) {
+        const { details } = await response.json();
+        const fieldErrors = details.flatMap(({ property, message = "" }) =>
+          property ? [{ property, message, stack: `${property} ${message}`, name: "dms" }] : [],
+        );
+        setDmsErrors(fieldErrors);
+        const first = fieldErrors[0];
+        if (first) {
+          pendingFocus.current = fieldIdOf(first);
+          goToStep(steps.findIndex((step) => step.key === stepOf(first)));
+        }
+        const other = details.flatMap(({ property, message }) => (property || !message ? [] : [message]));
+        throw new Error(
+          [fieldErrors.length > 0 ? "Prüf die markierten Felder." : "", ...other].filter(Boolean).join(" "),
+        );
+      }
+      if (response.status === 403) throw new Error("Du hast in NeoReport nur Leserechte.");
+      if (!response.ok) {
+        const failure: unknown = await response.json().catch(() => undefined);
+        if (isRecord(failure) && typeof failure.renderId === "string") retryRenderId.current = failure.renderId;
+        throw new Error(`d.velop antwortet mit ${response.status}. Ein neuer Versuch legt kein Duplikat an.`);
+      }
+      const stored = await response.json();
+      const document = saveDocument({
+        templateId,
+        title,
+        fileName: `${templateId}.pdf`,
+        payload: formData,
+        manifest: undefined,
+        dms: { adapter: "dvelop", repoId: form.context.repoId, ...stored },
+      });
+      await navigate({ to: "/fertig/$documentId", params: { documentId: document.id } });
+    } catch (error) {
+      setStoring(false);
+      toast.add({
+        type: "error",
+        title: "Das PDF konnte nicht in d.velop abgelegt werden.",
+        description: error instanceof Error ? error.message : "Versuch es gleich noch einmal.",
+      });
+    }
+  }
+
   const busy = generating || storing;
   const actions = (
     <>
-      {adapter ? (
+      {dvelopForm && canStore && !dvelopState ? (
+        <Button variant="outline" size="lg" disabled={!complete || busy} onClick={() => storeInDvelop(dvelopForm)}>
+          {storing ? <Spinner data-icon="inline-start" /> : <FolderInput data-icon="inline-start" />}
+          {storing ? "Wird in d.velop abgelegt…" : isVersion ? "Als neue Version ablegen" : "In d.velop ablegen"}
+        </Button>
+      ) : null}
+      {adapter && adapter !== "dvelop" && canStore ? (
         <Button variant="outline" size="lg" disabled={!complete || busy} onClick={() => store(adapter)}>
           {storing ? <Spinner data-icon="inline-start" /> : <FolderInput data-icon="inline-start" />}
           {storing ? "Wird im DMS abgelegt…" : "Im DMS ablegen"}
@@ -275,6 +386,18 @@ function TemplateForm({
           {actions}
         </div>
       </div>
+
+      {dvelop && search.repoId && search.docId ? (
+        <DvelopBanner
+          form={dvelop}
+          state={dvelopState}
+          isVersion={isVersion}
+          relogin={clientUrl(search.repoId, search.docId, dvelopMode)}
+          reload={{ repoId: search.repoId, docId: search.docId }}
+          alterationText={alterationText}
+          onAlterationText={setAlterationText}
+        />
+      ) : null}
 
       {prefill ? (
         <Alert>
@@ -330,7 +453,7 @@ function TemplateForm({
 
           <Form
             tagName="div"
-            schema={schema}
+            schema={formSchema}
             uiSchema={uiSchema}
             formData={formData}
             experimental_defaultFormStateBehavior={defaultFormStateBehavior}
@@ -342,6 +465,7 @@ function TemplateForm({
             showErrorList={false}
             onChange={(event) => {
               retryRenderId.current = undefined;
+              setDmsErrors([]);
               setFormData(event.formData ?? {});
             }}
             onBlur={(id) => {
@@ -351,9 +475,11 @@ function TemplateForm({
 
           {next ? null : (
             <p className="text-sm text-muted-foreground">
-              {adapter
-                ? "Du lädst das PDF nach dem Erzeugen herunter oder legst es direkt im DMS ab."
-                : "Nach dem Erzeugen lädst du das PDF herunter."}{" "}
+              {dvelopForm
+                ? "Du lädst das PDF nach dem Erzeugen herunter oder legst es direkt in d.velop ab."
+                : adapter && adapter !== "dvelop"
+                  ? "Du lädst das PDF nach dem Erzeugen herunter oder legst es direkt im DMS ab."
+                  : "Nach dem Erzeugen lädst du das PDF herunter."}{" "}
               Deine Eingaben stecken im PDF, du kannst es später weiterbearbeiten.
             </p>
           )}
@@ -381,6 +507,113 @@ function TemplateForm({
         <Preview templateId={templateId} title={title} schema={schema} example={example} formData={formData} />
       </div>
     </main>
+  );
+}
+
+function DvelopBanner({
+  form,
+  state,
+  isVersion,
+  relogin,
+  reload,
+  alterationText,
+  onAlterationText,
+}: {
+  form: DvelopForm;
+  state: "expired" | "conflict" | undefined;
+  isVersion: boolean;
+  relogin: string;
+  reload: { repoId: string; docId: string };
+  alterationText: string;
+  onAlterationText: (text: string) => void;
+}) {
+  if (form.kind === "expired" || state === "expired") {
+    return (
+      <Alert variant="destructive">
+        <LogIn />
+        <AlertTitle>d.velop-Sitzung abgelaufen</AlertTitle>
+        <AlertDescription>
+          <p>Melde dich in d.velop neu an und starte das Dokument noch einmal aus dem Objekt.</p>
+          <a href={relogin} className={buttonVariants({ variant: "outline", size: "sm", className: "mt-2" })}>
+            Neu anmelden
+          </a>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  if (form.kind === "failed") {
+    return (
+      <Alert variant="destructive">
+        <CircleAlert />
+        <AlertTitle>{form.title}</AlertTitle>
+        <AlertDescription>{form.description}</AlertDescription>
+      </Alert>
+    );
+  }
+  if (state === "conflict") {
+    return (
+      <Alert variant="destructive">
+        <RefreshCw />
+        <AlertTitle>Das Dokument wurde inzwischen geändert</AlertTitle>
+        <AlertDescription>
+          <p>
+            In d.velop gibt es eine neuere Version als die, die du bearbeitest. Lade die aktuelle Fassung und übertrage
+            deine Änderungen dort.
+          </p>
+          <Link
+            to="/dms/dvelop"
+            search={{ ...reload, mode: "edit" }}
+            className={buttonVariants({ variant: "outline", size: "sm", className: "mt-2" })}
+          >
+            Aktuelle Fassung laden
+          </Link>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  const { context, binding, missing } = form;
+  return (
+    <div className="flex flex-col gap-4">
+      <Alert>
+        <FolderOpen />
+        <AlertTitle>
+          {isVersion
+            ? `Neue Version von Dokument ${context.objectId}`
+            : `Ablage in d.velop als ${binding.targetCategory.name}`}
+        </AlertTitle>
+        <AlertDescription>
+          <p>
+            Gestartet aus {context.category.name} <span className="font-mono">{context.objectId}</span>.{" "}
+            {isVersion
+              ? "Geänderte Angaben übernimmt d.velop in die Eigenschaften des Dokuments."
+              : context.isFolder
+                ? "NeoReport legt das PDF in dieser Akte ab und übernimmt die Angaben als Eigenschaften."
+                : "NeoReport legt das PDF als eigenes Dokument ab und übernimmt die Angaben als Eigenschaften."}
+          </p>
+          {missing.length > 0 ? (
+            <ul className="mt-2 list-disc pl-5">
+              {missing.map((entry) => (
+                <li key={entry.label}>
+                  {entry.label}: {entry.message}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </AlertDescription>
+      </Alert>
+      {isVersion ? (
+        <Field className="max-w-xl">
+          <FieldLabel htmlFor="aenderungsgrund">Änderungsgrund</FieldLabel>
+          <Input
+            id="aenderungsgrund"
+            maxLength={255}
+            value={alterationText}
+            onChange={(event) => onAlterationText(event.target.value)}
+          />
+          <FieldDescription>Steht in d.velop im Versionsverlauf. Optional.</FieldDescription>
+        </Field>
+      ) : null}
+    </div>
   );
 }
 
