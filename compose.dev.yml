@@ -29,5 +29,41 @@ services:
       timeout: 2s
       retries: 20
 
+  redis:
+    image: redis:8.12.2-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 2s
+      retries: 20
+
+  paperless:
+    image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1
+    environment:
+      PAPERLESS_REDIS: redis://redis:6379
+      PAPERLESS_SECRET_KEY: neoreport-dev-only
+      PAPERLESS_ADMIN_USER: neoreport
+      PAPERLESS_ADMIN_PASSWORD: neoreport
+      # WHY: every E2E run fetches the API token, the default allows 5 per minute
+      PAPERLESS_TOKEN_THROTTLE_RATE: 1000/min
+      # WHY: OCR archive copies are PDF/A-2b and drop the embedded payload.json
+      PAPERLESS_OCR_MODE: "off"
+      PAPERLESS_ARCHIVE_FILE_GENERATION: never
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - paperless-dev:/usr/src/paperless/data
+      - paperless-media-dev:/usr/src/paperless/media
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "-o", "/dev/null", "http://localhost:8000/api/"]
+      interval: 2s
+      timeout: 2s
+      retries: 90
+
 volumes:
   postgres-dev:
+  paperless-dev:
+  paperless-media-dev:

@@ -1,17 +1,27 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
+import { createPaperlessAdapter } from "@neoreport/adapter-paperless";
+import { render as renders, renderStatus, renderTarget } from "@neoreport/shared/db/schema";
+import { DmsConflictError, DmsNotFoundError, extractDmsProperties, prefillFromDms } from "@neoreport/shared/dms";
 import { parseEnv } from "@neoreport/shared/env";
+import { extractEnvelope } from "@neoreport/shared/envelope";
 import { Scalar } from "@scalar/hono-api-reference";
+import { and, eq } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
 import { auth } from "./auth";
+import { database } from "./db";
 import { mcpRoute } from "./mcp";
 import { loadTemplateRepo, render, templateRepo, validatePayload } from "./templates";
 import { verifyWebhook } from "./webhook";
 
 const env = parseEnv(process.env);
 const mcp = mcpRoute(env);
+const dms =
+  env.DMS_ADAPTER === "paperless"
+    ? createPaperlessAdapter({ baseUrl: env.PAPERLESS_URL, token: env.PAPERLESS_TOKEN })
+    : undefined;
 const webDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
 
 const healthRoute = createRoute({
@@ -37,7 +47,27 @@ const meRoute = createRoute({
   },
 });
 
+// WHY: Typst receives the payload as one CLI argument, which Linux caps at 128 KiB
+const payloadLimit = bodyLimit({ maxSize: 100 * 1024 });
 const errorSchema = z.object({ error: z.string() });
+const invalidPayloadSchema = errorSchema.extend({
+  details: z.array(z.object({ property: z.string().optional(), message: z.string().optional() })),
+});
+const dmsFailureSchema = errorSchema.extend({ renderId: z.uuid() });
+const dmsScalar = z.union([z.string(), z.number(), z.boolean()]);
+const dmsContextSchema = z.object({
+  objectId: z.string(),
+  versionId: z.string().optional(),
+  href: z.string().optional(),
+  properties: z.record(z.string(), z.union([dmsScalar, z.array(dmsScalar)])),
+});
+const dmsStoredSchema = z.object({
+  renderId: z.uuid(),
+  objectId: z.string(),
+  versionId: z.string().optional(),
+  href: z.string().optional(),
+});
+const objectParams = z.object({ objectId: z.string() });
 
 const templatesRoute = createRoute({
   method: "get",
@@ -72,8 +102,7 @@ const schemaRoute = createRoute({
 const renderRoute = createRoute({
   method: "post",
   path: "/api/v1/render",
-  // WHY: Typst receives the payload as one CLI argument, which Linux caps at 128 KiB
-  middleware: [bodyLimit({ maxSize: 100 * 1024 })] as const,
+  middleware: [payloadLimit] as const,
   request: {
     body: {
       required: true,
@@ -87,6 +116,7 @@ const renderRoute = createRoute({
   responses: {
     200: {
       description: "PDF/A-3b with payload.json, schema.json and manifest.json attached",
+      headers: z.object({ "X-Render-Id": z.uuid().openapi({ description: "See /api/v1/renders/{renderId}" }) }),
       content: { "application/pdf": { schema: z.string().openapi({ format: "binary" }) } },
     },
     401: { description: "No session" },
@@ -94,13 +124,166 @@ const renderRoute = createRoute({
     413: { description: "Request body larger than 100 KiB" },
     422: {
       description: "Payload does not match the template schema",
+      content: { "application/json": { schema: invalidPayloadSchema } },
+    },
+  },
+});
+
+const renderStatusRoute = createRoute({
+  method: "get",
+  path: "/api/v1/renders/{renderId}",
+  request: { params: z.object({ renderId: z.uuid() }) },
+  responses: {
+    200: {
+      description: "Status of a render of the signed-in user",
       content: {
         "application/json": {
-          schema: errorSchema.extend({
-            details: z.array(z.object({ property: z.string().optional(), message: z.string().optional() })),
+          schema: z.object({
+            id: z.uuid(),
+            templateId: z.string(),
+            commitSha: z.string(),
+            fileName: z.string(),
+            target: z.enum(renderTarget.enumValues),
+            status: z.enum(renderStatus.enumValues),
+            error: z.string().nullable(),
+            dms: z.string().nullable(),
+            dmsObjectId: z.string().nullable(),
+            dmsVersionId: z.string().nullable(),
+            createdAt: z.iso.datetime(),
+            updatedAt: z.iso.datetime(),
           }),
         },
       },
+    },
+    401: { description: "No session" },
+    404: { description: "Unknown render", content: { "application/json": { schema: errorSchema } } },
+  },
+});
+
+const dmsStatusRoute = createRoute({
+  method: "get",
+  path: "/api/v1/dms/status",
+  responses: {
+    200: {
+      description: "Configured DMS adapter",
+      content: {
+        "application/json": { schema: z.object({ enabled: z.boolean(), adapter: z.string().optional() }) },
+      },
+    },
+    401: { description: "No session" },
+  },
+});
+
+const dmsPrefillRoute = createRoute({
+  method: "get",
+  path: "/api/v1/dms/objects/{objectId}/prefill",
+  request: {
+    params: objectParams,
+    query: z.object({ templateId: z.string(), repositoryId: z.string().optional() }),
+  },
+  responses: {
+    200: {
+      description: "DMS properties of the object and the form payload mapped from them via x-dms-property",
+      content: {
+        "application/json": {
+          schema: z.object({ context: dmsContextSchema, payload: z.record(z.string(), z.unknown()) }),
+        },
+      },
+    },
+    401: { description: "No session" },
+    404: {
+      description: "No DMS configured, unknown template or unknown DMS object",
+      content: { "application/json": { schema: errorSchema } },
+    },
+    502: { description: "DMS request failed", content: { "application/json": { schema: errorSchema } } },
+  },
+});
+
+const dmsEnvelopeRoute = createRoute({
+  method: "get",
+  path: "/api/v1/dms/objects/{objectId}/envelope",
+  request: {
+    params: objectParams,
+    query: z.object({ repositoryId: z.string().optional(), versionId: z.string().optional() }),
+  },
+  responses: {
+    200: {
+      description: "Envelope embedded in the PDF/A-3b stored in the DMS",
+      content: {
+        "application/json": {
+          schema: z.object({
+            templateId: z.string(),
+            payload: z.record(z.string(), z.unknown()),
+            schema: z.record(z.string(), z.unknown()),
+            manifest: z.record(z.string(), z.unknown()),
+            versionId: z.string().optional(),
+          }),
+        },
+      },
+    },
+    401: { description: "No session" },
+    404: {
+      description: "No DMS configured or unknown DMS object",
+      content: { "application/json": { schema: errorSchema } },
+    },
+    422: { description: "PDF without NeoReport envelope", content: { "application/json": { schema: errorSchema } } },
+    502: { description: "DMS request failed", content: { "application/json": { schema: errorSchema } } },
+  },
+});
+
+const dmsStoreRoute = createRoute({
+  method: "post",
+  path: "/api/v1/dms/store",
+  middleware: [payloadLimit] as const,
+  request: {
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: z.object({
+            templateId: z.string(),
+            payload: z.record(z.string(), z.unknown()),
+            fileName: z
+              .string()
+              .regex(/^[^/\\]+$/)
+              .optional(),
+            target: z.enum(["create", "version"]).default("create"),
+            repositoryId: z.string().optional(),
+            parentId: z.string().optional(),
+            objectId: z.string().optional(),
+            expectedVersion: z.string().optional(),
+            bindingId: z.string().optional(),
+            renderId: z.uuid().optional().openapi({
+              description: "Retry of an earlier render; returns the DMS object stored under its uniqueTag, if any",
+            }),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Retried render was already stored in the DMS",
+      content: { "application/json": { schema: dmsStoredSchema } },
+    },
+    201: { description: "PDF/A-3b stored in the DMS", content: { "application/json": { schema: dmsStoredSchema } } },
+    401: { description: "No session" },
+    404: {
+      description: "No DMS configured, unknown template or unknown render",
+      content: { "application/json": { schema: errorSchema } },
+    },
+    409: {
+      description: "DMS version changed since expectedVersion; retry with renderId",
+      content: { "application/json": { schema: dmsFailureSchema } },
+    },
+    413: { description: "Request body larger than 100 KiB" },
+    422: {
+      description: "Payload does not match the template schema",
+      content: { "application/json": { schema: invalidPayloadSchema } },
+    },
+    502: {
+      description: "Rendering or DMS request failed; retry with renderId",
+      content: { "application/json": { schema: dmsFailureSchema } },
     },
   },
 });
@@ -137,6 +320,14 @@ const webhookRoute = createRoute({
     },
   },
 });
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 export const app = new OpenAPIHono<{ Variables: { user: typeof auth.$Infer.Session.user } }>();
 
@@ -190,11 +381,153 @@ const routes = app
     if (!template) return c.json({ error: "Unknown template" }, 404);
     const details = validatePayload(template, payload);
     if (details.length > 0) return c.json({ error: "Invalid payload", details }, 422);
-    const pdf = await render(repo, template, payload);
-    return c.body(pdf, 200, {
-      "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="${templateId}.pdf"`,
-    });
+    const fileName = `${templateId}.pdf`;
+    const [row] = await database
+      .insert(renders)
+      .values({ userId: c.get("user").id, templateId, commitSha: repo.commitSha, fileName, target: "download" })
+      .returning({ id: renders.id });
+    if (!row) throw new Error("Render row was not created");
+    const finish = (values: Partial<typeof renders.$inferInsert>) =>
+      database.update(renders).set(values).where(eq(renders.id, row.id));
+    try {
+      const pdf = await render(repo, template, payload);
+      await finish({ status: "succeeded" });
+      return c.body(pdf, 200, {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="${fileName}"`,
+        "X-Render-Id": row.id,
+      });
+    } catch (error) {
+      await finish({ status: "failed", error: errorMessage(error) });
+      throw error;
+    }
+  })
+  .openapi(renderStatusRoute, async (c) => {
+    const [row] = await database
+      .select({
+        id: renders.id,
+        templateId: renders.templateId,
+        commitSha: renders.commitSha,
+        fileName: renders.fileName,
+        target: renders.target,
+        status: renders.status,
+        error: renders.error,
+        dms: renders.dms,
+        dmsObjectId: renders.dmsObjectId,
+        dmsVersionId: renders.dmsVersionId,
+        createdAt: renders.createdAt,
+        updatedAt: renders.updatedAt,
+      })
+      .from(renders)
+      .where(and(eq(renders.id, c.req.valid("param").renderId), eq(renders.userId, c.get("user").id)));
+    if (!row) return c.json({ error: "Unknown render" }, 404);
+    return c.json({ ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() }, 200);
+  })
+  .openapi(dmsStatusRoute, (c) => c.json(dms ? { enabled: true, adapter: dms.name } : { enabled: false }, 200))
+  .openapi(dmsPrefillRoute, async (c) => {
+    if (!dms) return c.json({ error: "No DMS configured" }, 404);
+    const { templateId, repositoryId } = c.req.valid("query");
+    const template = templateRepo().templates.get(templateId);
+    if (!template) return c.json({ error: "Unknown template" }, 404);
+    try {
+      const context = await dms.getContext(c.req.raw.headers, c.req.valid("param").objectId, repositoryId);
+      return c.json({ context, payload: prefillFromDms(template.schema, context.properties) }, 200);
+    } catch (error) {
+      return c.json({ error: errorMessage(error) }, error instanceof DmsNotFoundError ? 404 : 502);
+    }
+  })
+  .openapi(dmsEnvelopeRoute, async (c) => {
+    if (!dms) return c.json({ error: "No DMS configured" }, 404);
+    const { repositoryId, versionId } = c.req.valid("query");
+    let pdf: ArrayBuffer;
+    try {
+      pdf = await dms.getDocumentPdf(c.req.raw.headers, c.req.valid("param").objectId, { repositoryId, versionId });
+    } catch (error) {
+      return c.json({ error: errorMessage(error) }, error instanceof DmsNotFoundError ? 404 : 502);
+    }
+    const envelope = await extractEnvelope(pdf).catch(() => undefined);
+    const manifest = envelope?.manifest;
+    if (
+      !isRecord(envelope?.payload) ||
+      !isRecord(envelope.schema) ||
+      !isRecord(manifest) ||
+      typeof manifest.templateId !== "string"
+    ) {
+      return c.json({ error: "The PDF has no NeoReport envelope" }, 422);
+    }
+    const { payload, schema } = envelope;
+    return c.json({ templateId: manifest.templateId, payload, schema, manifest, versionId }, 200);
+  })
+  .openapi(dmsStoreRoute, async (c) => {
+    if (!dms) return c.json({ error: "No DMS configured" }, 404);
+    const { templateId, payload, renderId, fileName = `${templateId}.pdf`, ...request } = c.req.valid("json");
+    const { target, repositoryId, parentId, objectId, bindingId } = request;
+    const repo = templateRepo();
+    const template = repo.templates.get(templateId);
+    if (!template) return c.json({ error: "Unknown template" }, 404);
+    const details = validatePayload(template, payload);
+    if (details.length > 0) return c.json({ error: "Invalid payload", details }, 422);
+    const userId = c.get("user").id;
+    const headers = c.req.raw.headers;
+
+    const [row] = renderId
+      ? await database
+          .select({ id: renders.id })
+          .from(renders)
+          .where(
+            and(
+              eq(renders.id, renderId),
+              eq(renders.userId, userId),
+              eq(renders.templateId, templateId),
+              eq(renders.dms, dms.name),
+            ),
+          )
+      : await database
+          .insert(renders)
+          .values({
+            userId,
+            templateId,
+            commitSha: repo.commitSha,
+            fileName,
+            target,
+            dms: dms.name,
+            bindingId,
+            dmsRepositoryId: repositoryId,
+            dmsParentId: parentId,
+            dmsObjectId: objectId,
+          })
+          .returning({ id: renders.id });
+    if (!row) return c.json({ error: "Unknown render" }, 404);
+    const finish = (values: Partial<typeof renders.$inferInsert>) =>
+      database.update(renders).set(values).where(eq(renders.id, row.id));
+
+    if (renderId) {
+      try {
+        const stored = await dms.findByUniqueTag(headers, row.id, repositoryId);
+        if (stored) {
+          await finish({
+            status: "succeeded",
+            error: null,
+            dmsObjectId: stored.objectId,
+            dmsVersionId: stored.versionId,
+          });
+          return c.json({ renderId: row.id, ...stored }, 200);
+        }
+      } catch (error) {
+        return c.json({ error: errorMessage(error), renderId: row.id }, 502);
+      }
+    }
+
+    try {
+      const pdf = await render(repo, template, payload);
+      const properties = extractDmsProperties(template.schema, payload);
+      const stored = await dms.store(headers, { ...request, renderId: row.id, fileName, pdf, properties });
+      await finish({ status: "succeeded", error: null, dmsObjectId: stored.objectId, dmsVersionId: stored.versionId });
+      return c.json({ renderId: row.id, ...stored }, 201);
+    } catch (error) {
+      await finish({ status: "failed", error: errorMessage(error) });
+      return c.json({ error: errorMessage(error), renderId: row.id }, error instanceof DmsConflictError ? 409 : 502);
+    }
   });
 
 // WHY: OpenAPI path parameters cannot span slashes, so the raw file route stays undocumented

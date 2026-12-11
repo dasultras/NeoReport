@@ -16,6 +16,11 @@ describe("HTTP API", () => {
     ["POST", "/api/v1/render"],
     ["GET", "/api/v1/fonts"],
     ["GET", "/api/v1/repo/templates/rechnung/main.typ"],
+    ["GET", "/api/v1/renders/6f9c2f4e-8a51-4c1e-9d1e-3c2b8f0a7d11"],
+    ["GET", "/api/v1/dms/status"],
+    ["GET", "/api/v1/dms/objects/42/prefill?templateId=rechnung"],
+    ["GET", "/api/v1/dms/objects/42/envelope"],
+    ["POST", "/api/v1/dms/store"],
   ])("%s %s requires a session", async (method, path) => {
     expect((await app.request(path, { method })).status).toBe(401);
   });
@@ -32,6 +37,11 @@ describe("HTTP API", () => {
         "/api/v1/templates/{templateId}/schema": expect.any(Object),
         "/api/v1/render": expect.any(Object),
         "/api/v1/fonts": expect.any(Object),
+        "/api/v1/renders/{renderId}": expect.any(Object),
+        "/api/v1/dms/status": expect.any(Object),
+        "/api/v1/dms/objects/{objectId}/prefill": expect.any(Object),
+        "/api/v1/dms/objects/{objectId}/envelope": expect.any(Object),
+        "/api/v1/dms/store": expect.any(Object),
         "/api/webhooks/git": expect.any(Object),
       },
     });

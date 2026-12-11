@@ -2,6 +2,11 @@ import { z } from "zod";
 
 const httpUrlSchema = z.url({ protocol: /^https?$/ });
 
+const dmsSchema = z.union([
+  z.object({ DMS_ADAPTER: z.undefined().optional() }),
+  z.object({ DMS_ADAPTER: z.literal("paperless"), PAPERLESS_URL: httpUrlSchema, PAPERLESS_TOKEN: z.string().min(1) }),
+]);
+
 const envSchema = z
   .object({
     HOST: z.string().min(1).default("127.0.0.1"),
@@ -22,6 +27,7 @@ const envSchema = z
     GIT_WEBHOOK_SECRET: z.string().min(16).optional(),
     GIT_MCP_PUSH_URL: z.string().min(1).optional(),
   })
+  .and(dmsSchema)
   .transform((env) => ({
     ...env,
     OIDC_DISCOVERY_URL:
