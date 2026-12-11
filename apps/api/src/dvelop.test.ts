@@ -89,6 +89,10 @@ function store(token: string, body: Record<string, unknown>) {
   });
 }
 
+function registerContextActions(repoId: string) {
+  return call(fakeSessions.admin, `/api/v1/admin/dvelop/${repoId}/extensions`, { body: {} });
+}
+
 beforeAll(async () => {
   expect((await database.$client.query<{ name: string }>("SELECT current_database() AS name")).rows[0]?.name).toBe(
     databaseName,
@@ -268,14 +272,16 @@ describe("roles", () => {
   test("only admins run the installation test and register the context actions", async () => {
     const installation = `/api/v1/admin/dvelop/${fakeRepoId}/installation-test`;
     const extensions = `/api/v1/admin/dvelop/${fakeRepoId}/extensions`;
+    const createId = `neoreport.${fakeRepoId}.create`;
+    const editId = `neoreport.${fakeRepoId}.edit`;
 
     expect((await call(fakeSessions.writer, installation)).status).toBe(403);
     expect((await call(fakeSessions.reader, extensions, { body: {} })).status).toBe(403);
 
-    const registered = await call(fakeSessions.admin, extensions, { body: {} });
+    const registered = await registerContextActions(fakeRepoId);
     expect(registered.status).toBe(200);
-    expect(await registered.json()).toEqual({ extensions: ["neoreport.create", "neoreport.edit"] });
-    expect(fake.state.extensions.get("neoreport.create")).toMatchObject({
+    expect(await registered.json()).toEqual({ extensions: [createId, editId] });
+    expect(fake.state.extensions.get(createId)).toMatchObject({
       context: "DmsObjectDetailsContextAction",
       uriTemplate:
         "/neoreport/api/v1/dms/dvelop/client?repoId={repository.id}&docId={dmsobject.property_document_id}&mode=create",
@@ -284,7 +290,7 @@ describe("roles", () => {
         { propertyId: "dmsobject.property_category", operator: "or", values: ["AKTE", "RECH"] },
       ],
     });
-    expect(fake.state.extensions.get("neoreport.edit")?.activationConditions).toContainEqual({
+    expect(fake.state.extensions.get(editId)?.activationConditions).toContainEqual({
       propertyId: "dmsobject.type",
       operator: "or",
       values: ["Document"],
@@ -296,7 +302,7 @@ describe("roles", () => {
       repository: { id: fakeRepoId, name: "Kundenarchiv" },
       sourceId: `/dms/r/${fakeRepoId}/source`,
       categories: 3,
-      extensions: ["neoreport.create", "neoreport.edit"],
+      extensions: null,
       bindings: [
         { bindingId: "rechnung-ausgang", templateId: "rechnung", problems: [], unmapped: [] },
         {
@@ -307,6 +313,36 @@ describe("roles", () => {
         },
       ],
     });
+  });
+
+  test("replaces repository-scoped context actions and reports a failed deletion", async () => {
+    const otherRepo = "de4e4dc6-37f7-412a-b617-2fc76d9b0568";
+    fake.state.repositoryIds.add(otherRepo);
+    expect((await registerContextActions(fakeRepoId)).status).toBe(200);
+    expect((await registerContextActions(otherRepo)).status).toBe(200);
+    const otherCreate = `neoreport.${otherRepo}.create`;
+    const otherAction = fake.state.extensions.get(otherCreate);
+    expect(otherAction?.activationConditions).toContainEqual({
+      propertyId: "repository.id",
+      operator: "or",
+      values: [otherRepo],
+    });
+
+    fake.state.failExtensionDelete = true;
+    try {
+      const failed = await registerContextActions(fakeRepoId);
+      expect(failed.status).toBe(502);
+      expect(await read(failed)).toMatchObject({ error: expect.stringContaining("failed with 403") });
+    } finally {
+      fake.state.failExtensionDelete = false;
+    }
+
+    const createId = `neoreport.${fakeRepoId}.create`;
+    fake.state.extensions.delete(createId);
+    expect((await registerContextActions(fakeRepoId)).status).toBe(200);
+    expect(fake.state.extensions.get(createId)?.id).toBe(createId);
+    expect(fake.state.extensions.get(otherCreate)).toBe(otherAction);
+    expect(fake.state.extensions.size).toBe(4);
   });
 });
 

@@ -17,7 +17,7 @@ import {
   matchesEdit,
   writeProperties,
 } from "@neoreport/adapter-dvelop";
-import { account, render as renders, user as users } from "@neoreport/shared/db/schema";
+import { account, dvelopExtension, render as renders, user as users } from "@neoreport/shared/db/schema";
 import {
   DmsConflictError,
   DmsNotFoundError,
@@ -499,7 +499,10 @@ const installationRoute = createRoute({
             repository: z.object({ id: z.string(), name: z.string().optional() }),
             sourceId: z.string(),
             categories: z.number(),
-            extensions: z.array(z.string()).nullable(),
+            extensions: z
+              .array(z.string())
+              .nullable()
+              .openapi({ description: "Null when DMSApp provides an HTML list" }),
             bindings: z.array(
               z.object({
                 bindingId: z.string(),
@@ -1006,19 +1009,17 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
     }
   })
   .openapi(extensionsRoute, async (c) => {
-    const { adapter, appPath } = configured();
+    const { adapter, appPath, origin } = configured();
     const { repoId } = c.req.valid("param");
+    const headers = c.get("dvelopHeaders");
     try {
-      const [categories, all] = await Promise.all([
-        adapter.objectDefinitions(c.get("dvelopHeaders"), repoId),
-        bindings(),
-      ]);
+      const [categories, all] = await Promise.all([adapter.objectDefinitions(headers, repoId), bindings()]);
       const ids = (refs: string[]) => [...new Set(refs.flatMap((ref) => findCategory(categories, ref)?.id ?? []))];
       const entry = `${appPath}${clientPath}?repoId={repository.id}&docId={dmsobject.property_document_id}`;
       const repository = { propertyId: "repository.id", operator: "or", values: [repoId] };
       const extensions = [
         {
-          id: "neoreport.create",
+          id: `neoreport.${repoId}.create`,
           context: "DmsObjectDetailsContextAction",
           uriTemplate: `${entry}&mode=create`,
           captions: [
@@ -1035,7 +1036,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
           ],
         },
         {
-          id: "neoreport.edit",
+          id: `neoreport.${repoId}.edit`,
           context: "DmsObjectDetailsContextAction",
           uriTemplate: `${entry}&mode=edit`,
           captions: [
@@ -1053,7 +1054,22 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
           ],
         },
       ];
-      await adapter.registerExtensions(c.get("dvelopHeaders"), extensions);
+      for (const extension of extensions) {
+        // oxlint-disable-next-line no-await-in-loop -- WHY: commit each DMS receipt before attempting the next action
+        await database.transaction(async (tx) => {
+          // WHY: concurrent replacements must agree on the current DMS-issued Location
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`${origin}:${extension.id}`}, 0))`);
+          const [previous] = await tx
+            .select({ location: dvelopExtension.location })
+            .from(dvelopExtension)
+            .where(and(eq(dvelopExtension.origin, origin), eq(dvelopExtension.id, extension.id)));
+          const location = await adapter.registerExtension(headers, extension, previous?.location);
+          await tx
+            .insert(dvelopExtension)
+            .values({ origin, id: extension.id, location })
+            .onConflictDoUpdate({ target: [dvelopExtension.origin, dvelopExtension.id], set: { location } });
+        });
+      }
       return c.json({ extensions: extensions.map(({ id }) => id) }, 200);
     } catch (error) {
       return failure(c, error);

@@ -116,6 +116,8 @@ const dossier = 1;
 const alreadyLinked = 71;
 const noValueList = 254;
 const folderMimeType = "application/vnd.dvelop.folder";
+const extensionsPath = "/dms/extensions";
+const writeTimeoutMs = 30_000;
 
 export function isLocalPath(value: string): boolean {
   return /^\/(?![/\\])/.test(value) && new URL(value, "http://local.invalid").origin === "http://local.invalid";
@@ -279,6 +281,14 @@ export function createDvelopAdapter({
     return path;
   }
 
+  function trustedExtensionUrl(location: string): URL {
+    const url = new URL(trustedPath(location, `${extensionsPath}/`), origin);
+    if (!/^[\w.-]+$/.test(url.pathname.slice(extensionsPath.length + 1))) {
+      throw new Error("Untrusted DMS extension Location");
+    }
+    return url;
+  }
+
   async function request(headers: Headers, path: string, init: RequestInit = {}): Promise<Response> {
     const token = sessionToken(headers);
     if (!token) throw new DmsSessionExpiredError(loginUrl());
@@ -315,7 +325,7 @@ export function createDvelopAdapter({
   async function write(headers: Headers, method: "POST" | "PUT", path: string, body: unknown) {
     let response: Response;
     try {
-      response = await send(headers, method, path, body, "application/hal+json", AbortSignal.timeout(30_000));
+      response = await send(headers, method, path, body, "application/hal+json", AbortSignal.timeout(writeTimeoutMs));
     } catch (error) {
       if (error instanceof DmsSessionExpiredError || error instanceof DmsNotFoundError) throw error;
       throw new DvelopWriteUncertainError(error);
@@ -597,24 +607,33 @@ export function createDvelopAdapter({
       }
     },
 
-    async registerExtensions(headers: Headers, extensions: DvelopExtension[]): Promise<string[]> {
-      const locations: string[] = [];
-      for (const extension of extensions) {
-        // oxlint-disable-next-line no-await-in-loop -- WHY: each action is replaced before the next one is added
-        await request(headers, `/dms/extensions/${encodeURIComponent(extension.id)}`, { method: "DELETE" }).catch(
-          (error: unknown) => {
-            if (!(error instanceof DmsNotFoundError)) throw error;
-          },
-        );
-        // oxlint-disable-next-line no-await-in-loop -- WHY: see above
-        const response = await ok(await send(headers, "POST", "/dms/extensions", extension), "/dms/extensions");
-        locations.push(response.headers.get("Location") ?? "");
+    async registerExtension(headers: Headers, extension: DvelopExtension, previousLocation?: string): Promise<string> {
+      if (previousLocation) {
+        const previous = trustedExtensionUrl(previousLocation);
+        const path = `${previous.pathname}${previous.search}`;
+        try {
+          await ok(
+            await request(headers, path, { method: "DELETE", signal: AbortSignal.timeout(writeTimeoutMs) }),
+            path,
+          );
+        } catch (error) {
+          if (!(error instanceof DmsNotFoundError)) throw error;
+        }
       }
-      return locations;
+      const response = await ok(
+        await send(headers, "POST", extensionsPath, extension, "application/json", AbortSignal.timeout(writeTimeoutMs)),
+        extensionsPath,
+      );
+      const location = response.headers.get("Location");
+      if (!location) throw new Error("d.velop extension registration returned no Location");
+      return trustedExtensionUrl(location).href;
     },
 
     async extensions(headers: Headers): Promise<string[] | undefined> {
-      const response = await ok(await request(headers, "/dms/extensions"), "/dms/extensions");
+      const response = await ok(
+        await request(headers, extensionsPath, { headers: { Accept: "text/html, application/json" } }),
+        extensionsPath,
+      );
       if (!response.headers.get("Content-Type")?.includes("json")) return undefined;
       const { extensions } = z
         .object({ extensions: z.array(z.object({ id: z.string() })) })

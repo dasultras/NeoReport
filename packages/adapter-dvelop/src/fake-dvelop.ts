@@ -11,6 +11,7 @@ type Category = {
 type Version = { id: string; blob?: Uint8Array; alterationText: string; creationDate: string };
 type DmsObject = { id: string; category: string; properties: Record<string, string[]>; versions: Version[] };
 type Extension = { id: string; context: string; uriTemplate: string; [key: string]: unknown };
+const customExtensionPrefix = "dmsapp-custom-";
 
 export const fakeRepoId = "6b4c2f1e-0a7d-4c8e-9b51-2d3e4f5a6b7c";
 export const fakeGroups = { admin: "grp-tm-admins", writer: "grp-tm-users", reader: "grp-tm-readers" };
@@ -154,6 +155,8 @@ function seed() {
     children: new Map<string, Set<string>>([[fakeObjects.folder, new Set()]]),
     uniqueTags: new Map<string, string>(),
     extensions: new Map<string, Extension>(),
+    repositoryIds: new Set([fakeRepoId]),
+    failExtensionDelete: false,
     failLinks: false,
     failWriteAfterSave: false,
     expireVersionRead: false,
@@ -240,24 +243,36 @@ export function createFakeDvelop() {
   async function dms(request: Request, path: string[]): Promise<Response> {
     const method = request.method;
     if (path[0] === "extensions") {
-      if (method === "GET") return json({ extensions: [...state.extensions.values()] });
+      if (method === "GET") {
+        return request.headers.get("Accept")?.includes("text/html")
+          ? new Response("<h1>d.velop Extensions</h1>", { headers: { "Content-Type": "text/html" } })
+          : new Response(null, { status: 406 });
+      }
       if (method === "POST") {
         const extension = (await request.json()) as Extension;
         if (state.extensions.has(extension.id)) return json({ reason: "Extension already exists" }, 409);
         state.extensions.set(extension.id, extension);
-        return new Response(null, { status: 201, headers: { Location: `/dms/extensions/${extension.id}` } });
+        return new Response(null, {
+          status: 201,
+          headers: { Location: `/dms/extensions/${customExtensionPrefix}${extension.id}` },
+        });
       }
-      if (method === "DELETE" && path[1]) {
-        return new Response(null, { status: state.extensions.delete(path[1]) ? 200 : 404 });
+      if (method === "DELETE" && path[1]?.startsWith(customExtensionPrefix)) {
+        if (state.failExtensionDelete) return json({ reason: "Extension cannot be deleted" }, 403);
+        return new Response(null, {
+          status: state.extensions.delete(path[1].slice(customExtensionPrefix.length)) ? 200 : 404,
+        });
       }
     }
     if (path[0] !== "r") return json({ reason: "Not found" }, 404);
-    if (path.length === 1) return json({ repositories: [{ id: fakeRepoId, name: "Kundenarchiv" }] });
-    if (path[1] !== fakeRepoId) return json({ reason: "Unknown repository" }, 404);
-    const [, , resource, id, sub, versionId] = path;
-    const repo = `/dms/r/${fakeRepoId}`;
+    if (path.length === 1) {
+      return json({ repositories: [...state.repositoryIds].map((id) => ({ id, name: "Kundenarchiv" })) });
+    }
+    const [, repoId = "", resource, id, sub, versionId] = path;
+    if (!state.repositoryIds.has(repoId)) return json({ reason: "Unknown repository" }, 404);
+    const repo = `/dms/r/${repoId}`;
 
-    if (resource === undefined) return json({ id: fakeRepoId, name: "Kundenarchiv", available: true });
+    if (resource === undefined) return json({ id: repoId, name: "Kundenarchiv", available: true });
     if (resource === "source") {
       return json({
         id: `${repo}/source`,

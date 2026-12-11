@@ -491,18 +491,27 @@ describe("untrusted input", () => {
 });
 
 describe("context actions", () => {
-  test("registers create and edit actions idempotently", async () => {
-    const headers = session(fakeSessions.admin);
-    const extensions = [
-      { id: "neoreport.create", context: "DmsObjectDetailsContextAction", uriTemplate: "/neoreport/a" },
-      { id: "neoreport.edit", context: "DmsObjectDetailsContextAction", uriTemplate: "/neoreport/b" },
-    ];
+  const action = { id: "neoreport.create", context: "DmsObjectDetailsContextAction", uriTemplate: "/neoreport/a" };
 
-    expect(await adapter.registerExtensions(headers, extensions)).toEqual([
-      "/dms/extensions/neoreport.create",
-      "/dms/extensions/neoreport.edit",
-    ]);
-    await adapter.registerExtensions(headers, extensions);
-    expect(await adapter.extensions(headers)).toEqual(["neoreport.create", "neoreport.edit"]);
+  test("replaces an action using the DMS-issued Location and accepts an HTML listing", async () => {
+    const headers = session(fakeSessions.admin);
+    const location = await adapter.registerExtension(headers, action);
+    expect(location).toBe(`${baseUrl}/dms/extensions/dmsapp-custom-neoreport.create`);
+    const updated = { ...action, uriTemplate: "/neoreport/b" };
+    expect(await adapter.registerExtension(headers, updated, location)).toBe(location);
+    expect(fake.state.extensions.get(action.id)).toEqual(updated);
+    expect(await adapter.extensions(headers)).toBeUndefined();
   });
+
+  test.each(["https://other.example/dms/extensions/action", "/dms/extensions/%2e%2e%2fother"])(
+    "rejects an unsafe DMS extension Location %s",
+    async (location) => {
+      const badLocation = createDvelopAdapter({
+        baseUrl,
+        appPath: "/neoreport",
+        fetchImpl: () => Promise.resolve(new Response(null, { status: 201, headers: { Location: location } })),
+      });
+      await expect(badLocation.registerExtension(session(fakeSessions.admin), action)).rejects.toThrow("Untrusted DMS");
+    },
+  );
 });
