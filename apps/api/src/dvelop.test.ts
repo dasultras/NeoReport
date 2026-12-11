@@ -78,7 +78,14 @@ async function platformSession(email: string) {
 
 function store(token: string, body: Record<string, unknown>) {
   return call(token, `/api/v1/dms/dvelop/${fakeRepoId}/documents`, {
-    body: { contextDocId: fakeObjects.folder, bindingId: "rechnung-ausgang", mode: "new", payload: invoice, ...body },
+    body: {
+      contextDocId: fakeObjects.folder,
+      bindingId: "rechnung-ausgang",
+      mode: "new",
+      payload: invoice,
+      renderId: crypto.randomUUID(),
+      ...body,
+    },
   });
 }
 
@@ -499,6 +506,52 @@ describe("re-edit as new version", () => {
 });
 
 describe("partial failure: file stored, folder link failed", () => {
+  test("locks an uncertain write across retries and a new request ID", async () => {
+    const renderId = crypto.randomUUID();
+    const payload = { ...invoice, rechnung: { ...invoice.rechnung, nummer: "RE-UNCERTAIN" } };
+    const count = fake.state.objects.size;
+    fake.state.failWriteAfterSave = true;
+    try {
+      const response = await store(fakeSessions.writer, { renderId, payload });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ renderId, reason: "dms-review-required" });
+    } finally {
+      fake.state.failWriteAfterSave = false;
+    }
+
+    const retried = await store(fakeSessions.writer, { renderId, payload });
+    expect(retried.status).toBe(409);
+    expect(await retried.json()).toMatchObject({ renderId, reason: "dms-review-required" });
+    const reopened = await store(fakeSessions.writer, { payload });
+    expect(reopened.status).toBe(409);
+    expect(await reopened.json()).toMatchObject({ renderId, reason: "dms-review-required" });
+    expect(fake.state.objects.size).toBe(count + 1);
+  });
+
+  test("uses the committed document after a follow-up fails and rejects changes under its request ID", async () => {
+    const renderId = crypto.randomUUID();
+    const payload = { ...invoice, rechnung: { ...invoice.rechnung, nummer: "RE-COMMITTED" } };
+    const count = fake.state.objects.size;
+    fake.state.expireVersionRead = true;
+    let stored: Stored;
+    try {
+      const response = await store(fakeSessions.writer, { renderId, payload });
+      expect(response.status).toBe(201);
+      stored = await read<Stored>(response);
+      expect(stored).toMatchObject({ renderId, objectId: expect.any(String), linked: false });
+    } finally {
+      fake.state.expireVersionRead = false;
+    }
+
+    const retried = await store(fakeSessions.writer, { renderId, payload });
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toMatchObject({ renderId, objectId: stored.objectId, linked: false });
+    const changed = await store(fakeSessions.writer, { renderId });
+    expect(changed.status).toBe(409);
+    expect(await changed.json()).toMatchObject({ renderId, reason: "request-changed" });
+    expect(fake.state.objects.size).toBe(count + 1);
+  });
+
   test("reports linked false and repairs the link without storing the file again", async () => {
     fake.state.failLinks = true;
     const response = await store(fakeSessions.writer, {});

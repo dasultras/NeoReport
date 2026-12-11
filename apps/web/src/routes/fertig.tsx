@@ -1,5 +1,5 @@
 import { Link, useParams } from "@tanstack/react-router";
-import { Check, Download, ExternalLink, Link2Off, Pencil } from "lucide-react";
+import { Check, CircleAlert, Download, ExternalLink, Link2Off, Pencil } from "lucide-react";
 import { useState } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -104,6 +104,21 @@ export function FertigPage() {
         </header>
 
         {doc.dms ? <LinkRepair dms={doc.dms} /> : null}
+        {doc.dms?.warnings?.length ? (
+          <Alert>
+            <CircleAlert />
+            <AlertTitle>PDF gespeichert, DMS-Hinweise zur Ablage</AlertTitle>
+            <AlertDescription>
+              <ul className="list-disc pl-5">
+                {[
+                  ...new Set(doc.dms.warnings.map(({ label, message }) => (label ? `${label}: ${message}` : message))),
+                ].map((notice) => (
+                  <li key={notice}>{notice}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : null}
 
         <Card size="sm">
           <CardContent className="flex flex-wrap items-center gap-x-5 gap-y-4">

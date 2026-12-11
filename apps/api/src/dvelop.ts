@@ -4,6 +4,7 @@ import {
   type Binding,
   type DvelopCategory,
   type DvelopObject,
+  DvelopWriteUncertainError,
   bindingsSchema,
   contextProperties,
   createDvelopAdapter,
@@ -19,6 +20,7 @@ import {
   DmsConflictError,
   DmsNotFoundError,
   DmsSessionExpiredError,
+  type DmsStoreResult,
   DmsValidationError,
   extractDmsProperties,
   prefillFromDms,
@@ -26,7 +28,7 @@ import {
 } from "@neoreport/shared/dms";
 import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
-import { and, eq } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
@@ -250,6 +252,20 @@ const storedSchema = z.object({
   href: z.string().optional(),
   linked: z.boolean().optional(),
   linkError: z.string().optional(),
+  warnings: z
+    .array(
+      z.object({
+        code: z.string(),
+        message: z.string(),
+        property: z.string().optional(),
+        label: z.string().optional(),
+      }),
+    )
+    .optional(),
+});
+const storeConflict = errorSchema.extend({
+  renderId: z.uuid(),
+  reason: z.enum(["revision-conflict", "request-changed", "dms-review-required"]),
 });
 const common = {
   401: {
@@ -384,7 +400,7 @@ const documentsRoute = createRoute({
               .optional(),
             expectedVersion: z.string().optional(),
             alterationText: z.string().max(255).optional(),
-            renderId: z.uuid().optional().openapi({ description: "Retry of an earlier render of this user" }),
+            renderId: z.uuid().openapi({ description: "Stable operation ID generated before submission" }),
           }),
         },
       },
@@ -401,8 +417,8 @@ const documentsRoute = createRoute({
     },
     ...common,
     409: {
-      description: "The DMS object has a newer version than expectedVersion",
-      content: { "application/json": { schema: errorSchema.extend({ renderId: z.uuid() }) } },
+      description: "The base revision, operation parameters or outcome must be checked before writing",
+      content: { "application/json": { schema: storeConflict } },
     },
     502: {
       description: "Rendering or DMS request failed; retry with renderId",
@@ -626,33 +642,65 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
       return c.json({ error: "A new version needs expectedVersion", details: [] }, 422);
     }
     const fileName = body.fileName ?? `${template.id}.pdf`;
-
-    const [retried] = renderId
-      ? await database
-          .select()
-          .from(renders)
-          .where(
-            and(
-              eq(renders.id, renderId),
-              eq(renders.userId, userId),
-              eq(renders.dms, "dvelop"),
-              eq(renders.bindingId, bindingId),
-              eq(renders.dmsRepositoryId, repoId),
-            ),
+    const operation = { repoId, contextDocId, bindingId, mode, fileName, expectedVersion, alterationText, payload };
+    const canonical = JSON.stringify(operation, (_key, value: unknown) =>
+      isRecord(value)
+        ? Object.fromEntries(
+            Object.keys(value)
+              .toSorted()
+              .map((key) => [key, value[key]]),
           )
-      : [];
-    if (renderId && !retried) return c.json({ error: "Unknown render" }, 404);
-    if (retried?.status === "succeeded" && retried.dmsObjectId) {
-      return c.json(
-        {
-          renderId: retried.id,
-          objectId: retried.dmsObjectId,
-          versionId: retried.dmsVersionId ?? undefined,
-          ...(retried.dmsParentId ? { linked: retried.error === null } : {}),
-        },
-        200,
+        : value,
+    );
+    const operationHash = new Bun.CryptoHasher("sha256").update(canonical).digest("hex");
+    const pending = (id: string) =>
+      c.json(
+        { error: "Check the operation in d.velop before writing again", renderId: id, reason: "dms-review-required" },
+        409,
       );
-    }
+    const changed = () => c.json({ error: "Operation parameters changed", renderId, reason: "request-changed" }, 409);
+    const findAttempts = (db: Pick<typeof database, "select">) =>
+      db
+        .select()
+        .from(renders)
+        .where(
+          and(
+            eq(renders.userId, userId),
+            eq(renders.dms, "dvelop"),
+            or(
+              eq(renders.id, renderId),
+              and(eq(renders.dmsOperationHash, operationHash), eq(renders.status, "pending")),
+            ),
+          ),
+        );
+    const operationResult = (attempts: (typeof renders.$inferSelect)[]) => {
+      const previous = attempts.find(({ id }) => id === renderId);
+      if (
+        previous &&
+        (previous.dmsOperationHash !== operationHash ||
+          (previous.status === "failed" && previous.commitSha !== repo.commitSha))
+      ) {
+        return changed();
+      }
+      if (previous?.status === "succeeded" && previous.dmsObjectId) {
+        return c.json(
+          {
+            renderId: previous.id,
+            objectId: previous.dmsObjectId,
+            versionId: previous.dmsVersionId ?? undefined,
+            warnings: previous.dmsWarnings ?? undefined,
+            ...(previous.dmsParentId
+              ? { linked: previous.error === null, linkError: previous.error ?? undefined }
+              : {}),
+          },
+          200,
+        );
+      }
+      const locked = attempts.find(({ status }) => status === "pending");
+      return locked ? pending(locked.id) : undefined;
+    };
+    const existing = operationResult(await findAttempts(database));
+    if (existing) return existing;
 
     let object: DvelopObject;
     let categories: DvelopCategory[];
@@ -699,26 +747,49 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
       return failure(c, error);
     }
 
-    const [row] = retried
-      ? [retried]
-      : await database
-          .insert(renders)
-          .values({
-            userId,
-            templateId: template.id,
-            commitSha: repo.commitSha,
-            fileName,
-            target: mode === "new" ? "create" : "version",
-            dms: "dvelop",
-            bindingId,
-            dmsRepositoryId: repoId,
-            dmsParentId: parentId,
-            dmsObjectId: mode === "version" ? object.id : undefined,
-          })
-          .returning();
-    if (!row) throw new Error("Render row was not created");
+    const row = await database.transaction(async (tx) => {
+      // WHY: two tabs can submit the same pending operation with different request IDs
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`${userId}:${operationHash}`}, 0))`);
+      const attempts = await findAttempts(tx);
+      const previous = operationResult(attempts);
+      if (previous) return previous;
+      const [claimed] = attempts.length
+        ? await tx.update(renders).set({ status: "pending", error: null }).where(eq(renders.id, renderId)).returning()
+        : await tx
+            .insert(renders)
+            .values({
+              id: renderId,
+              userId,
+              templateId: template.id,
+              commitSha: repo.commitSha,
+              fileName,
+              target: mode === "new" ? "create" : "version",
+              dms: "dvelop",
+              bindingId,
+              dmsRepositoryId: repoId,
+              dmsParentId: parentId,
+              dmsObjectId: mode === "version" ? object.id : undefined,
+              dmsOperationHash: operationHash,
+            })
+            .onConflictDoNothing({ target: renders.id })
+            .returning();
+      return claimed ?? changed();
+    });
+    if (row instanceof Response) return row;
     const finish = (values: Partial<typeof renders.$inferInsert>) =>
       database.update(renders).set(values).where(eq(renders.id, row.id));
+    const incompleteLink = parentId ? "Die Aktenverknüpfung wurde noch nicht bestätigt." : null;
+    const followUpWarnings = [{ code: "dms-follow-up", message: "Die DMS-Rückmeldung zur Ablage ist unvollständig." }];
+    let committed: DmsStoreResult | undefined;
+    const onCommitted = async (result: DmsStoreResult) => {
+      committed = result;
+      await finish({
+        status: "succeeded",
+        dmsObjectId: result.objectId,
+        error: incompleteLink,
+        dmsWarnings: followUpWarnings,
+      });
+    };
 
     try {
       const pdf = await render(repo, template, payload);
@@ -731,6 +802,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
               categoryId: target.id,
               properties,
               parentId,
+              onCommitted,
             })
           : await adapter.update(headers, repoId, object.id, {
               fileName,
@@ -738,17 +810,42 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
               properties,
               expectedVersion: expectedVersion!,
               alterationText,
+              onCommitted,
             });
+      const fields = fieldsOf(template, target, binding);
+      const warnings = stored.warnings?.map((warning) => {
+        const field = fields.find(({ propertyId }) => propertyId === warning.property);
+        return field ? { ...warning, property: `.${field.path}`, label: field.label } : warning;
+      });
       await finish({
         status: "succeeded",
         error: stored.linked === false ? (stored.linkError ?? "Folder link failed") : null,
         dmsObjectId: stored.objectId,
         dmsVersionId: stored.versionId,
+        dmsWarnings: warnings ?? null,
       });
-      return c.json({ renderId: row.id, ...stored }, 201);
+      return c.json({ renderId: row.id, ...stored, warnings }, 201);
     } catch (error) {
+      if (committed) {
+        await onCommitted(committed);
+        return c.json(
+          {
+            renderId: row.id,
+            ...committed,
+            warnings: followUpWarnings,
+            ...(incompleteLink ? { linked: false, linkError: incompleteLink } : {}),
+          },
+          201,
+        );
+      }
+      if (error instanceof DvelopWriteUncertainError) {
+        await finish({ error: error.message });
+        return pending(row.id);
+      }
       await finish({ status: "failed", error: errorMessage(error) });
-      if (error instanceof DmsConflictError) return c.json({ error: errorMessage(error), renderId: row.id }, 409);
+      if (error instanceof DmsConflictError) {
+        return c.json({ error: error.message, renderId: row.id, reason: "revision-conflict" }, 409);
+      }
       if (error instanceof DmsSessionExpiredError || error instanceof DmsNotFoundError) return failure(c, error);
       return c.json({ error: errorMessage(error), renderId: row.id }, 502);
     }

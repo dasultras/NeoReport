@@ -176,7 +176,7 @@ function TemplateForm({
   const retryRenderId = useRef<string | undefined>(undefined);
   const [dmsErrors, setDmsErrors] = useState<RJSFValidationError[]>([]);
   const [alterationText, setAlterationText] = useState("");
-  const [dvelopState, setDvelopState] = useState<"expired" | "conflict">();
+  const [dvelopState, setDvelopState] = useState<"expired" | "conflict" | { renderId: string }>();
   const { adapter } = dms;
   const canStore = use(me)?.role !== "reader";
   const isVersion = Boolean(search.version);
@@ -283,22 +283,39 @@ function TemplateForm({
   async function storeInDvelop(form: NonNullable<typeof dvelopForm>) {
     setStoring(true);
     try {
+      const request = {
+        contextDocId: form.context.objectId,
+        bindingId: form.binding.bindingId,
+        mode: isVersion ? ("version" as const) : ("new" as const),
+        payload: formData,
+        fileName: `${templateId}.pdf`,
+        expectedVersion: search.version,
+        alterationText: alterationText.trim() || undefined,
+      };
+      const keyBytes = new TextEncoder().encode(JSON.stringify([form.context.repoId, request]));
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", keyBytes));
+      const storageKey = `neoreport-dvelop:${Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+      const renderId = sessionStorage.getItem(storageKey) ?? crypto.randomUUID();
+      sessionStorage.setItem(storageKey, renderId);
       const response = await repos.documents.$post({
         param: objectParam(form.context.repoId),
-        json: {
-          contextDocId: form.context.objectId,
-          bindingId: form.binding.bindingId,
-          mode: isVersion ? "version" : "new",
-          payload: formData,
-          fileName: `${templateId}.pdf`,
-          expectedVersion: search.version,
-          alterationText: alterationText.trim() || undefined,
-          renderId: retryRenderId.current,
-        },
+        json: { ...request, renderId },
       });
-      if (response.status === 401 || response.status === 409) {
+      if (response.status === 409) {
+        const conflict = await response.json();
+        if (conflict.reason === "request-changed") {
+          sessionStorage.removeItem(storageKey);
+          throw new Error(
+            "Der ursprüngliche Vorgang passt nicht zu diesen Eingaben. Prüf sie und sende das Formular erneut.",
+          );
+        }
         setStoring(false);
-        setDvelopState(response.status === 401 ? "expired" : "conflict");
+        setDvelopState(conflict.reason === "dms-review-required" ? { renderId: conflict.renderId } : "conflict");
+        return;
+      }
+      if (response.status === 401) {
+        setStoring(false);
+        setDvelopState("expired");
         return;
       }
       if (response.status === 422) {
@@ -319,9 +336,7 @@ function TemplateForm({
       }
       if (response.status === 403) throw new Error("Du hast in NeoReport nur Leserechte.");
       if (!response.ok) {
-        const failure: unknown = await response.json().catch(() => undefined);
-        if (isRecord(failure) && typeof failure.renderId === "string") retryRenderId.current = failure.renderId;
-        throw new Error(`d.velop antwortet mit ${response.status}. Ein neuer Versuch legt kein Duplikat an.`);
+        throw new Error(`d.velop antwortet mit Status ${response.status}.`);
       }
       const stored = await response.json();
       const document = saveDocument({
@@ -333,6 +348,7 @@ function TemplateForm({
         dms: { adapter: "dvelop", repoId: form.context.repoId, ...stored },
       });
       await navigate({ to: "/fertig/$documentId", params: { documentId: document.id } });
+      sessionStorage.removeItem(storageKey);
     } catch (error) {
       setStoring(false);
       toast.add({
@@ -520,7 +536,7 @@ function DvelopBanner({
   onAlterationText,
 }: {
   form: DvelopForm;
-  state: "expired" | "conflict" | undefined;
+  state: "expired" | "conflict" | { renderId: string } | undefined;
   isVersion: boolean;
   relogin: string;
   reload: { repoId: string; docId: string };
@@ -567,6 +583,18 @@ function DvelopBanner({
           >
             Aktuelle Fassung laden
           </Link>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  if (state && typeof state === "object") {
+    return (
+      <Alert variant="destructive">
+        <CircleAlert />
+        <AlertTitle>Ablage in d.velop prüfen</AlertTitle>
+        <AlertDescription>
+          NeoReport hat den Vorgang <span className="font-mono">{state.renderId}</span> gesperrt. Prüfe im DMS, ob das
+          PDF bereits gespeichert wurde.
         </AlertDescription>
       </Alert>
     );

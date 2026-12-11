@@ -15,6 +15,7 @@ export type GeneratedDocument = {
     versionId?: string;
     linked?: boolean;
     linkError?: string;
+    warnings?: { code: string; message: string; label?: string }[];
   };
 };
 

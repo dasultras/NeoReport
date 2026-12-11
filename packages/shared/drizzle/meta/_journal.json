@@ -36,6 +36,13 @@
       "when": 1796980354696,
       "tag": "0004_existing-oidc-members",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796980559966,
+      "tag": "0005_dvelop-write-operations",
+      "breakpoints": true
     }
   ]
 }

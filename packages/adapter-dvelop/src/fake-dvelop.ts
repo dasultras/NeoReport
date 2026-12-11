@@ -155,6 +155,8 @@ function seed() {
     uniqueTags: new Map<string, string>(),
     extensions: new Map<string, Extension>(),
     failLinks: false,
+    failWriteAfterSave: false,
+    expireVersionRead: false,
     untrustedLinks: false,
     nextId: 100,
   };
@@ -362,6 +364,7 @@ export function createFakeDvelop() {
       });
       if (tag) state.uniqueTags.set(tag, objectId);
       if (body.parentId) link(body.parentId, [objectId]);
+      if (state.failWriteAfterSave) return json({ reason: "Gateway timeout" }, 504);
       return new Response(null, {
         status: 201,
         headers: { Location: `${repo}/o2m/${objectId}?sourceId=${repo}/source` },
@@ -374,6 +377,7 @@ export function createFakeDvelop() {
       return link(object.id, ((await request.json()) as { dmsObjectIds: string[] }).dmsObjectIds);
     }
     if (sub === "v" && method === "GET") {
+      if (state.expireVersionRead) return json({ reason: "Session expired" }, 401);
       const versions = object.versions.toReversed().map((version) => ({
         _links: {
           self: { href: `${repo}/o2m/${object.id}/v/${version.id}` },
