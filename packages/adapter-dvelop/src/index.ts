@@ -115,10 +115,12 @@ export function isFolder(object: DvelopObject, categories: DvelopCategory[]): bo
 }
 
 export function findProperty(category: DvelopCategory, name: string, binding?: Binding): DvelopProperty | undefined {
-  const ref = binding?.properties[name] ?? name;
+  const mapped = binding?.properties[name];
+  const ref = mapped ?? name;
+  const field = category.propertyFields.find(({ id, uniqueId }) => id === ref || (uniqueId !== "" && uniqueId === ref));
   return (
-    category.propertyFields.find(({ id, uniqueId }) => id === ref || (uniqueId !== "" && uniqueId === ref)) ??
-    category.propertyFields.find(({ displayName }) => displayName === name)
+    field ??
+    (mapped === undefined ? category.propertyFields.find(({ displayName }) => displayName === name) : undefined)
   );
 }
 
@@ -150,7 +152,7 @@ export function contextProperties(
 ): Record<string, string | string[]> {
   const properties: Record<string, string | string[]> = {};
   const names = (field: DvelopProperty) => [
-    field.displayName,
+    ...(Object.hasOwn(binding.properties, field.displayName) ? [] : [field.displayName]),
     ...Object.keys(binding.properties).filter((name) => findProperty(category, name, binding) === field),
   ];
   for (const field of category.propertyFields) {
@@ -193,10 +195,13 @@ function sessionToken(headers: Headers): string | undefined {
   }
 }
 
-function slotValues(values: Record<string, string>): string[] {
+function slotValues(propertyId: string, values: Record<string, string>): string[] {
   return Object.entries(values)
     .toSorted(([a], [b]) => Number(a) - Number(b))
-    .map(([, value]) => value);
+    .map(([slot, value], index) => {
+      if (slot !== String(index + 1)) throw new Error(`d.velop property ${propertyId} has non-contiguous slots`);
+      return value;
+    });
 }
 
 const sourceId = (repoId: string) => `/dms/r/${segment(repoId)}/source`;
@@ -363,7 +368,7 @@ export function createDvelopAdapter({
         properties: Object.fromEntries(
           object.sourceProperties.map(({ key, value, values }) => [
             key,
-            values ? slotValues(values) : value ? [value] : [],
+            values ? slotValues(key, values) : value ? [value] : [],
           ]),
         ),
         mainblobHref: object["_links"]?.mainblobcontent?.href,

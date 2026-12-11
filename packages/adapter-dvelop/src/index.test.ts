@@ -125,6 +125,37 @@ describe("context and bindings", () => {
       writeProperties({ Kostenstelle: "4711", title: "RE-1", Kunde: "Hofmann", Unbekannt: "x" }, target, invoice),
     ).toEqual({ values: { "42": ["4711"], "40": ["RE-1"], "31": ["Hofmann"] }, unmapped: ["Unbekannt"] });
   });
+
+  test("does not fall back to a display name when the explicit mapping does not resolve", async () => {
+    const headers = session(fakeSessions.writer);
+    const categories = await adapter.objectDefinitions(headers, fakeRepoId);
+    const target = findCategory(categories, invoice.targetCategory)!;
+    const document = await adapter.getObject(headers, fakeRepoId, fakeObjects.plainPdf);
+    const binding = { ...invoice, properties: { Rechnungsnummer: "missing_invoice_number" } };
+
+    expect(writeProperties({ Rechnungsnummer: "RE-1" }, target, binding)).toEqual({
+      values: {},
+      unmapped: ["Rechnungsnummer"],
+    });
+    expect(contextProperties(document, target, binding)).not.toHaveProperty("Rechnungsnummer");
+  });
+
+  test("rejects DMS property values that would lose their slot positions", async () => {
+    const sparse = createDvelopAdapter({
+      baseUrl,
+      appPath: "/neoreport",
+      fetchImpl: async (url, init) => {
+        const response = await fake.fetch(new Request(url, init));
+        if (!new URL(url).searchParams.has("sourceid")) return response;
+        const body = (await response.json()) as { sourceProperties: unknown[] };
+        return Response.json({ ...body, sourceProperties: [{ key: "42", values: { 1: "4711", 3: "4800" } }] });
+      },
+    });
+
+    await expect(sparse.getObject(session(fakeSessions.writer), fakeRepoId, fakeObjects.plainPdf)).rejects.toThrow(
+      "non-contiguous slots",
+    );
+  });
 });
 
 describe("store", () => {
