@@ -54,6 +54,9 @@ export function AppHeader() {
           <Link to="/" activeOptions={{ exact: true }} className={navLink}>
             Dokument erstellen
           </Link>
+          <Link to="/serienbrief" className={navLink}>
+            Serienbrief
+          </Link>
         </nav>
         <div className="ml-auto flex items-center gap-3">
           <ThemeToggle />

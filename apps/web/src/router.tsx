@@ -117,6 +117,33 @@ const importRoute = createRoute({
   component: lazyRouteComponent(() => import("@/routes/import"), "ImportPage"),
 });
 
+const serienbriefRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "serienbrief",
+  loader: async () => {
+    const [templates, dms, batches] = await Promise.all([
+      api.api.v1.templates.$get(),
+      api.api.v1.dms.status.$get(),
+      api.api.v1.batches.$get(),
+    ]);
+    if (!templates.ok || !dms.ok || !batches.ok) throw new Error("Die Serienbriefe konnten nicht geladen werden.");
+    return { templates: await templates.json(), dms: await dms.json(), batches: await batches.json() };
+  },
+  component: lazyRouteComponent(() => import("@/routes/serienbrief"), "SerienbriefPage"),
+});
+
+const serienbriefBatchRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "serienbrief/$batchId",
+  loader: async ({ params: { batchId } }) => {
+    const response = await api.api.v1.batches[":batchId"].$get({ param: { batchId } });
+    if (response.ok) return response.json();
+    if (response.status < 500) return undefined;
+    throw new Error("Der Serienbrief konnte nicht geladen werden.");
+  },
+  component: lazyRouteComponent(() => import("@/routes/serienbrief"), "SerienbriefBatchPage"),
+});
+
 const mockRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "mock",
@@ -187,7 +214,7 @@ const verwaltungZugaengeRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   anmeldenRoute,
-  appRoute.addChildren([startRoute, formularRoute, fertigRoute, importRoute]),
+  appRoute.addChildren([startRoute, formularRoute, fertigRoute, importRoute, serienbriefRoute, serienbriefBatchRoute]),
   mockRoute.addChildren([
     akteRoute,
     verwaltungRoute.addChildren([
