@@ -17,6 +17,8 @@ export type TemplateRepo = {
 };
 
 const defaultValidator = customizeValidator();
+// WHY: Typst receives the payload as one CLI argument, which Linux caps at 128 KiB
+export const payloadMaxBytes = 100 * 1024;
 
 // WHY: Typst attaches files only from source, so this wrapper adds the envelope and keeps templates unaware of it
 const envelope = `
@@ -135,8 +137,7 @@ async function compile(
   output: string,
 ): Promise<ArrayBuffer> {
   const encodedPayload = JSON.stringify(withoutInternal(payload, template.schema, template.schema));
-  // WHY: Typst receives the payload as one CLI argument, which Linux caps at 128 KiB
-  if (Buffer.byteLength(encodedPayload) > 100 * 1024) {
+  if (Buffer.byteLength(encodedPayload) > payloadMaxBytes) {
     throw new Error("Payload exceeds the 100 KiB limit");
   }
   const manifest = { templateId: template.id, commitSha: repo.commitSha, typstVersion: repo.typstVersion };

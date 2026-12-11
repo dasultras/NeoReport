@@ -272,6 +272,14 @@ describe("roles", () => {
     expect((await call(fakeSessions.reader, "/api/v1/dms/store", { body: {} })).status).toBe(403);
   });
 
+  test("readers can list batches and cannot start or retry them", async () => {
+    expect((await call(fakeSessions.reader, "/api/v1/batches")).status).toBe(200);
+    expect((await call(fakeSessions.reader, "/api/v1/batches", { body: {} })).status).toBe(403);
+    expect((await call(fakeSessions.reader, `/api/v1/batches/${crypto.randomUUID()}/retry`, { body: {} })).status).toBe(
+      403,
+    );
+  });
+
   test("only admins run the installation test and register the context actions", async () => {
     const installation = `/api/v1/admin/dvelop/${fakeRepoId}/installation-test`;
     const extensions = `/api/v1/admin/dvelop/${fakeRepoId}/extensions`;

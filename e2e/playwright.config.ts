@@ -13,6 +13,7 @@ const templateRepo = join(tmpdir(), "neoreport-e2e-templates");
 // WHY: every API clears tmpdir()/neoreport-templates on start, so the d.velop instance needs its own
 const dvelopTmp = join(tmpdir(), "neoreport-e2e-dvelop");
 export const webhookSecret = "e2e-webhook-secret";
+export const pdfStorageDir = join(tmpdir(), "neoreport-e2e-pdfs");
 
 export default defineConfig({
   testMatch: "*.e2e.ts",
@@ -42,6 +43,7 @@ export default defineConfig({
         GIT_REPO_URL: `file://${templateRepo}`,
         DMS_ADAPTER: "paperless",
         PAPERLESS_URL: paperlessUrl,
+        PDF_STORAGE_DIR: pdfStorageDir,
       },
     },
     {
@@ -51,9 +53,10 @@ export default defineConfig({
       env: { FAKE_DVELOP_PORT: String(port + 2), FAKE_DVELOP_APP_PATH: dvelopAppPath, FAKE_DVELOP_APP_URL: dvelopUrl },
     },
     {
-      command: `mkdir -p ${dvelopTmp} && bun --no-env-file apps/api/src/index.ts`,
+      command: `mkdir -p ${dvelopTmp} && exec bun --no-env-file e2e/dvelop-server.ts`,
       cwd: "..",
       url: `${dvelopUrl}/health`,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
       env: {
         TMPDIR: dvelopTmp,
         PORT: String(port + 1),
@@ -65,6 +68,7 @@ export default defineConfig({
         DVELOP_ADMIN_GROUPS: fakeGroups.admin,
         DVELOP_USER_GROUPS: fakeGroups.writer,
         DVELOP_READER_GROUPS: fakeGroups.reader,
+        PDF_STORAGE_DIR: join(dvelopTmp, "pdfs"),
       },
     },
   ],

@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 
 const httpUrlSchema = z.url({ protocol: /^https?$/ });
@@ -42,6 +44,9 @@ const envSchema = z
     GIT_SSH_KNOWN_HOSTS_FILE: z.string().min(1).optional(),
     GIT_WEBHOOK_SECRET: z.string().min(16).optional(),
     GIT_MCP_PUSH_URL: z.string().min(1).optional(),
+    PDF_STORAGE_DIR: z.string().min(1).default(join(tmpdir(), "neoreport-pdfs")),
+    PDF_RETENTION_DAYS: z.coerce.number().int().min(1).default(7),
+    PDF_MAX_MIB: z.coerce.number().int().min(1).default(1024),
   })
   .and(dmsSchema)
   .transform((env) => ({

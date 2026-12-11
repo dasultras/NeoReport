@@ -1,4 +1,3 @@
-import { extractEnvelope } from "@neoreport/shared/envelope";
 import { defaultFormStateBehavior, isRecord } from "@neoreport/shared/migrate";
 import Form from "@rjsf/core";
 import { createSchemaUtils, toErrorSchema, type RJSFSchema, type RJSFValidationError } from "@rjsf/utils";
@@ -26,7 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import { api, me } from "@/lib/api";
-import { findDocument, saveDocument } from "@/lib/documents";
+import { saveDocument } from "@/lib/documents";
 import { clientUrl, type DvelopForm, objectParam, repos } from "@/lib/dvelop";
 import { renderPreview, withRequiredExamples } from "@/lib/preview";
 
@@ -129,6 +128,7 @@ function TemplateForm({
   templateId,
   schema,
   example,
+  documentPayload,
   dms,
   prefill,
   prefillFailed,
@@ -137,6 +137,7 @@ function TemplateForm({
   templateId: string;
   schema: RJSFSchema;
   example: unknown;
+  documentPayload?: FormData;
   dms: { adapter?: string };
   prefill?: { context: { objectId: string }; payload: FormData };
   prefillFailed?: boolean;
@@ -164,7 +165,7 @@ function TemplateForm({
       schema,
       search.version && dvelopForm
         ? dvelopForm.payload
-        : (findDocument(search.dokument)?.payload ?? prefill?.payload ?? dvelopForm?.payload ?? {}),
+        : (documentPayload ?? prefill?.payload ?? dvelopForm?.payload ?? {}),
     );
     return defaults && !Array.isArray(defaults) ? defaults : {};
   });
@@ -231,17 +232,11 @@ function TemplateForm({
     setGenerating(true);
     try {
       const response = await api.api.v1.render.$post({ json: { templateId, payload: formData } });
+      if (response.status === 507) throw new Error("Das PDF ist größer als der gesamte PDF-Speicher.");
       if (!response.ok) throw new Error(`Die Render-API antwortet mit ${response.status}.`);
-      const pdf = await response.blob();
-      const document = saveDocument({
-        templateId,
-        title,
-        fileName: `${templateId}.pdf`,
-        pdf: { url: URL.createObjectURL(pdf), size: pdf.size },
-        payload: formData,
-        manifest: (await extractEnvelope(await pdf.arrayBuffer()))?.manifest,
-      });
-      await navigate({ to: "/fertig/$documentId", params: { documentId: document.id } });
+      const renderId = response.headers.get("X-Render-Id");
+      if (!renderId) throw new Error("Die Render-API liefert keine Render-ID.");
+      await navigate({ to: "/fertig/$documentId", params: { documentId: renderId } });
     } catch (error) {
       setGenerating(false);
       toast.add({
@@ -661,10 +656,17 @@ function DvelopBanner({
 
 export function FormularPage() {
   const { templateId } = useParams({ from: "/app/vorlagen/$templateId" });
-  const { version } = useSearch({ from: "/app/vorlagen/$templateId" });
+  const { dokument, repoId, docId, bindingId, version } = useSearch({ from: "/app/vorlagen/$templateId" });
   const template = useLoaderData({ from: "/app/vorlagen/$templateId" });
-
-  if (template) return <TemplateForm key={`${templateId}:${version ?? ""}`} templateId={templateId} {...template} />;
+  if (template) {
+    return (
+      <TemplateForm
+        key={JSON.stringify([templateId, dokument, repoId, docId, bindingId, version])}
+        templateId={templateId}
+        {...template}
+      />
+    );
+  }
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-16">
