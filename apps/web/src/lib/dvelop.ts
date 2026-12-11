@@ -65,11 +65,18 @@ export async function loadDvelopContext({ repoId, docId, mode }: { repoId: strin
   return { kind: "edit" as const, ...envelope, currentSchema: (await schema.json()) as RJSFSchema };
 }
 
-export async function loadDvelopForm(repoId: string, docId: string, bindingId: string) {
+export async function loadDvelopForm(repoId: string, docId: string, bindingId: string, version?: string) {
   const response = await repos.objects[":docId"].prefill.$get({
     param: objectParam(repoId, docId),
-    query: { bindingId },
+    query: { bindingId, version },
   });
+  if (response.status === 422) {
+    return {
+      kind: "failed" as const,
+      title: "Fassung nicht verfügbar",
+      description: "Die gewählte d.velop-Version enthält kein PDF mit passender NeoReport-Vorlage.",
+    };
+  }
   if (!response.ok) return failureOf(response.status);
   const prefill = await response.json();
   const lists = await Promise.all(

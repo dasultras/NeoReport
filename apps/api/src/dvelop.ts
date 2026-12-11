@@ -2,8 +2,10 @@ import { join } from "node:path";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import {
   type Binding,
+  type DvelopAdapter,
   type DvelopCategory,
   type DvelopObject,
+  type DvelopVersion,
   DvelopWriteUncertainError,
   bindingsSchema,
   contextProperties,
@@ -28,6 +30,8 @@ import {
 } from "@neoreport/shared/dms";
 import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
+import { defaultFormStateBehavior, isRecord, migratePayload } from "@neoreport/shared/migrate";
+import { createSchemaUtils } from "@rjsf/utils";
 import { and, eq, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -61,10 +65,6 @@ function clientRedirect(c: Context): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
@@ -157,13 +157,13 @@ function bindings(repo = templateRepo()): Promise<Binding[]> {
   return cached;
 }
 
-type Field = { name: string; path: string; propertyId: string; label: string };
+type Field = { name: string; path: string; propertyId: string; label: string; internal: boolean };
 
 function fieldsOf(template: Template, target: DvelopCategory, binding: Binding): Field[] {
-  return schemaMappings(template.schema).flatMap(({ path, write }) => {
+  return schemaMappings(template.schema).flatMap(({ path, write, internal }) => {
     const property = write === undefined ? undefined : findProperty(target, write, binding);
     return write && property
-      ? [{ name: write, path: path.join("."), propertyId: property.id, label: property.displayName }]
+      ? [{ name: write, path: path.join("."), propertyId: property.id, label: property.displayName, internal }]
       : [];
   });
 }
@@ -176,10 +176,35 @@ function fieldErrors(error: DmsValidationError, fields: Field[], target: DvelopC
   });
 }
 
-function changedProperties(values: Record<string, string[]>, object: DvelopObject): Record<string, string[]> {
+function changedProperties(values: Record<string, string[]>, base: Record<string, string[]>): Record<string, string[]> {
   return Object.fromEntries(
-    Object.entries(values).filter(([id, next]) => (object.properties[id] ?? []).join("\u0000") !== next.join("\u0000")),
+    Object.entries(values).filter(([id, next]) => {
+      const previous = base[id] ?? [];
+      return previous.length !== next.length || next.some((value, index) => previous[index] !== value);
+    }),
   );
+}
+
+async function versionEnvelope(adapter: DvelopAdapter, headers: Headers, version: DvelopVersion | undefined) {
+  if (!version?.mainblobHref) return undefined;
+  const envelope = await extractEnvelope(await adapter.download(headers, version.mainblobHref)).catch(() => undefined);
+  const manifest = envelope?.manifest;
+  if (
+    !isRecord(envelope?.payload) ||
+    !isRecord(envelope.schema) ||
+    !isRecord(manifest) ||
+    typeof manifest.templateId !== "string"
+  ) {
+    return undefined;
+  }
+  return { payload: envelope.payload, schema: envelope.schema, manifest, templateId: manifest.templateId };
+}
+
+function versionPayload(repo: TemplateRepo, template: Template, payload: unknown): Record<string, unknown> {
+  const schemaUtils = createSchemaUtils(repo.validator, template.schema, defaultFormStateBehavior);
+  const migrated = migratePayload(schemaUtils, template.schema, payload).payload;
+  const filled = schemaUtils.getDefaultFormState(template.schema, migrated);
+  return isRecord(filled) ? filled : {};
 }
 
 function contextOf(repoId: string, object: DvelopObject, categories: DvelopCategory[]) {
@@ -311,7 +336,7 @@ const templatesRoute = createRoute({
 const prefillRoute = createRoute({
   method: "get",
   path: "/api/v1/dms/dvelop/{repoId}/objects/{docId}/prefill",
-  request: { params: objectParams, query: z.object({ bindingId: z.string() }) },
+  request: { params: objectParams, query: z.object({ bindingId: z.string(), version: z.string().optional() }) },
   responses: {
     200: {
       description: "Payload mapped from the context object, missing DMS fields and the mapped DMS properties",
@@ -323,11 +348,21 @@ const prefillRoute = createRoute({
             payload: z.record(z.string(), z.unknown()),
             missing: z.array(missingSchema),
             fields: z.array(
-              z.object({ name: z.string(), path: z.string(), propertyId: z.string(), label: z.string() }),
+              z.object({
+                name: z.string(),
+                path: z.string(),
+                propertyId: z.string(),
+                label: z.string(),
+                internal: z.boolean(),
+              }),
             ),
           }),
         },
       },
+    },
+    422: {
+      description: "The selected revision has no matching NeoReport envelope",
+      content: { "application/json": { schema: errorSchema } },
     },
     ...common,
   },
@@ -400,6 +435,7 @@ const documentsRoute = createRoute({
               .optional(),
             expectedVersion: z.string().optional(),
             alterationText: z.string().max(255).optional(),
+            internalChanges: z.array(z.string()).optional(),
             renderId: z.uuid().openapi({ description: "Stable operation ID generated before submission" }),
           }),
         },
@@ -532,25 +568,46 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
   .openapi(prefillRoute, async (c) => {
     const { adapter } = configured();
     const { repoId, docId } = c.req.valid("param");
+    const { bindingId, version } = c.req.valid("query");
+    const headers = c.get("dvelopHeaders");
     try {
       const { object, categories, all } = await loadContext(c, repoId, docId);
-      const binding = all.find(({ bindingId }) => bindingId === c.req.valid("query").bindingId);
-      const template = binding && templateRepo().templates.get(binding.templateId);
+      const binding = all.find((entry) => entry.bindingId === bindingId);
+      const repo = templateRepo();
+      const template = binding && repo.templates.get(binding.templateId);
       const target = binding && findCategory(categories, binding.targetCategory);
       const [choice] = binding ? choicesOf([binding], categories) : [];
-      const matches =
-        binding &&
-        (matchesCreate(binding, object, categories) || matchesEdit(binding, binding.templateId, object, categories));
-      if (!binding || !template || !target || !choice || !matches) {
+      if (!binding || !template || !target || !choice) {
         return c.json({ error: "The binding does not match the DMS object" }, 404);
       }
-      const source = findCategory(categories, object.category);
-      const payload = source ? prefillFromDms(template.schema, contextProperties(object, source, binding)) : {};
       const fields = fieldsOf(template, target, binding);
+      const context = contextOf(repoId, object, categories);
+      const source = findCategory(categories, object.category);
+      const metadata = source ? contextProperties(object, source, binding) : {};
+      if (version) {
+        const revisions = await adapter.versions(headers, repoId, docId);
+        const envelope = await versionEnvelope(
+          adapter,
+          headers,
+          revisions.find(({ id }) => id === version),
+        );
+        if (!envelope || !matchesEdit(binding, envelope.templateId, object, categories)) {
+          return c.json({ error: "The selected revision has no matching NeoReport envelope" }, 422);
+        }
+        const payload = prefillFromDms(template.schema, metadata, {
+          payload: versionPayload(repo, template, envelope.payload),
+          internalOnly: true,
+        });
+        return c.json({ context, binding: choice, payload, missing: [], fields }, 200);
+      }
+      if (!matchesCreate(binding, object, categories)) {
+        return c.json({ error: "The binding does not match the DMS object" }, 404);
+      }
+      const payload = prefillFromDms(template.schema, metadata);
       const parentId = isFolder(object, categories) ? object.id : undefined;
       const { values } = writeProperties(extractDmsProperties(template.schema, payload), target, binding);
       const missing = await adapter
-        .validate(c.get("dvelopHeaders"), repoId, { categoryId: target.id, properties: values, parentId })
+        .validate(headers, repoId, { categoryId: target.id, properties: values, parentId })
         .then(
           () => [],
           (error: unknown) => {
@@ -558,7 +615,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
             throw error;
           },
         );
-      return c.json({ context: contextOf(repoId, object, categories), binding: choice, payload, missing, fields }, 200);
+      return c.json({ context, binding: choice, payload, missing, fields }, 200);
     } catch (error) {
       return failure(c, error);
     }
@@ -573,27 +630,14 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
         adapter.versions(headers, repoId, docId),
       ]);
       const [current] = versions;
-      const link = current?.mainblobHref;
-      if (!current || !link) return c.json({ error: "The DMS object has no PDF main file" }, 422);
-      const envelope = await extractEnvelope(await adapter.download(headers, link)).catch(() => undefined);
-      const manifest = envelope?.manifest;
-      if (
-        !isRecord(envelope?.payload) ||
-        !isRecord(envelope.schema) ||
-        !isRecord(manifest) ||
-        typeof manifest.templateId !== "string"
-      ) {
-        return c.json({ error: "The PDF has no NeoReport envelope" }, 422);
-      }
-      const templateId = manifest.templateId;
-      const editable = all.filter((binding) => matchesEdit(binding, templateId, object, categories));
+      if (!current?.mainblobHref) return c.json({ error: "The DMS object has no PDF main file" }, 422);
+      const envelope = await versionEnvelope(adapter, headers, current);
+      if (!envelope) return c.json({ error: "The PDF has no NeoReport envelope" }, 422);
+      const editable = all.filter((binding) => matchesEdit(binding, envelope.templateId, object, categories));
       return c.json(
         {
           context: contextOf(repoId, object, categories),
-          templateId,
-          payload: envelope.payload,
-          schema: envelope.schema,
-          manifest,
+          ...envelope,
           baseVersionId: current.id,
           bindings: choicesOf(editable, categories),
         },
@@ -628,8 +672,17 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
   .openapi(documentsRoute, async (c) => {
     const { adapter } = configured();
     const { repoId } = c.req.valid("param");
-    const { contextDocId, bindingId, mode, payload, renderId, expectedVersion, alterationText, ...body } =
-      c.req.valid("json");
+    const {
+      contextDocId,
+      bindingId,
+      mode,
+      payload,
+      renderId,
+      expectedVersion,
+      alterationText,
+      internalChanges,
+      ...body
+    } = c.req.valid("json");
     const headers = c.get("dvelopHeaders");
     const userId = c.get("user").id;
     const repo = templateRepo();
@@ -642,7 +695,17 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
       return c.json({ error: "A new version needs expectedVersion", details: [] }, 422);
     }
     const fileName = body.fileName ?? `${template.id}.pdf`;
-    const operation = { repoId, contextDocId, bindingId, mode, fileName, expectedVersion, alterationText, payload };
+    const operation = {
+      repoId,
+      contextDocId,
+      bindingId,
+      mode,
+      fileName,
+      expectedVersion,
+      alterationText,
+      internalChanges,
+      payload,
+    };
     const canonical = JSON.stringify(operation, (_key, value: unknown) =>
       isRecord(value)
         ? Object.fromEntries(
@@ -713,17 +776,35 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
         adapter.objectDefinitions(headers, repoId),
       ]);
       target = findCategory(categories, binding.targetCategory);
-      const allowed =
-        mode === "new"
-          ? matchesCreate(binding, object, categories)
-          : matchesEdit(binding, template.id, object, categories);
-      if (!allowed || !target) {
+      if (!target || (mode === "new" && !matchesCreate(binding, object, categories))) {
         return c.json({ error: "The binding does not match the DMS object", details: [] }, 422);
       }
       parentId = mode === "new" && isFolder(object, categories) ? object.id : undefined;
       const { values } = writeProperties(extractDmsProperties(template.schema, payload), target, binding);
-      // WHY: a new version only sends index values the user changed, so DMS-side edits survive
-      properties = mode === "new" ? values : changedProperties(values, object);
+      properties = values;
+      if (mode === "version") {
+        const [current] = await adapter.versions(headers, repoId, object.id);
+        if (current?.id !== expectedVersion) {
+          return c.json({ error: "The DMS revision changed", renderId, reason: "revision-conflict" }, 409);
+        }
+        const envelope = await versionEnvelope(adapter, headers, current);
+        if (!envelope || !matchesEdit(binding, envelope.templateId, object, categories)) {
+          return c.json({ error: "The DMS revision has no matching NeoReport envelope", details: [] }, 422);
+        }
+        const baseline = versionPayload(repo, template, envelope.payload);
+        const previous = writeProperties(extractDmsProperties(template.schema, baseline), target, binding).values;
+        const delta = changedProperties(values, previous);
+        const internalFields = fieldsOf(template, target, binding).filter(({ internal }) => internal);
+        const internalIds = new Set(internalFields.map(({ propertyId }) => propertyId));
+        const changedIds = new Set(
+          internalFields.filter(({ path }) => internalChanges?.includes(path)).map(({ propertyId }) => propertyId),
+        );
+        properties = Object.fromEntries(
+          Object.entries(values).filter(([id]) =>
+            internalIds.has(id) ? changedIds.has(id) : Object.hasOwn(delta, id),
+          ),
+        );
+      }
       await adapter.validate(
         headers,
         repoId,

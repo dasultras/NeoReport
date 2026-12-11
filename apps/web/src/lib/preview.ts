@@ -5,11 +5,11 @@ import {
   FetchPackageRegistry,
   initOptions,
 } from "@myriaddreamin/typst.ts";
+import { isRecord } from "@neoreport/shared/migrate";
 import compilerWasm from "@myriaddreamin/typst-ts-web-compiler/wasm?url";
 import rendererWasm from "@myriaddreamin/typst-ts-renderer/wasm?url";
 import { findSchemaDefinition, type RJSFSchema } from "@rjsf/utils";
 import { api, appBase } from "@/lib/api";
-import { isRecord } from "@/lib/migrate";
 
 const repoRoot = `${appBase}api/v1/repo`;
 

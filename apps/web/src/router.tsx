@@ -104,8 +104,14 @@ const formularRoute = createRoute({
     bindingId: text(search.bindingId),
     version: id(search.version),
   }),
-  loaderDeps: ({ search: { dmsObjectId, repoId, docId, bindingId } }) => ({ dmsObjectId, repoId, docId, bindingId }),
-  loader: async ({ params: { templateId }, deps: { dmsObjectId, repoId, docId, bindingId } }) => {
+  loaderDeps: ({ search: { dmsObjectId, repoId, docId, bindingId, version } }) => ({
+    dmsObjectId,
+    repoId,
+    docId,
+    bindingId,
+    version,
+  }),
+  loader: async ({ params: { templateId }, deps: { dmsObjectId, repoId, docId, bindingId, version } }) => {
     const [schema, example, dms] = await Promise.all([
       api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } }),
       fetch(`${appBase}api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`),
@@ -116,7 +122,7 @@ const formularRoute = createRoute({
     const dmsStatus = await dms.json();
     const dvelop =
       dmsStatus.adapter === "dvelop" && repoId && docId && bindingId
-        ? await loadDvelopForm(repoId, docId, bindingId)
+        ? await loadDvelopForm(repoId, docId, bindingId, version)
         : undefined;
     const prefill =
       dmsObjectId && dmsStatus.enabled && dmsStatus.adapter !== "dvelop"

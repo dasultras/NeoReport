@@ -1,4 +1,5 @@
 import { extractEnvelope } from "@neoreport/shared/envelope";
+import { defaultFormStateBehavior, isRecord } from "@neoreport/shared/migrate";
 import Form from "@rjsf/core";
 import { createSchemaUtils, toErrorSchema, type RJSFSchema, type RJSFValidationError } from "@rjsf/utils";
 import { Link, useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -16,7 +17,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { use, useEffect, useMemo, useRef, useState } from "react";
-import { defaultFormStateBehavior, fieldId, templates, transformErrors, validator, widgets } from "@/components/rjsf";
+import { fieldId, templates, transformErrors, validator, widgets } from "@/components/rjsf";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -27,7 +28,6 @@ import { toast } from "@/components/ui/toast";
 import { api, me } from "@/lib/api";
 import { findDocument, saveDocument } from "@/lib/documents";
 import { clientUrl, type DvelopForm, objectParam, repos } from "@/lib/dvelop";
-import { isRecord } from "@/lib/migrate";
 import { renderPreview, withRequiredExamples } from "@/lib/preview";
 
 type FormData = Record<string, unknown>;
@@ -162,10 +162,13 @@ function TemplateForm({
   const [formData, setFormData] = useState<FormData>(() => {
     const defaults = schemaUtils.getDefaultFormState(
       schema,
-      findDocument(search.dokument)?.payload ?? prefill?.payload ?? dvelopForm?.payload ?? {},
+      search.version && dvelopForm
+        ? dvelopForm.payload
+        : (findDocument(search.dokument)?.payload ?? prefill?.payload ?? dvelopForm?.payload ?? {}),
     );
     return defaults && !Array.isArray(defaults) ? defaults : {};
   });
+  const initialFormData = useRef(formData);
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const [visited, setVisited] = useState<ReadonlySet<string>>(new Set());
   const [revealAll, setRevealAll] = useState(false);
@@ -283,6 +286,16 @@ function TemplateForm({
   async function storeInDvelop(form: NonNullable<typeof dvelopForm>) {
     setStoring(true);
     try {
+      const valueAt = (data: FormData, path: string) =>
+        path.split(".").reduce<unknown>((value, key) => (isRecord(value) ? value[key] : undefined), data);
+      const internalChanges = isVersion
+        ? form.fields.flatMap(({ path, internal }) =>
+            internal &&
+            JSON.stringify(valueAt(initialFormData.current, path)) !== JSON.stringify(valueAt(formData, path))
+              ? [path]
+              : [],
+          )
+        : undefined;
       const request = {
         contextDocId: form.context.objectId,
         bindingId: form.binding.bindingId,
@@ -291,6 +304,7 @@ function TemplateForm({
         fileName: `${templateId}.pdf`,
         expectedVersion: search.version,
         alterationText: alterationText.trim() || undefined,
+        internalChanges,
       };
       const keyBytes = new TextEncoder().encode(JSON.stringify([form.context.repoId, request]));
       const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", keyBytes));
@@ -647,9 +661,10 @@ function DvelopBanner({
 
 export function FormularPage() {
   const { templateId } = useParams({ from: "/app/vorlagen/$templateId" });
+  const { version } = useSearch({ from: "/app/vorlagen/$templateId" });
   const template = useLoaderData({ from: "/app/vorlagen/$templateId" });
 
-  if (template) return <TemplateForm key={templateId} templateId={templateId} {...template} />;
+  if (template) return <TemplateForm key={`${templateId}:${version ?? ""}`} templateId={templateId} {...template} />;
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-16">

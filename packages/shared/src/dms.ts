@@ -54,7 +54,7 @@ export interface DmsAdapter {
 }
 
 type SchemaNode = Record<string, unknown>;
-export type DmsMapping = { path: string[]; node: SchemaNode; read?: string; write?: string };
+export type DmsMapping = { path: string[]; node: SchemaNode; read?: string; write?: string; internal: boolean };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -88,23 +88,36 @@ function resolvePointer(root: SchemaNode, ref: string): unknown {
     .reduce<unknown>((node, token) => (isRecord(node) ? node[token] : undefined), root);
 }
 
-function mappings(node: SchemaNode, root: SchemaNode, path: string[], refs: ReadonlySet<string>): DmsMapping[] {
+function mappings(
+  node: SchemaNode,
+  root: SchemaNode,
+  path: string[],
+  refs: ReadonlySet<string>,
+  parentInternal: boolean,
+): DmsMapping[] {
   const { $ref, ...siblings } = node;
   if (typeof $ref === "string") {
     const target = refs.has($ref) ? undefined : resolvePointer(root, $ref);
-    return isRecord(target) ? mappings({ ...target, ...siblings }, root, path, new Set(refs).add($ref)) : [];
+    return isRecord(target)
+      ? mappings({ ...target, ...siblings }, root, path, new Set(refs).add($ref), parentInternal)
+      : [];
   }
+  const internal = parentInternal || node["x-internal"] === true;
   const own =
-    path.length > 0 && "x-dms-property" in node ? [{ path, node, ...directions(node["x-dms-property"]) }] : [];
+    path.length > 0 && "x-dms-property" in node
+      ? [{ path, node, internal, ...directions(node["x-dms-property"]) }]
+      : [];
   const properties = isRecord(node.properties) ? Object.entries(node.properties) : [];
   return [
     ...own,
-    ...properties.flatMap(([key, child]) => (isRecord(child) ? mappings(child, root, [...path, key], refs) : [])),
+    ...properties.flatMap(([key, child]) =>
+      isRecord(child) ? mappings(child, root, [...path, key], refs, internal) : [],
+    ),
   ];
 }
 
 export function schemaMappings(schema: object): DmsMapping[] {
-  return isRecord(schema) ? mappings(schema, schema, [], new Set()) : [];
+  return isRecord(schema) ? mappings(schema, schema, [], new Set(), false) : [];
 }
 
 export function extractDmsProperties(schema: object, payload: unknown): DmsProperties {
@@ -147,9 +160,13 @@ function coerce(value: unknown, node: SchemaNode): DmsValue | undefined {
   return Array.isArray(node.enum) && !node.enum.includes(scalar) ? undefined : scalar;
 }
 
-export function prefillFromDms(schema: object, properties: Record<string, unknown>): Record<string, unknown> {
-  const payload: Record<string, unknown> = {};
-  for (const { path, node, read } of schemaMappings(schema)) {
+export function prefillFromDms(
+  schema: object,
+  properties: Record<string, unknown>,
+  { payload = {}, internalOnly = false }: { payload?: Record<string, unknown>; internalOnly?: boolean } = {},
+): Record<string, unknown> {
+  for (const { path, node, read, internal } of schemaMappings(schema)) {
+    if (internalOnly && !internal) continue;
     const value = read === undefined ? undefined : coerce(properties[read], node);
     const key = path.at(-1);
     if (value === undefined || key === undefined) continue;

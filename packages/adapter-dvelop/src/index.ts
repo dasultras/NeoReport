@@ -160,7 +160,11 @@ export function matchesEdit(
   object: DvelopObject,
   categories: DvelopCategory[],
 ): boolean {
-  return binding.templateId === templateId && findCategory(categories, binding.targetCategory)?.id === object.category;
+  return (
+    binding.templateId === templateId &&
+    findCategory(categories, binding.targetCategory)?.id === object.category &&
+    !isFolder(object, categories)
+  );
 }
 
 export function contextProperties(

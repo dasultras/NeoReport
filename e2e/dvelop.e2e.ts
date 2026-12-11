@@ -162,6 +162,7 @@ test("re-edits a stored invoice as a new version and stops on a concurrent chang
     data: {
       contextDocId: fakeObjects.folder,
       bindingId: "rechnung-ausgang",
+      renderId: crypto.randomUUID(),
       mode: "new",
       payload: {
         ...invoice,
@@ -177,8 +178,11 @@ test("re-edits a stored invoice as a new version and stops on a concurrent chang
   await expect(page.getByRole("heading", { name: /bearbeiten$/ })).toBeVisible();
   await page.getByRole("button", { name: "Eingaben bearbeiten" }).click();
   await expect(page.getByText(`Neue Version von Dokument ${objectId}`)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(`Neue Version von Dokument ${objectId}`)).toBeVisible();
   await page.getByLabel("Änderungsgrund").fill("Kostenstelle korrigiert");
   await page.getByRole("button", { name: "Weiter" }).click();
+  await expect(page.getByLabel("Kostenstelle")).toHaveValue("4711");
   await page.getByLabel("Kostenstelle").selectOption("4800");
   await capturePrMedia(page, "dvelop-reedit");
 

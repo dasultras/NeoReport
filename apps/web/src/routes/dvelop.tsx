@@ -1,8 +1,6 @@
-import { createSchemaUtils } from "@rjsf/utils";
 import { Link, useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
 import { ChevronRight, FolderOpen, LogIn, Pencil } from "lucide-react";
 import { useState } from "react";
-import { defaultFormStateBehavior, validator } from "@/components/rjsf";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,9 +15,7 @@ import {
   FieldTitle,
 } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { saveDocument } from "@/lib/documents";
 import { clientUrl, type loadDvelopContext } from "@/lib/dvelop";
-import { isRecord, migratePayload } from "@/lib/migrate";
 
 type Created = Extract<Awaited<ReturnType<typeof loadDvelopContext>>, { kind: "create" }>;
 type Context = Created["context"];
@@ -204,22 +200,11 @@ export function DvelopPage() {
 
   const title = data.currentSchema.title ?? data.templateId;
 
-  const edit = async (choice: Choice) => {
-    const schemaUtils = createSchemaUtils(validator, data.currentSchema, defaultFormStateBehavior);
-    const { payload } = migratePayload(schemaUtils, data.currentSchema, data.payload);
-    const filled = schemaUtils.getDefaultFormState(data.currentSchema, payload);
-    const document = saveDocument({
-      templateId: data.templateId,
-      title,
-      fileName: `${data.templateId}.pdf`,
-      payload: isRecord(filled) ? filled : {},
-      manifest: data.manifest,
-    });
-    await navigate({
+  const edit = (choice: Choice) => {
+    void navigate({
       to: "/vorlagen/$templateId",
       params: { templateId: data.templateId },
       search: {
-        dokument: document.id,
         repoId: search.repoId,
         docId: search.docId,
         bindingId: choice.bindingId,

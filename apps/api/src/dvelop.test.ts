@@ -367,6 +367,7 @@ describe("create from a folder or a document", () => {
       path: "rechnung.kostenstelle",
       propertyId: "42",
       label: "Kostenstelle",
+      internal: true,
     });
     expect(prefill.binding).toMatchObject({ bindingId: "rechnung-ausgang", targetCategory: { id: "RECH" } });
 
@@ -477,7 +478,8 @@ describe("re-edit as new version", () => {
       mode: "version",
       expectedVersion: loaded.baseVersionId,
       alterationText: "Kostenstelle korrigiert",
-      payload: { ...invoice, rechnung: { ...invoice.rechnung, kostenstelle: "4800" } },
+      internalChanges: ["rechnung.kostenstelle"],
+      payload: { ...invoice, rechnung: { ...invoice.rechnung, nummer: "RE-V2", kostenstelle: "4800" } },
     };
     const updated = await store(fakeSessions.writer, version);
     expect(updated.status).toBe(201);
@@ -485,6 +487,14 @@ describe("re-edit as new version", () => {
     expect(fake.state.objects.get(created.objectId)).toMatchObject({
       properties: { "42": ["4800"] },
       versions: [{ id: "1_1" }, { id: "2_2", alterationText: "Kostenstelle korrigiert" }],
+    });
+
+    const pinned = await call(
+      fakeSessions.writer,
+      `${objects}/${created.objectId}/prefill?bindingId=rechnung-ausgang&version=1_1`,
+    );
+    expect(await pinned.json()).toMatchObject({
+      payload: { rechnung: { nummer: "RE-2026-0001", kostenstelle: "4800" } },
     });
 
     const stale = await store(fakeSessions.writer, version);
@@ -497,6 +507,30 @@ describe("re-edit as new version", () => {
 
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({ error: "The PDF has no NeoReport envelope" });
+
+    const update = await store(fakeSessions.writer, {
+      contextDocId: fakeObjects.plainPdf,
+      mode: "version",
+      expectedVersion: "1_1",
+    });
+    expect(update.status).toBe(422);
+    expect(fake.state.objects.get(fakeObjects.plainPdf)?.versions).toHaveLength(1);
+  });
+
+  test("preserves corrected DMS properties when the fields have not changed", async () => {
+    const created = await read<Stored>(await store(fakeSessions.writer, {}));
+    const object = fake.state.objects.get(created.objectId)!;
+    object.properties["42"] = ["4800"];
+    object.properties["40"] = ["RE-CORRECTED"];
+
+    const update = await store(fakeSessions.writer, {
+      contextDocId: created.objectId,
+      mode: "version",
+      expectedVersion: "1_1",
+    });
+    expect(update.status).toBe(201);
+    expect(object.properties["42"]).toEqual(["4800"]);
+    expect(object.properties["40"]).toEqual(["RE-CORRECTED"]);
   });
 
   test("a version requires the expected base version", async () => {
