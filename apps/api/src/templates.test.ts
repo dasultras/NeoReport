@@ -41,6 +41,20 @@ describe("template repository", () => {
     });
   });
 
+  test("keeps referenced internal values out of the PDF envelope", async () => {
+    const invoice = template("rechnung");
+    const schema = {
+      ...invoice.schema,
+      $defs: { ...invoice.schema.$defs, PilotInternal: { type: "string" as const, "x-internal": true } },
+      properties: { ...invoice.schema.properties, pilotInternal: { $ref: "#/$defs/PilotInternal" } },
+    };
+    const example = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();
+    const pdf = await render(repo, { ...invoice, schema }, { ...example, pilotInternal: "internal fixture value" });
+    const envelope = await extractEnvelope(pdf);
+    expect(envelope?.payload).toMatchObject({ kunde: example.kunde });
+    expect(envelope?.payload).not.toHaveProperty("pilotInternal");
+  });
+
   test("renders every example as PDF/A-3b with a lossless envelope", async () => {
     const pdfDir = join(workDir, "pdf");
     await mkdir(pdfDir);

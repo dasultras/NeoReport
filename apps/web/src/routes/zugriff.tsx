@@ -3,6 +3,7 @@ import { Check, X } from "lucide-react";
 import { useState } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
+import { appBase } from "@/lib/api";
 
 export function ZugriffPage() {
   const { clientId, clientName } = useLoaderData({ from: "/zugriff" });
@@ -13,7 +14,7 @@ export function ZugriffPage() {
     setSubmitting(true);
     setFailed(false);
     try {
-      const response = await fetch("/api/auth/oauth2/consent", {
+      const response = await fetch(`${appBase}api/auth/oauth2/consent`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accept, oauth_query: window.location.search.slice(1) }),

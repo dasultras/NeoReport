@@ -1,10 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { LogOut } from "lucide-react";
+import { ArrowLeft, LogOut } from "lucide-react";
 import { use } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { authClient, me } from "@/lib/api";
+import { appBase, authClient, me } from "@/lib/api";
 
 function Logo() {
   return (
@@ -34,7 +34,7 @@ function initials(name: string): string {
 
 async function signOut() {
   await authClient.signOut();
-  location.assign("/anmelden");
+  location.assign(`${appBase}anmelden`);
 }
 
 export function AppHeader() {
@@ -66,9 +66,20 @@ export function AppHeader() {
                 <span className="font-semibold">{user.name}</span>
                 <span className="text-muted-foreground">{user.email}</span>
               </span>
-              <Button variant="ghost" size="icon" aria-label="Abmelden" title="Abmelden" onClick={signOut}>
-                <LogOut />
-              </Button>
+              {user.sessionSource === "dvelop" ? (
+                <a
+                  href="/"
+                  aria-label="Zurück zu d.velop"
+                  title="Zurück zu d.velop"
+                  className={buttonVariants({ variant: "ghost", size: "icon" })}
+                >
+                  <ArrowLeft />
+                </a>
+              ) : (
+                <Button variant="ghost" size="icon" aria-label="Abmelden" title="Abmelden" onClick={signOut}>
+                  <LogOut />
+                </Button>
+              )}
             </>
           ) : null}
         </div>

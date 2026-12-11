@@ -8,7 +8,8 @@ import {
 } from "@tanstack/react-router";
 import type { RJSFSchema } from "@rjsf/utils";
 import { AppHeader } from "@/components/app-header";
-import { api, me } from "@/lib/api";
+import { api, appBase, me } from "@/lib/api";
+import { loadDvelopContext, loadDvelopForm } from "@/lib/dvelop";
 import {
   actionKinds,
   channels,
@@ -22,6 +23,11 @@ import {
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+// WHY: the default search parser turns numeric ids like ?docId=42 into numbers
+function id(value: unknown): string | undefined {
+  return typeof value === "number" ? String(value) : text(value);
 }
 
 function positiveInt(value: unknown): number | undefined {
@@ -47,7 +53,9 @@ const zugriffRoute = createRoute({
   path: "zugriff",
   loader: async () => {
     const clientId = new URLSearchParams(window.location.search).get("client_id") ?? "";
-    const response = await fetch(`/api/auth/oauth2/public-client?${new URLSearchParams({ client_id: clientId })}`);
+    const response = await fetch(
+      `${appBase}api/auth/oauth2/public-client?${new URLSearchParams({ client_id: clientId })}`,
+    );
     const client = response.ok ? ((await response.json()) as { client_name?: string }) : {};
     return { clientId, clientName: client.client_name ?? clientId };
   },
@@ -80,27 +88,44 @@ const startRoute = createRoute({
   component: lazyRouteComponent(() => import("@/routes/start"), "StartPage"),
 });
 
+export type DvelopSearch = { repoId?: string; docId?: string; bindingId?: string; version?: string };
+
 const formularRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "vorlagen/$templateId",
-  validateSearch: (search: Record<string, unknown>): { schritt?: number; dokument?: string; dmsObjectId?: string } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { schritt?: number; dokument?: string; dmsObjectId?: string } & DvelopSearch => ({
     schritt: positiveInt(search.schritt),
     dokument: text(search.dokument),
-    // WHY: the default search parser turns numeric ids like ?dmsObjectId=42 into numbers
-    dmsObjectId: typeof search.dmsObjectId === "number" ? String(search.dmsObjectId) : text(search.dmsObjectId),
+    dmsObjectId: id(search.dmsObjectId),
+    repoId: id(search.repoId),
+    docId: id(search.docId),
+    bindingId: text(search.bindingId),
+    version: id(search.version),
   }),
-  loaderDeps: ({ search }) => ({ dmsObjectId: search.dmsObjectId }),
-  loader: async ({ params: { templateId }, deps: { dmsObjectId } }) => {
+  loaderDeps: ({ search: { dmsObjectId, repoId, docId, bindingId, version } }) => ({
+    dmsObjectId,
+    repoId,
+    docId,
+    bindingId,
+    version,
+  }),
+  loader: async ({ params: { templateId }, deps: { dmsObjectId, repoId, docId, bindingId, version } }) => {
     const [schema, example, dms] = await Promise.all([
       api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } }),
-      fetch(`/api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`),
+      fetch(`${appBase}api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`),
       api.api.v1.dms.status.$get(),
     ]);
     if (schema.status === 404) return undefined;
     if (!schema.ok || !dms.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
     const dmsStatus = await dms.json();
+    const dvelop =
+      dmsStatus.adapter === "dvelop" && repoId && docId && bindingId
+        ? await loadDvelopForm(repoId, docId, bindingId, version)
+        : undefined;
     const prefill =
-      dmsObjectId && dmsStatus.enabled
+      dmsObjectId && dmsStatus.enabled && dmsStatus.adapter !== "dvelop"
         ? await api.api.v1.dms.objects[":objectId"].prefill
             .$get({
               param: { objectId: dmsObjectId },
@@ -114,6 +139,7 @@ const formularRoute = createRoute({
       dms: dmsStatus,
       prefill: prefill?.ok ? await prefill.json() : undefined,
       prefillFailed: Boolean(dmsObjectId && dmsStatus.enabled && !prefill?.ok),
+      dvelop,
     };
   },
   component: lazyRouteComponent(() => import("@/routes/formular"), "FormularPage"),
@@ -123,6 +149,31 @@ const fertigRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "fertig/$documentId",
   component: lazyRouteComponent(() => import("@/routes/fertig"), "FertigPage"),
+});
+
+const dvelopRoute = createRoute({
+  // WHY: an expired d.velop session must reach this page instead of the OIDC sign-in
+  getParentRoute: () => rootRoute,
+  path: "dms/dvelop",
+  validateSearch: (search: Record<string, unknown>): { repoId: string; docId: string; mode: "create" | "edit" } => ({
+    repoId: id(search.repoId) ?? "",
+    docId: id(search.docId) ?? "",
+    mode: search.mode === "edit" ? "edit" : "create",
+  }),
+  loaderDeps: ({ search }) => search,
+  loader: ({ deps }) => loadDvelopContext(deps),
+  component: () => (
+    <>
+      <AppHeader />
+      <Outlet />
+    </>
+  ),
+});
+
+const dvelopPageRoute = createRoute({
+  getParentRoute: () => dvelopRoute,
+  path: "/",
+  component: lazyRouteComponent(() => import("@/routes/dvelop"), "DvelopPage"),
 });
 
 const importRoute = createRoute({
@@ -202,6 +253,7 @@ const verwaltungZugaengeRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   anmeldenRoute,
   zugriffRoute,
+  dvelopRoute.addChildren([dvelopPageRoute]),
   appRoute.addChildren([startRoute, formularRoute, fertigRoute, importRoute]),
   mockRoute.addChildren([
     akteRoute,
@@ -215,7 +267,7 @@ const routeTree = rootRoute.addChildren([
   ]),
 ]);
 
-export const router = createRouter({ routeTree, scrollRestoration: true });
+export const router = createRouter({ routeTree, basepath: appBase, scrollRestoration: true });
 
 declare module "@tanstack/react-router" {
   interface Register {

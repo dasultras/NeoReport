@@ -2,7 +2,7 @@ import { LogIn } from "lucide-react";
 import { useState } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
-import { authClient } from "@/lib/api";
+import { appBase, authClient } from "@/lib/api";
 
 export function AnmeldenPage() {
   const [failed, setFailed] = useState(false);
@@ -11,7 +11,7 @@ export function AnmeldenPage() {
     const search = new URLSearchParams(window.location.search);
     const { error } = await authClient.signIn.social({
       provider: "oidc",
-      callbackURL: "/",
+      callbackURL: appBase,
       // WHY: Better Auth resumes a pending MCP authorization after sign-in when it gets the signed query back
       ...(search.has("sig") && { oauth_query: search.toString() }),
     });

@@ -41,9 +41,6 @@ import { Textarea } from "@/components/ui/textarea";
 
 export const validator = customizeValidator();
 
-// WHY: RJSF otherwise preselects the first oneOf const, which would silently end up in the PDF
-export const defaultFormStateBehavior = { constAsDefaults: "skipOneOf" } as const;
-
 export type FormContext = { step: string };
 
 export function fieldId(path: string): string {

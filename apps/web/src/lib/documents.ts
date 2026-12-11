@@ -6,7 +6,17 @@ export type GeneratedDocument = {
   payload: Record<string, unknown>;
   manifest: unknown;
   pdf?: { url: string; size: number };
-  dms?: { adapter: string; objectId: string; href?: string };
+  dms?: {
+    adapter: string;
+    objectId: string;
+    href?: string;
+    repoId?: string;
+    renderId?: string;
+    versionId?: string;
+    linked?: boolean;
+    linkError?: string;
+    warnings?: { code: string; message: string; label?: string }[];
+  };
 };
 
 const documents = new Map<string, GeneratedDocument>();

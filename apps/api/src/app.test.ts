@@ -21,6 +21,9 @@ describe("HTTP API", () => {
     ["GET", "/api/v1/dms/objects/42/prefill?templateId=rechnung"],
     ["GET", "/api/v1/dms/objects/42/envelope"],
     ["POST", "/api/v1/dms/store"],
+    ["GET", "/api/v1/dms/dvelop/client?repoId=r&docId=d"],
+    ["POST", "/api/v1/dms/dvelop/r/documents"],
+    ["GET", "/api/v1/admin/dvelop/r/installation-test"],
   ])("%s %s requires a session", async (method, path) => {
     expect((await app.request(path, { method })).status).toBe(401);
   });
@@ -42,6 +45,15 @@ describe("HTTP API", () => {
         "/api/v1/dms/objects/{objectId}/prefill": expect.any(Object),
         "/api/v1/dms/objects/{objectId}/envelope": expect.any(Object),
         "/api/v1/dms/store": expect.any(Object),
+        "/api/v1/dms/dvelop/client": expect.any(Object),
+        "/api/v1/dms/dvelop/{repoId}/objects/{docId}/templates": expect.any(Object),
+        "/api/v1/dms/dvelop/{repoId}/objects/{docId}/prefill": expect.any(Object),
+        "/api/v1/dms/dvelop/{repoId}/objects/{docId}/envelope": expect.any(Object),
+        "/api/v1/dms/dvelop/{repoId}/objects/{docId}/link": expect.any(Object),
+        "/api/v1/dms/dvelop/{repoId}/valid-values/{propertyRef}": expect.any(Object),
+        "/api/v1/dms/dvelop/{repoId}/documents": expect.any(Object),
+        "/api/v1/admin/dvelop/{repoId}/installation-test": expect.any(Object),
+        "/api/v1/admin/dvelop/{repoId}/extensions": expect.any(Object),
         "/api/webhooks/git": expect.any(Object),
       },
     });
