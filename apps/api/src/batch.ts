@@ -4,9 +4,9 @@ import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { AppDatabase } from "@neoreport/shared/db";
 import { render as renders, renderStatus } from "@neoreport/shared/db/schema";
 import { type DmsAdapter, extractDmsProperties } from "@neoreport/shared/dms";
-import { and, asc, count, desc, eq, isNotNull, max, min, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, max, min, sql } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
-import type { PgBoss } from "pg-boss";
+import { fromDrizzle, type Job, type PgBoss } from "pg-boss";
 import type { auth } from "./auth";
 import { payloadMaxBytes, render, templateRepo, validatePayload } from "./templates";
 
@@ -25,12 +25,14 @@ export function batchPdfPath(dir: string, batchId: string, renderId: string): st
 export async function runBatchItem(
   { database, dms, batchDir: dir }: Omit<BatchDeps, "boss">,
   { renderId, payload }: BatchJob,
-  finalAttempt: boolean,
 ): Promise<void> {
   const [row] = await database.select().from(renders).where(eq(renders.id, renderId));
-  if (!row?.batchId || row.status === "succeeded") return;
+  if (!row?.batchId || row.status !== "pending") return;
   const finish = (values: Partial<typeof renders.$inferInsert>) =>
-    database.update(renders).set(values).where(eq(renders.id, renderId));
+    database
+      .update(renders)
+      .set(values)
+      .where(and(eq(renders.id, renderId), eq(renders.status, "pending")));
   try {
     const repo = templateRepo();
     const template = repo.templates.get(row.templateId);
@@ -66,10 +68,7 @@ export async function runBatchItem(
       dmsVersionId: created.versionId,
     });
   } catch (error) {
-    await finish({
-      status: finalAttempt ? "failed" : "pending",
-      error: error instanceof Error ? error.message : String(error),
-    });
+    await finish({ error: error instanceof Error ? error.message : String(error) });
     throw error;
   }
 }
@@ -77,8 +76,15 @@ export async function runBatchItem(
 export async function startBatchWorker(deps: BatchDeps): Promise<void> {
   await deps.boss.createQueue(deadLetterQueue);
   await deps.boss.createQueue(queue, { retryLimit, retryDelay: 2, retryBackoff: true, deadLetter: deadLetterQueue });
-  await deps.boss.work<BatchJob>(queue, async (jobs) => {
-    await Promise.all(jobs.map((job) => runBatchItem(deps, job.data, job.retryCount >= retryLimit)));
+  await deps.boss.work<BatchJob>(queue, async ([job]) => {
+    if (job) await runBatchItem(deps, job.data);
+  });
+  await deps.boss.work(deadLetterQueue, { transactional: true }, async ([job]: Job<BatchJob>[], tx) => {
+    if (!job) return;
+    await tx.executeSql(
+      "UPDATE render SET status = 'failed', error = COALESCE(error, $2), updated_at = now() WHERE id = $1 AND status = 'pending'",
+      [job.data.renderId, "Render job stopped before finishing"],
+    );
   });
 }
 
@@ -284,7 +290,7 @@ export function batchRoutes({ boss, database, dms, batchDir: dir }: BatchDeps) {
       const details = items.flatMap(({ payload }, index) =>
         Buffer.byteLength(JSON.stringify(payload)) > payloadMaxBytes
           ? [{ index, message: "Payload larger than 100 KiB" }]
-          : validatePayload(template, payload).map((detail) => ({ index, ...detail })),
+          : validatePayload(template, payload, repo.validator).map((detail) => ({ index, ...detail })),
       );
       if (details.length > 0) return c.json({ error: "Invalid payload", details }, 422);
 
@@ -303,16 +309,15 @@ export function batchRoutes({ boss, database, dms, batchDir: dir }: BatchDeps) {
         dmsRepositoryId: repositoryId,
         dmsParentId: parentId,
       }));
-      await database.insert(renders).values(rows);
-      try {
-        await boss.insert(
+      await database.transaction(async (tx) => {
+        await tx.insert(renders).values(rows);
+        const jobIds = await boss.insert(
           queue,
           rows.map(({ id }, index) => ({ id, data: { renderId: id, payload: items[index]!.payload } })),
+          { db: fromDrizzle(tx, sql), returnId: true },
         );
-      } catch (error) {
-        await database.delete(renders).where(eq(renders.batchId, batchId));
-        throw error;
-      }
+        if (jobIds?.length !== rows.length) throw new Error("Could not enqueue all batch items");
+      });
       return c.json(
         {
           batchId,
@@ -366,31 +371,33 @@ export function batchRoutes({ boss, database, dms, batchDir: dir }: BatchDeps) {
         .where(and(eq(renders.batchId, batchId), eq(renders.userId, userId)))
         .limit(1);
       if (!batch) return c.json({ error: "Unknown batch" }, 404);
-      // INVARIANT: rows go back to pending before their jobs restart, so a fast worker cannot be overwritten
-      const rows = await database
-        .update(renders)
-        .set({ status: "pending", error: null })
-        .where(
-          and(
-            eq(renders.batchId, batchId),
-            eq(renders.userId, userId),
-            eq(renders.status, "failed"),
-            renderId ? eq(renders.id, renderId) : undefined,
-          ),
-        )
-        .returning({ id: renders.id });
-      const restarted = await Promise.all(
-        rows.map(async ({ id }) => {
-          const { affected } = await boss.retry(queue, id);
-          if (affected > 0) return true;
-          await database
-            .update(renders)
-            .set({ status: "failed", error: "The queued job no longer exists; start a new batch for this item" })
-            .where(eq(renders.id, id));
-          return false;
-        }),
-      );
-      return c.json({ batchId, retried: restarted.filter(Boolean).length }, 202);
+      const retried = await database.transaction(async (tx) => {
+        const rows = await tx
+          .select({ id: renders.id })
+          .from(renders)
+          .where(
+            and(
+              eq(renders.batchId, batchId),
+              eq(renders.userId, userId),
+              eq(renders.status, "failed"),
+              renderId ? eq(renders.id, renderId) : undefined,
+            ),
+          )
+          .orderBy(asc(renders.id))
+          .for("update");
+        const db = fromDrizzle(tx, sql);
+        const restarted = await rows.reduce(async (previous, { id }) => {
+          const ids = await previous;
+          const { affected } = await boss.retry(queue, id, { db });
+          if (affected > 0) ids.push(id);
+          return ids;
+        }, Promise.resolve<string[]>([]));
+        if (restarted.length > 0) {
+          await tx.update(renders).set({ status: "pending", error: null }).where(inArray(renders.id, restarted));
+        }
+        return restarted.length;
+      });
+      return c.json({ batchId, retried }, 202);
     })
     .openapi(batchPdfRoute, async (c) => {
       const { batchId, renderId } = c.req.valid("param");

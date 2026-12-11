@@ -164,7 +164,7 @@ describe("batch worker", () => {
     const row = renderRow({ batchId });
     const { database, updates } = fakeDatabase(row);
 
-    await runBatchItem({ database, batchDir: workDir }, { renderId: row.id, payload: example }, false);
+    await runBatchItem({ database, batchDir: workDir }, { renderId: row.id, payload: example });
 
     expect(updates).toEqual([{ status: "succeeded", error: null, commitSha: repo.commitSha }]);
     const pdf = await Bun.file(batchPdfPath(workDir, batchId, row.id)).arrayBuffer();
@@ -173,9 +173,9 @@ describe("batch worker", () => {
 
   test("skips renders that are missing or already succeeded", async () => {
     const missing = fakeDatabase(undefined);
-    await runBatchItem({ database: missing.database, batchDir: workDir }, { renderId: "x", payload: example }, false);
+    await runBatchItem({ database: missing.database, batchDir: workDir }, { renderId: "x", payload: example });
     const done = fakeDatabase(renderRow({ status: "succeeded" }));
-    await runBatchItem({ database: done.database, batchDir: workDir }, { renderId: "x", payload: example }, false);
+    await runBatchItem({ database: done.database, batchDir: workDir }, { renderId: "x", payload: example });
 
     expect([...missing.updates, ...done.updates]).toEqual([]);
   });
@@ -195,7 +195,7 @@ describe("batch worker", () => {
     const { database, updates } = fakeDatabase(row);
     const { dms, calls, requests } = fakeDms();
     try {
-      await runBatchItem({ database, dms, batchDir: workDir }, { renderId: row.id, payload: example }, false);
+      await runBatchItem({ database, dms, batchDir: workDir }, { renderId: row.id, payload: example });
     } finally {
       template.schema = original;
     }
@@ -219,24 +219,19 @@ describe("batch worker", () => {
     const { database, updates } = fakeDatabase(row);
     const { dms, calls } = fakeDms({ objectId: "7" });
 
-    await runBatchItem({ database, dms, batchDir: workDir }, { renderId: row.id, payload: example }, false);
+    await runBatchItem({ database, dms, batchDir: workDir }, { renderId: row.id, payload: example });
 
     expect(calls).toEqual([`find:${row.id}`]);
     expect(updates).toEqual([{ status: "succeeded", error: null, dmsObjectId: "7", dmsVersionId: undefined }]);
   });
 
-  test("a failure keeps the render pending for pg-boss retries and marks it failed on the last attempt", async () => {
+  test("a failed attempt records its error while pg-boss decides whether to retry", async () => {
     const row = renderRow({ target: "create", dms: "fake" });
     const { database, updates } = fakeDatabase(row);
-    const run = (finalAttempt: boolean) =>
-      runBatchItem({ database, batchDir: workDir }, { renderId: row.id, payload: example }, finalAttempt);
+    await expect(runBatchItem({ database, batchDir: workDir }, { renderId: row.id, payload: example })).rejects.toThrow(
+      "No DMS configured",
+    );
 
-    await expect(run(false)).rejects.toThrow("No DMS configured");
-    await expect(run(true)).rejects.toThrow("No DMS configured");
-
-    expect(updates).toEqual([
-      { status: "pending", error: "No DMS configured" },
-      { status: "failed", error: "No DMS configured" },
-    ]);
+    expect(updates).toEqual([{ error: "No DMS configured" }]);
   });
 });

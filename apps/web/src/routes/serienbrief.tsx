@@ -223,9 +223,7 @@ export function SerienbriefPage() {
                         <RadioGroupItem id="ziel-dms" value="create" />
                         <FieldContent>
                           <FieldTitle>Im DMS ablegen</FieldTitle>
-                          <FieldDescription>
-                            Jedes PDF landet als eigenes Dokument im DMS, ohne Duplikate bei Wiederholungen.
-                          </FieldDescription>
+                          <FieldDescription>Jedes PDF landet als eigenes Dokument im DMS.</FieldDescription>
                         </FieldContent>
                       </Field>
                     </FieldLabel>
@@ -414,9 +412,9 @@ export function SerienbriefBatchPage() {
       if (response.status !== 202) throw new Error(`Die API antwortet mit ${response.status}.`);
       const { retried } = await response.json();
       toast.add({
-        type: "success",
-        title: "Fehlgeschlagene werden wiederholt",
-        description: `${formatNumber(retried)} Empfänger sind wieder in der Warteschlange.`,
+        type: retried > 0 ? "success" : "info",
+        title: retried > 0 ? "Fehlgeschlagene werden wiederholt" : "Keine Wiederholung eingereiht",
+        description: retried > 0 ? `${formatNumber(retried)} Empfänger sind wieder in der Warteschlange.` : undefined,
       });
       await router.invalidate();
     } catch (error) {

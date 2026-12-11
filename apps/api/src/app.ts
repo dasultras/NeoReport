@@ -7,17 +7,19 @@ import { DmsConflictError, DmsNotFoundError, extractDmsProperties, prefillFromDm
 import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
 import { Scalar } from "@scalar/hono-api-reference";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
 import { PgBoss } from "pg-boss";
 import { auth } from "./auth";
 import { batchDir, batchRoutes } from "./batch";
 import { database } from "./db";
+import { mcpRoute } from "./mcp";
 import { loadTemplateRepo, payloadMaxBytes, render, templateRepo, validatePayload } from "./templates";
 import { verifyWebhook } from "./webhook";
 
 const env = parseEnv(process.env);
+const mcp = mcpRoute(env);
 export const boss = new PgBoss(env.DATABASE_URL);
 export const dms =
   env.DMS_ADAPTER === "paperless"
@@ -332,6 +334,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export const app = new OpenAPIHono<{ Variables: { user: typeof auth.$Infer.Session.user } }>();
 
 app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
+app.on(["GET", "HEAD"], "/.well-known/*", (c) => auth.handler(c.req.raw));
+app.all("/api/mcp", bodyLimit({ maxSize: 1024 * 1024 }), (c) => mcp(c.req.raw));
 app.use("/api/v1/*", async (c, next) => {
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
   if (!session) return c.json({ error: "Unauthorized" }, 401);
@@ -478,6 +482,7 @@ const routes = app
               eq(renders.userId, userId),
               eq(renders.templateId, templateId),
               eq(renders.dms, dms.name),
+              isNull(renders.batchId),
             ),
           )
       : await database

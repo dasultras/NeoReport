@@ -35,9 +35,23 @@ const anmeldenRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "anmelden",
   beforeLoad: async () => {
-    if (await me) throw redirect({ to: "/", replace: true });
+    if (!new URLSearchParams(window.location.search).has("sig") && (await me)) {
+      throw redirect({ to: "/", replace: true });
+    }
   },
   component: lazyRouteComponent(() => import("@/routes/anmelden"), "AnmeldenPage"),
+});
+
+const zugriffRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "zugriff",
+  loader: async () => {
+    const clientId = new URLSearchParams(window.location.search).get("client_id") ?? "";
+    const response = await fetch(`/api/auth/oauth2/public-client?${new URLSearchParams({ client_id: clientId })}`);
+    const client = response.ok ? ((await response.json()) as { client_name?: string }) : {};
+    return { clientId, clientName: client.client_name ?? clientId };
+  },
+  component: lazyRouteComponent(() => import("@/routes/zugriff"), "ZugriffPage"),
 });
 
 const appRoute = createRoute({
@@ -214,6 +228,7 @@ const verwaltungZugaengeRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   anmeldenRoute,
+  zugriffRoute,
   appRoute.addChildren([startRoute, formularRoute, fertigRoute, importRoute, serienbriefRoute, serienbriefBatchRoute]),
   mockRoute.addChildren([
     akteRoute,

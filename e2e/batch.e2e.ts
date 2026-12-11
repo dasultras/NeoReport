@@ -119,6 +119,11 @@ test("stores a serial letter in Paperless-ngx with one document per recipient", 
   expect(retry.status()).toBe(202);
   expect(await retry.json()).toEqual({ batchId, retried: 0 });
 
+  const singleRetry = await page.request.post("/api/v1/dms/store", {
+    data: { templateId: "rechnung", payload: recipient("Hofmann Bau GmbH", numbers[0]!), renderId: items[0].id },
+  });
+  expect(singleRetry.status()).toBe(404);
+
   await page.goto(`/serienbrief/${batchId}`);
   await expect(page.getByRole("table", { name: "Empfänger" }).getByText(`DMS-Objekt`)).toHaveCount(2);
 });
