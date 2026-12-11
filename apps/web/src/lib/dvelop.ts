@@ -1,5 +1,5 @@
 import type { RJSFSchema } from "@rjsf/utils";
-import { api } from "@/lib/api";
+import { api, appBase } from "@/lib/api";
 
 export type DvelopMode = "create" | "edit";
 export type DvelopFailure = { kind: "expired" } | { kind: "failed"; title: string; description: string };
@@ -8,7 +8,7 @@ export const repos = api.api.v1.dms.dvelop[":repoId"];
 const unreachable = "d.velop hat nicht geantwortet. Versuch es gleich noch einmal.";
 
 export function clientUrl(repoId: string, docId: string, mode: DvelopMode): string {
-  return `/api/v1/dms/dvelop/client?${new URLSearchParams({ repoId, docId, mode })}`;
+  return `${appBase}api/v1/dms/dvelop/client?${new URLSearchParams({ repoId, docId, mode })}`;
 }
 
 // WHY: hono/client puts params into the path unencoded, so ids from the URL could add path segments

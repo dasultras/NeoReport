@@ -69,6 +69,8 @@ describe("environment", () => {
     { DMS_ADAPTER: "dvelop", DVELOP_BASE_URL: "ftp://dms.example.com" },
     { DMS_ADAPTER: "dvelop", DVELOP_BASE_URL: "https://dms.example.com", DVELOP_APP_PATH: "neoreport" },
     { DMS_ADAPTER: "dvelop", DVELOP_BASE_URL: "https://dms.example.com", DVELOP_APP_PATH: "//evil.example.com" },
+    { DMS_ADAPTER: "dvelop", DVELOP_BASE_URL: "https://dms.example.com", DVELOP_APP_PATH: "/." },
+    { DMS_ADAPTER: "dvelop", DVELOP_BASE_URL: "https://dms.example.com", DVELOP_APP_PATH: "/.." },
     { DMS_ADAPTER: "paperless" },
     { DMS_ADAPTER: "paperless", PAPERLESS_URL: "http://127.0.0.1:8000" },
     { DMS_ADAPTER: "paperless", PAPERLESS_URL: "ftp://paperless", PAPERLESS_TOKEN: "token" },

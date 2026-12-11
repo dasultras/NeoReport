@@ -53,8 +53,7 @@ function configured() {
 }
 
 function clientRedirect(c: Context): string {
-  const url = new URL(c.req.url);
-  return `${configured().appPath}${url.pathname}${url.search}`;
+  return `${configured().appPath}${clientPath}${new URL(c.req.url).search}`;
 }
 
 function errorMessage(error: unknown): string {
@@ -66,8 +65,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export async function dvelopUser(c: Context<AppEnv>): Promise<AppEnv["Variables"]["user"] | Response | undefined> {
-  if (!dvelop?.adapter.hasSession(c.req.raw.headers)) return undefined;
+  if (!dvelop) return undefined;
   const isClient = c.req.path === clientPath;
+  if (!isClient && !dvelop.adapter.hasSession(c.req.raw.headers)) return undefined;
   let identity;
   try {
     identity = await dvelop.adapter.validateSession(c.req.raw.headers, isClient ? clientRedirect(c) : undefined);
@@ -458,7 +458,7 @@ async function loadContext(c: Context<AppEnv>, repoId: string, docId: string) {
 
 export const dvelopRoutes = new OpenAPIHono<AppEnv>()
   .openapi(clientRoute, async (c) => {
-    const { adapter } = configured();
+    const { adapter, appPath } = configured();
     const { repoId, docId, mode } = c.req.valid("query");
     try {
       await adapter.getObject(c.req.raw.headers, repoId, docId);
@@ -466,7 +466,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
       if (error instanceof DmsSessionExpiredError) return c.redirect(adapter.loginUrl(clientRedirect(c)), 302);
       if (!(error instanceof DmsNotFoundError)) throw error;
     }
-    return c.redirect(`/dms/dvelop?${new URLSearchParams({ repoId, docId, mode })}`, 302);
+    return c.redirect(`${appPath}/dms/dvelop?${new URLSearchParams({ repoId, docId, mode })}`, 302);
   })
   .openapi(templatesRoute, async (c) => {
     const { repoId, docId } = c.req.valid("param");

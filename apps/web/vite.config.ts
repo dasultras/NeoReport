@@ -6,6 +6,7 @@ import { defineConfig } from "vite";
 const { HOST, PORT } = parseEnv(process.env);
 
 export default defineConfig({
+  base: "./",
   plugins: [react(), tailwindcss()],
   resolve: { tsconfigPaths: true },
   server: { proxy: { "/api": `http://${HOST}:${PORT}`, "/.well-known": `http://${HOST}:${PORT}` } },

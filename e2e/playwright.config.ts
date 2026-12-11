@@ -8,6 +8,7 @@ const port = Number(process.env.E2E_PORT ?? 3000);
 const baseURL = `http://127.0.0.1:${port}`;
 export const dvelopUrl = `http://127.0.0.1:${port + 1}`;
 export const fakeDvelopUrl = `http://127.0.0.1:${port + 2}`;
+export const dvelopAppPath = "/berichte";
 const templateRepo = join(tmpdir(), "neoreport-e2e-templates");
 // WHY: every API clears tmpdir()/neoreport-templates on start, so the d.velop instance needs its own
 const dvelopTmp = join(tmpdir(), "neoreport-e2e-dvelop");
@@ -47,7 +48,7 @@ export default defineConfig({
       command: "bun packages/adapter-dvelop/src/fake-dvelop.ts",
       cwd: "..",
       url: `${fakeDvelopUrl}/identityprovider/validate`,
-      env: { FAKE_DVELOP_PORT: String(port + 2) },
+      env: { FAKE_DVELOP_PORT: String(port + 2), FAKE_DVELOP_APP_PATH: dvelopAppPath, FAKE_DVELOP_APP_URL: dvelopUrl },
     },
     {
       command: `mkdir -p ${dvelopTmp} && bun --no-env-file apps/api/src/index.ts`,
@@ -56,10 +57,11 @@ export default defineConfig({
       env: {
         TMPDIR: dvelopTmp,
         PORT: String(port + 1),
-        BETTER_AUTH_URL: dvelopUrl,
+        BETTER_AUTH_URL: fakeDvelopUrl,
         GIT_REPO_URL: `file://${templateRepo}`,
         DMS_ADAPTER: "dvelop",
         DVELOP_BASE_URL: fakeDvelopUrl,
+        DVELOP_APP_PATH: dvelopAppPath,
         DVELOP_ADMIN_GROUPS: fakeGroups.admin,
         DVELOP_USER_GROUPS: fakeGroups.writer,
         DVELOP_READER_GROUPS: fakeGroups.reader,

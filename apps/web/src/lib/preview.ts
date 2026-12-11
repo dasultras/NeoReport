@@ -8,10 +8,10 @@ import {
 import compilerWasm from "@myriaddreamin/typst-ts-web-compiler/wasm?url";
 import rendererWasm from "@myriaddreamin/typst-ts-renderer/wasm?url";
 import { findSchemaDefinition, type RJSFSchema } from "@rjsf/utils";
-import { api } from "@/lib/api";
+import { api, appBase } from "@/lib/api";
 import { isRecord } from "@/lib/migrate";
 
-const repoRoot = "/api/v1/repo";
+const repoRoot = `${appBase}api/v1/repo`;
 
 async function createTypst() {
   const response = await api.api.v1.fonts.$get();

@@ -489,10 +489,23 @@ export function createFakeDvelop() {
 
 if (import.meta.main) {
   const fake = createFakeDvelop();
+  const appPath = process.env.FAKE_DVELOP_APP_PATH;
+  const appUrl = process.env.FAKE_DVELOP_APP_URL;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: Number(process.env.FAKE_DVELOP_PORT ?? 3102),
-    fetch: fake.fetch,
+    fetch: (request) => {
+      const url = new URL(request.url);
+      if (!appPath || !appUrl || (url.pathname !== appPath && !url.pathname.startsWith(`${appPath}/`))) {
+        return fake.fetch(request);
+      }
+      return fetch(`${appUrl}${url.pathname}${url.search}`, {
+        method: request.method,
+        headers: request.headers,
+        body: request.body,
+        redirect: "manual",
+      });
+    },
   });
   console.log(`Fake d.velop listening on ${server.url}`);
 }

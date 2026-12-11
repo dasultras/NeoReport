@@ -122,13 +122,22 @@ describe("gateway and silent SSO", () => {
 
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toBe(
-      `/dms/dvelop?repoId=${fakeRepoId}&docId=${fakeObjects.plainPdf}&mode=edit`,
+      `/neoreport/dms/dvelop?repoId=${fakeRepoId}&docId=${fakeObjects.plainPdf}&mode=edit`,
     );
   });
 
   test("without d.velop credentials the API stays closed", async () => {
     expect((await call(undefined, "/api/v1/me")).status).toBe(401);
     expect((await call(undefined, `${objects}/${fakeObjects.folder}/templates`)).status).toBe(401);
+  });
+
+  test("the context entry redirects to the d.velop login when the session cookie is absent", async () => {
+    const entry = `/api/v1/dms/dvelop/client?repoId=${fakeRepoId}&docId=${fakeObjects.folder}`;
+    const redirect = await call(undefined, entry);
+    expect(redirect.status).toBe(302);
+    expect(redirect.headers.get("Location")).toBe(
+      `/identityprovider/login?redirect=${encodeURIComponent(`/neoreport${entry}`)}`,
+    );
   });
 });
 

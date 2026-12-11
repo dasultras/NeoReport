@@ -8,6 +8,7 @@ import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
 import { Scalar } from "@scalar/hono-api-reference";
 import { and, eq } from "drizzle-orm";
+import type { Handler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
 import { auth } from "./auth";
@@ -25,6 +26,8 @@ const dms =
     ? createPaperlessAdapter({ baseUrl: env.PAPERLESS_URL, token: env.PAPERLESS_TOKEN })
     : undefined;
 const webDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
+const webIndex = Bun.file(join(webDist, "index.html"));
+const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : "";
 
 const healthRoute = createRoute({
   method: "get",
@@ -557,7 +560,7 @@ app.get("/api/v1/repo/*", (c) => {
 });
 
 app.doc31("/api/openapi.json", { openapi: "3.1.0", info: { title: "NeoReport API", version: "1" } });
-app.get("/api/docs", Scalar({ url: "/api/openapi.json" }));
+app.get("/api/docs", Scalar({ url: `${appPath}/api/openapi.json` }));
 app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 app.use(
   "/assets/*",
@@ -567,7 +570,21 @@ app.use(
     onFound: (_, c) => c.header("Cache-Control", "public, max-age=31536000, immutable"),
   }),
 );
+const serveWebIndex: Handler<AppEnv> = async (c) => {
+  if (!(await webIndex.exists())) return c.notFound();
+  const response = new Response(webIndex, { headers: { "Content-Type": webIndex.type } });
+  if (!appPath) return response;
+  return new HTMLRewriter()
+    .on("base", {
+      element: (element) => {
+        element.setAttribute("href", `${appPath}/`);
+      },
+    })
+    .transform(response);
+};
+
+app.on("GET", ["/", "/index.html"], serveWebIndex);
 app.use(serveStatic({ root: webDist }));
-app.get("*", serveStatic({ root: webDist, path: "index.html" }));
+app.get("*", serveWebIndex);
 
 export type App = typeof routes;

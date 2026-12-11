@@ -18,5 +18,16 @@ const templatesDir = join(tmpdir(), "neoreport-templates");
 await rm(templatesDir, { recursive: true, force: true });
 const templates = await loadTemplateRepo(env, templatesDir);
 console.log(`Templates ${[...templates.templates.keys()].join(", ")} at ${templates.commitSha}`);
-const server = Bun.serve({ hostname: env.HOST, port: env.PORT, fetch: app.fetch });
+const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : undefined;
+const server = Bun.serve({
+  hostname: env.HOST,
+  port: env.PORT,
+  fetch(request) {
+    if (!appPath) return app.fetch(request);
+    const url = new URL(request.url);
+    if (url.pathname !== appPath && !url.pathname.startsWith(`${appPath}/`)) return app.fetch(request);
+    url.pathname = url.pathname.slice(appPath.length) || "/";
+    return app.fetch(new Request(url.href, request));
+  },
+});
 console.log(`API listening on ${server.url}`);

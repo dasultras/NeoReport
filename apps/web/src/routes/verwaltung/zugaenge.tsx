@@ -11,6 +11,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, 
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
+import { appBase } from "@/lib/api";
 import { formatDate, formatRelative } from "@/lib/format";
 import { agents, apiKeys, createApiKey, keyScopes, loginProviders, mcpUrl, type ApiKey } from "@/mock/verwaltung";
 
@@ -110,7 +111,12 @@ function ApiKeysSection() {
           </CardTitle>
           <CardDescription>
             Dokumente erzeugen über <span className="font-mono text-foreground">POST /render</span>.{" "}
-            <a href="/api/docs" target="_blank" rel="noreferrer" className="font-semibold text-primary hover:underline">
+            <a
+              href={`${appBase}api/docs`}
+              target="_blank"
+              rel="noreferrer"
+              className="font-semibold text-primary hover:underline"
+            >
               API-Dokumentation öffnen
             </a>
           </CardDescription>

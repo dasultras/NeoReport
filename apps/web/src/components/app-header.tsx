@@ -4,7 +4,7 @@ import { use } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { authClient, me } from "@/lib/api";
+import { appBase, authClient, me } from "@/lib/api";
 
 function Logo() {
   return (
@@ -34,7 +34,7 @@ function initials(name: string): string {
 
 async function signOut() {
   await authClient.signOut();
-  location.assign("/anmelden");
+  location.assign(`${appBase}anmelden`);
 }
 
 export function AppHeader() {

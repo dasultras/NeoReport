@@ -1,7 +1,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import { fakeObjects, fakeRepoId, fakeSessions } from "../packages/adapter-dvelop/src/fake-dvelop";
 import { invoice } from "./fixtures";
-import { dvelopUrl, fakeDvelopUrl } from "./playwright.config";
+import { dvelopAppPath, dvelopUrl, fakeDvelopUrl } from "./playwright.config";
 import { capturePrMedia } from "./pr-media";
 
 type FakeState = {
@@ -9,11 +9,12 @@ type FakeState = {
   children: Record<string, string[]>;
 };
 
-test.use({ baseURL: dvelopUrl });
+const appUrl = `${fakeDvelopUrl}${dvelopAppPath}`;
+test.use({ baseURL: `${appUrl}/` });
 test.describe.configure({ mode: "serial" });
 
 function entry(docId: string, mode: "create" | "edit") {
-  return `/api/v1/dms/dvelop/client?${new URLSearchParams({ repoId: fakeRepoId, docId, mode })}`;
+  return `api/v1/dms/dvelop/client?${new URLSearchParams({ repoId: fakeRepoId, docId, mode })}`;
 }
 
 async function fake(page: Page, path: string, data: unknown = {}): Promise<FakeState> {
@@ -39,20 +40,67 @@ async function fillInvoice(page: Page, invoiceNumber: string, costCenter: string
 
 async function storeVia(page: Page, button: string) {
   const [response] = await Promise.all([
-    page.waitForResponse(`**/api/v1/dms/dvelop/${fakeRepoId}/documents`),
+    page.waitForResponse(`${appUrl}/api/v1/dms/dvelop/${fakeRepoId}/documents`),
     page.getByRole("button", { name: button }).first().click(),
   ]);
   return response;
 }
 
+let outsideApp: string[] = [];
+
 test.beforeEach(async ({ context, page }) => {
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.writer, url: dvelopUrl }]);
+  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.writer, url: fakeDvelopUrl }]);
   await fake(page, "reset");
+  outsideApp = [];
+  // WHY: a request at the gateway root may reach a different app.
+  page.on("request", (request) => {
+    const { origin, pathname, protocol } = new URL(request.url());
+    const inApp = pathname === dvelopAppPath || pathname.startsWith(`${dvelopAppPath}/`);
+    if (protocol === "http:" && origin === fakeDvelopUrl && !inApp && pathname !== "/identityprovider/login") {
+      outsideApp.push(pathname);
+    }
+  });
+});
+
+test.afterEach(() => {
+  expect(outsideApp).toEqual([]);
+});
+
+test("serves the registered app path and sends expired sessions to the d.velop login", async ({ context, page }) => {
+  expect((await page.request.get(`${fakeDvelopUrl}/api/v1/templates`)).status()).toBe(404);
+
+  const assets: number[] = [];
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname.startsWith(`${dvelopAppPath}/assets/`)) assets.push(response.status());
+  });
+  expect((await page.goto(appUrl))?.status()).toBe(200);
+  await expect(page.getByRole("heading", { name: "Neues Dokument erstellen" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Rechnung/ })).toBeVisible();
+  expect(assets).not.toHaveLength(0);
+  expect(assets.filter((status) => status !== 200)).toEqual([]);
+
+  await context.clearCookies();
+  expect((await page.request.get("api/v1/templates")).status()).toBe(401);
+  await context.addCookies([{ name: "AuthSessionId", value: "expired", url: fakeDvelopUrl }]);
+  await page.goto(entry(fakeObjects.folder, "create"));
+  await expect(page).toHaveURL(
+    `${fakeDvelopUrl}/identityprovider/login?redirect=${encodeURIComponent(`${dvelopAppPath}/${entry(fakeObjects.folder, "create")}`)}`,
+  );
+  await expect(page.getByRole("heading", { name: "d.velop Anmeldung" })).toBeVisible();
+
+  const stripped = await page.request.get(`${dvelopUrl}/${entry(fakeObjects.folder, "create")}`, {
+    headers: { Cookie: `AuthSessionId=${fakeSessions.writer}` },
+    maxRedirects: 0,
+  });
+  expect(stripped.status()).toBe(302);
+  expect(stripped.headers().location).toBe(
+    `${dvelopAppPath}/dms/dvelop?${new URLSearchParams({ repoId: fakeRepoId, docId: fakeObjects.folder, mode: "create" })}`,
+  );
 });
 
 test("creates an invoice from the customer file in the chosen target category", async ({ page }) => {
   await page.goto(entry(fakeObjects.folder, "create"));
-  await expect(page).toHaveURL(/\/dms\/dvelop\?/);
+  await expect(page).toHaveURL((url) => url.origin === fakeDvelopUrl && url.pathname === `${dvelopAppPath}/dms/dvelop`);
   await expect(page.getByRole("banner").getByText("Wim Writer")).toBeVisible();
   await expect(
     page.getByRole("heading", { name: `Dokument in Kundenakte ${fakeObjects.folder} erstellen` }),
@@ -65,12 +113,19 @@ test("creates an invoice from the customer file in the chosen target category", 
   await page.getByRole("link", { name: "Weiter mit Ausgangsrechnung" }).click();
   await expect(page.getByText("Ablage in d.velop als Ausgangsrechnung")).toBeVisible();
   await expect(page.getByText("Rechnungsnummer: Bitte einen Wert angeben.")).toBeVisible();
+  const preview = page.getByRole("img", { name: "Vorschau: Rechnung" });
+  await expect(preview).toBeVisible({ timeout: 30_000 });
+  await expect(preview).not.toHaveJSProperty("naturalWidth", 0);
   await fillInvoice(page, "RE-DV-1", "4711");
   const response = await storeVia(page, "In d.velop ablegen");
   expect(response.status()).toBe(201);
   const { objectId } = await response.json();
 
   await expect(page.getByRole("heading", { name: "Im DMS abgelegt" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Im DMS öffnen" })).toHaveAttribute(
+    "href",
+    `${fakeDvelopUrl}/dms/r/${fakeRepoId}/o2/${objectId}`,
+  );
   await expect(page.getByRole("main").getByText(objectId, { exact: true })).toBeVisible();
   await expect(page.getByRole("main").getByText("1_1", { exact: true })).toBeVisible();
   const state = await fake(page, "state");
@@ -84,7 +139,7 @@ test("creates an invoice from the customer file in the chosen target category", 
 test("keeps the stored file when the folder link fails and repairs the link", async ({ page }) => {
   await fake(page, "fail-links", { enabled: true });
   await page.goto(
-    `/vorlagen/rechnung?${new URLSearchParams({ repoId: fakeRepoId, docId: fakeObjects.folder, bindingId: "rechnung-ausgang" })}`,
+    `vorlagen/rechnung?${new URLSearchParams({ repoId: fakeRepoId, docId: fakeObjects.folder, bindingId: "rechnung-ausgang" })}`,
   );
   await fillInvoice(page, "RE-DV-2", "4712");
   const response = await storeVia(page, "In d.velop ablegen");
@@ -103,7 +158,7 @@ test("keeps the stored file when the folder link fails and repairs the link", as
 });
 
 test("re-edits a stored invoice as a new version and stops on a concurrent change", async ({ page }) => {
-  const created = await page.request.post(`/api/v1/dms/dvelop/${fakeRepoId}/documents`, {
+  const created = await page.request.post(`api/v1/dms/dvelop/${fakeRepoId}/documents`, {
     data: {
       contextDocId: fakeObjects.folder,
       bindingId: "rechnung-ausgang",

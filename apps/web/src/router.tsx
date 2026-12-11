@@ -8,7 +8,7 @@ import {
 } from "@tanstack/react-router";
 import type { RJSFSchema } from "@rjsf/utils";
 import { AppHeader } from "@/components/app-header";
-import { api, me } from "@/lib/api";
+import { api, appBase, me } from "@/lib/api";
 import { loadDvelopContext, loadDvelopForm } from "@/lib/dvelop";
 import {
   actionKinds,
@@ -53,7 +53,9 @@ const zugriffRoute = createRoute({
   path: "zugriff",
   loader: async () => {
     const clientId = new URLSearchParams(window.location.search).get("client_id") ?? "";
-    const response = await fetch(`/api/auth/oauth2/public-client?${new URLSearchParams({ client_id: clientId })}`);
+    const response = await fetch(
+      `${appBase}api/auth/oauth2/public-client?${new URLSearchParams({ client_id: clientId })}`,
+    );
     const client = response.ok ? ((await response.json()) as { client_name?: string }) : {};
     return { clientId, clientName: client.client_name ?? clientId };
   },
@@ -106,7 +108,7 @@ const formularRoute = createRoute({
   loader: async ({ params: { templateId }, deps: { dmsObjectId, repoId, docId, bindingId } }) => {
     const [schema, example, dms] = await Promise.all([
       api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } }),
-      fetch(`/api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`),
+      fetch(`${appBase}api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`),
       api.api.v1.dms.status.$get(),
     ]);
     if (schema.status === 404) return undefined;
@@ -259,7 +261,7 @@ const routeTree = rootRoute.addChildren([
   ]),
 ]);
 
-export const router = createRouter({ routeTree, scrollRestoration: true });
+export const router = createRouter({ routeTree, basepath: appBase, scrollRestoration: true });
 
 declare module "@tanstack/react-router" {
   interface Register {

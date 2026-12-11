@@ -15,7 +15,7 @@ const dmsSchema = z.union([
     DVELOP_BASE_URL: httpUrlSchema,
     DVELOP_APP_PATH: z
       .string()
-      .regex(/^\/[\w.~-]+$/)
+      .regex(/^\/(?!\.{1,2}$)[\w.~-]+$/)
       .default("/neoreport"),
     DVELOP_ADMIN_GROUPS: groupsSchema,
     DVELOP_USER_GROUPS: groupsSchema,
