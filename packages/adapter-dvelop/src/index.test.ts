@@ -215,6 +215,20 @@ describe("store", () => {
     );
     expect(fake.state.objects.get(fakeObjects.plainPdf)?.versions).toHaveLength(2);
   });
+
+  test("accepts only one concurrent update from the same base version", async () => {
+    const headers = session(fakeSessions.writer);
+    const update = { fileName: "rechnung.pdf", pdf, properties: { "40": ["RE-ALT-2"] }, expectedVersion: "1_1" };
+
+    const [first, second] = await Promise.allSettled([
+      adapter.update(headers, fakeRepoId, fakeObjects.plainPdf, update),
+      adapter.update(headers, fakeRepoId, fakeObjects.plainPdf, update),
+    ]);
+
+    expect(first?.status).toBe("fulfilled");
+    expect(second).toMatchObject({ status: "rejected", reason: expect.any(DmsConflictError) });
+    expect(fake.state.objects.get(fakeObjects.plainPdf)?.versions).toHaveLength(2);
+  });
 });
 
 describe("validation and value lists", () => {

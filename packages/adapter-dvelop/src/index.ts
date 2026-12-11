@@ -218,6 +218,7 @@ export function createDvelopAdapter({
   fetchImpl?: Fetch;
 }) {
   const origin = new URL(baseUrl).origin;
+  const activeVersionUpdates = new Set<string>();
 
   function loginUrl(redirect?: string): string {
     const target = redirect !== undefined && isLocalPath(redirect) ? redirect : `${appPath}/`;
@@ -484,23 +485,29 @@ export function createDvelopAdapter({
         alterationText?: string;
       },
     ): Promise<DmsStoreResult> {
-      const [current] = await versions(headers, repoId, objectId);
-      // WHY: the DMSApp contract offers no atomic revision condition, so the base version is compared first
-      if (current?.id !== expectedVersion) {
-        throw new DmsConflictError(`d.velop object ${objectId} is at version ${current?.id}, not ${expectedVersion}`);
-      }
-      const contentLocationUri = await upload(headers, repoId, pdf);
       const path = repoPath(repoId, `/o2m/${segment(objectId)}`);
-      const body = {
-        filename: fileName,
-        sourceId: sourceId(repoId),
-        contentLocationUri,
-        sourceProperties: { properties: sourceProperties(properties) },
-        ...(alterationText && { alterationText }),
-      };
-      await ok(await send(headers, "PUT", path, body), path);
-      const [stored] = await versions(headers, repoId, objectId);
-      return { objectId, versionId: stored?.id, href: detailsHref(repoId, objectId) };
+      if (activeVersionUpdates.has(path)) throw new DmsConflictError(`d.velop object ${objectId} is being updated`);
+      activeVersionUpdates.add(path);
+      try {
+        const [current] = await versions(headers, repoId, objectId);
+        // WHY: the DMSApp contract offers no atomic revision condition, so the base version is compared first
+        if (current?.id !== expectedVersion) {
+          throw new DmsConflictError(`d.velop object ${objectId} is at version ${current?.id}, not ${expectedVersion}`);
+        }
+        const contentLocationUri = await upload(headers, repoId, pdf);
+        const body = {
+          filename: fileName,
+          sourceId: sourceId(repoId),
+          contentLocationUri,
+          sourceProperties: { properties: sourceProperties(properties) },
+          ...(alterationText && { alterationText }),
+        };
+        await ok(await send(headers, "PUT", path, body), path);
+        const [stored] = await versions(headers, repoId, objectId);
+        return { objectId, versionId: stored?.id, href: detailsHref(repoId, objectId) };
+      } finally {
+        activeVersionUpdates.delete(path);
+      }
     },
 
     async registerExtensions(headers: Headers, extensions: DvelopExtension[]): Promise<string[]> {
