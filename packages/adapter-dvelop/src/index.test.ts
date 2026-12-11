@@ -197,6 +197,81 @@ describe("store", () => {
     expect(fake.state.children.get(fakeObjects.folder)?.size).toBe(0);
   });
 
+  test("reports the committed document before reading the version or linking it", async () => {
+    const calls: string[] = [];
+    const observing = createDvelopAdapter({
+      baseUrl,
+      appPath: "/neoreport",
+      fetchImpl: (url, init) => {
+        calls.push(`${init.method ?? "GET"} ${new URL(url).pathname}`);
+        return fake.fetch(new Request(url, init));
+      },
+    });
+    const stored = await observing.create(session(fakeSessions.writer), fakeRepoId, {
+      renderId: "with-checkpoint",
+      fileName: "rechnung.pdf",
+      pdf,
+      categoryId: "RECH",
+      properties: {},
+      parentId: fakeObjects.folder,
+      onCommitted: async ({ objectId }: { objectId: string }) => {
+        calls.push(`committed ${objectId}`);
+      },
+    });
+
+    expect(calls.slice(2)).toEqual([
+      `committed ${stored.objectId}`,
+      `GET /dms/r/${fakeRepoId}/o2m/${stored.objectId}/v`,
+      `POST /dms/r/${fakeRepoId}/o2m/${fakeObjects.folder}/children`,
+    ]);
+  });
+
+  test("classifies a lost response after a DMS write as uncertain", async () => {
+    const disconnecting = createDvelopAdapter({
+      baseUrl,
+      appPath: "/neoreport",
+      fetchImpl: async (url, init) => {
+        const response = await fake.fetch(new Request(url, init));
+        if (init.method === "POST" && new URL(url).pathname.endsWith("/o2m")) throw new Error("connection reset");
+        return response;
+      },
+    });
+
+    await expect(
+      disconnecting.create(session(fakeSessions.writer), fakeRepoId, {
+        renderId: "lost-response",
+        fileName: "rechnung.pdf",
+        pdf,
+        categoryId: "RECH",
+        properties: {},
+      }),
+    ).rejects.toThrow("d.velop write outcome is unknown");
+    expect(fake.state.objects.size).toBe(4);
+  });
+
+  test("preserves ignored-property warnings from a successful DMS response", async () => {
+    const code = "DmsApp-Mapping-IgnoredNotModifiableDestinationProperty";
+    const warning = { code, title: "Ignored source property", data: { sourceItemId: "42", sourceItemValue: "4711" } };
+    const warningAdapter = createDvelopAdapter({
+      baseUrl,
+      appPath: "/neoreport",
+      fetchImpl: async (url, init) => {
+        const response = await fake.fetch(new Request(url, init));
+        if (init.method !== "PUT" || !response.ok) return response;
+        return Response.json({ responseDetails: [warning] }, { status: response.status });
+      },
+    });
+
+    const stored = await warningAdapter.update(session(fakeSessions.writer), fakeRepoId, fakeObjects.plainPdf, {
+      fileName: "rechnung.pdf",
+      pdf,
+      properties: { "42": ["4711"] },
+      expectedVersion: "1_1",
+    });
+    expect(stored).toMatchObject({ objectId: fakeObjects.plainPdf, versionId: "2_2" });
+    expect(stored).toHaveProperty("warnings", [{ code, message: "Ignored source property", property: "42" }]);
+  });
+
   test("reports a failed folder link and repairs it without uploading again", async () => {
     const headers = session(fakeSessions.writer);
     fake.state.failLinks = true;

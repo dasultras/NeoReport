@@ -58,6 +58,17 @@ const validationFailure = z.object({
   details: z.string().optional(),
   propertyFieldId: z.string().optional(),
 });
+const writeResponse = z.object({
+  responseDetails: z
+    .array(
+      z.object({
+        code: z.string(),
+        title: z.string().nullish(),
+        data: z.object({ sourceItemId: z.string().nullish() }).nullish(),
+      }),
+    )
+    .optional(),
+});
 const linkFailures = z.object({
   linkDocumentErrorPageModels: z
     .array(
@@ -93,6 +104,13 @@ export type DvelopObject = {
 };
 export type DvelopVersion = { id: string; alterationText: string; mainblobHref?: string };
 export type DvelopExtension = { id: string; context: string; uriTemplate: string; [key: string]: unknown };
+export type DvelopStoreResult = DmsStoreResult & { warnings?: { code: string; message: string; property?: string }[] };
+
+export class DvelopWriteUncertainError extends Error {
+  constructor(cause?: unknown) {
+    super("d.velop write outcome is unknown", { cause });
+  }
+}
 
 const dossier = 1;
 const alreadyLinked = 71;
@@ -214,6 +232,22 @@ async function ok(response: Response, path: string): Promise<Response> {
   throw new Error(`d.velop ${path} failed with ${response.status}: ${await response.text()}`);
 }
 
+async function writeWarnings(response: Response): Promise<Pick<DvelopStoreResult, "warnings">> {
+  if (!response.headers.get("Content-Type")?.includes("json")) return {};
+  const parsed = writeResponse.safeParse(await response.json().catch(() => undefined));
+  if (!parsed.success) {
+    return {
+      warnings: [{ code: "unreadable-dms-response", message: "Die DMS-Rückmeldung konnte nicht gelesen werden." }],
+    };
+  }
+  const warnings = parsed.data.responseDetails?.map(({ code, title, data }) => ({
+    code,
+    message: title || code,
+    property: data?.sourceItemId ?? undefined,
+  }));
+  return warnings?.length ? { warnings } : {};
+}
+
 export function createDvelopAdapter({
   baseUrl,
   appPath,
@@ -263,8 +297,29 @@ export function createDvelopAdapter({
     return schema.parse(await (await ok(await request(headers, path), path)).json());
   }
 
-  async function send(headers: Headers, method: string, path: string, body: unknown, type = "application/json") {
-    return request(headers, path, { method, body: JSON.stringify(body), headers: { "Content-Type": type } });
+  async function send(
+    headers: Headers,
+    method: string,
+    path: string,
+    body: unknown,
+    type = "application/json",
+    signal?: AbortSignal,
+  ) {
+    return request(headers, path, { method, body: JSON.stringify(body), headers: { "Content-Type": type }, signal });
+  }
+
+  async function write(headers: Headers, method: "POST" | "PUT", path: string, body: unknown) {
+    let response: Response;
+    try {
+      response = await send(headers, method, path, body, "application/hal+json", AbortSignal.timeout(30_000));
+    } catch (error) {
+      if (error instanceof DmsSessionExpiredError || error instanceof DmsNotFoundError) throw error;
+      throw new DvelopWriteUncertainError(error);
+    }
+    if (!response.ok && (response.status < 400 || response.status === 408 || response.status >= 500)) {
+      throw new DvelopWriteUncertainError(`${method} ${path} returned ${response.status}`);
+    }
+    return ok(response, path);
   }
 
   async function versions(headers: Headers, repoId: string, objectId: string): Promise<DvelopVersion[]> {
@@ -445,6 +500,7 @@ export function createDvelopAdapter({
         categoryId,
         properties,
         parentId,
+        onCommitted,
       }: {
         renderId: string;
         fileName: string;
@@ -452,8 +508,9 @@ export function createDvelopAdapter({
         categoryId: string;
         properties: Record<string, string[]>;
         parentId?: string;
+        onCommitted?: (stored: DmsStoreResult) => Promise<void>;
       },
-    ): Promise<DmsStoreResult> {
+    ): Promise<DvelopStoreResult> {
       const contentLocationUri = await upload(headers, repoId, pdf);
       const path = repoPath(repoId, "/o2m");
       // WHY: without parentId the target category wins over a folder's default category; the link follows separately
@@ -464,12 +521,20 @@ export function createDvelopAdapter({
         contentLocationUri,
         sourceProperties: { properties: sourceProperties(properties), uniqueTag: renderId },
       };
-      const response = await ok(await send(headers, "POST", path, body, "application/hal+json"), path);
-      const location = response.headers.get("Location");
-      if (!location) throw new Error("d.velop store returned no Location");
-      const objectId = new URL(trustedPath(location, `${path}/`), origin).pathname.split("/").at(-1)!;
+      const response = await write(headers, "POST", path, body);
+      let objectId: string;
+      try {
+        const location = response.headers.get("Location") ?? "";
+        const objectPath = `${path}/`;
+        objectId = segment(new URL(trustedPath(location, objectPath), origin).pathname.slice(objectPath.length));
+      } catch (error) {
+        throw new DvelopWriteUncertainError(error);
+      }
+      const committed = { objectId, href: detailsHref(repoId, objectId) };
+      await onCommitted?.(committed);
+      const warnings = await writeWarnings(response);
       const [current] = await versions(headers, repoId, objectId);
-      const stored = { objectId, versionId: current?.id, href: detailsHref(repoId, objectId) };
+      const stored = { ...committed, ...warnings, versionId: current?.id };
       if (!parentId) return stored;
       try {
         await linkToFolder(headers, repoId, parentId, objectId);
@@ -490,14 +555,16 @@ export function createDvelopAdapter({
         properties,
         expectedVersion,
         alterationText,
+        onCommitted,
       }: {
         fileName: string;
         pdf: ArrayBuffer;
         properties: Record<string, string[]>;
         expectedVersion: string;
         alterationText?: string;
+        onCommitted?: (stored: DmsStoreResult) => Promise<void>;
       },
-    ): Promise<DmsStoreResult> {
+    ): Promise<DvelopStoreResult> {
       const path = repoPath(repoId, `/o2m/${segment(objectId)}`);
       if (activeVersionUpdates.has(path)) throw new DmsConflictError(`d.velop object ${objectId} is being updated`);
       activeVersionUpdates.add(path);
@@ -515,9 +582,12 @@ export function createDvelopAdapter({
         if (current?.id !== expectedVersion) {
           throw new DmsConflictError(`d.velop object ${objectId} is at version ${current?.id}, not ${expectedVersion}`);
         }
-        await ok(await send(headers, "PUT", path, body, "application/hal+json"), path);
+        const response = await write(headers, "PUT", path, body);
+        const committed = { objectId, href: detailsHref(repoId, objectId) };
+        await onCommitted?.(committed);
+        const warnings = await writeWarnings(response);
         const [stored] = await versions(headers, repoId, objectId);
-        return { objectId, versionId: stored?.id, href: detailsHref(repoId, objectId) };
+        return { ...committed, ...warnings, versionId: stored?.id };
       } finally {
         activeVersionUpdates.delete(path);
       }
