@@ -425,7 +425,7 @@ export function createApiKey(name: string, scope: ApiKey["scope"]): { key: ApiKe
   return { key: { id: suffix, name, suffix, scope, createdAt: new Date().toISOString() }, secret };
 }
 
-export const mcpUrl = "https://vorlagen.musterstadt.example/mcp";
+export const mcpUrl = "https://vorlagen.musterstadt.example/api/mcp";
 
 export type Agent = { id: string; name: string; person: string; scope: string; lastSeenAt: string };
 
