@@ -28,10 +28,13 @@ def write_json(path, value):
 
 @functools.cache
 def footage_frames(source):
+    path = PUBLIC / "footage" / f"{source}.mp4"
+    if not path.is_file():
+        raise ValueError(f"Missing footage {source}. Record the demo scenes first (see Demo/README.md).")
     raw = subprocess.check_output([
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json",
         "-show_entries", "stream=avg_frame_rate,nb_frames",
-        str(PUBLIC / "footage" / f"{source}.mp4"),
+        str(path),
     ], text=True)
     stream = json.loads(raw)["streams"][0]
     if stream["avg_frame_rate"] != f"{FPS}/1":

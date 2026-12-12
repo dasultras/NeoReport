@@ -1,10 +1,23 @@
 # NeoReport video demo
 
-Remotion renders the trailer, walkthrough, and overview at 1920 × 1080 and 30 fps. The screen recordings in `public/footage/` use NeoReport development fixtures. The Paperless clip starts at the document detail. Remocn provides the title animation, and ElevenLabs generates the German narration and caption timings.
+Remotion renders the trailer, walkthrough, and overview at 1920 × 1080 and 30 fps. Playwright records the NeoReport E2E fixtures into `public/footage/`. The Paperless clip starts at the document detail. Remocn provides the title animation, and ElevenLabs generates the German narration and caption timings.
+
+## Record the footage
+
+Install Node.js 26, Bun, Typst 0.14.2, Python 3, Docker with Compose, and FFmpeg with libx264 on `PATH`. Run the recording steps from the repository root.
+
+```sh
+bun install --frozen-lockfile
+bun x --no-install playwright install chromium
+docker compose -f compose.dev.yml up -d --wait
+bun x --no-install playwright test --config Demo/playwright.config.ts
+```
+
+The recorder starts the app with the E2E template repository and writes MP4 clips into `Demo/public/footage/`. Set `E2E_PORT` when port 3000 is already in use.
 
 ## Render the silent trailer
 
-From the repository root, with Node.js 26, Python 3, and FFmpeg on `PATH`:
+After recording the footage, start the render from the repository root.
 
 ```sh
 cd Demo

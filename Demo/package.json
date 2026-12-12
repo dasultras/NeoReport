@@ -1,6 +1,7 @@
 {
   "name": "neoreport-demo-video",
   "private": true,
+  "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
     "studio": "remotion studio src/index.tsx"

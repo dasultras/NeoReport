@@ -93,7 +93,7 @@ function Capture({ clips, length }: Pick<Scene, "clips" | "length">) {
         if (remaining <= 0) return null;
         const footage = Math.min(clip.length, remaining);
         const isLast = index === clips.length - 1 || footage === remaining;
-        const showResult = clip.src.endsWith("/store.mp4") && clip.start >= 150;
+        const showResult = clip.src.endsWith("/store-result.mp4");
         const video = (
           <OffthreadVideo
             muted
