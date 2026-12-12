@@ -1,0 +1,17 @@
+{
+  "name": "@neoreport/xential",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc",
+    "test": "bun test --no-env-file"
+  },
+  "dependencies": {
+    "@rjsf/utils": "6.11.1",
+    "@rjsf/validator-ajv8": "6.11.1"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}
