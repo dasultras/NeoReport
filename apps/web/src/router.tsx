@@ -7,7 +7,8 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import type { RJSFSchema } from "@rjsf/utils";
-import { AppHeader } from "@/components/app-header";
+import { AppShell } from "@/components/app-header";
+import { NotFound, RouteError } from "@/components/route-fallbacks";
 import {
   adminBatchStatuses,
   auditActionLabels,
@@ -34,7 +35,13 @@ function positiveInt(value: unknown): number | undefined {
   return Number.isInteger(number) && number >= 1 ? number : undefined;
 }
 
-const rootRoute = createRootRoute();
+const rootRoute = createRootRoute({
+  notFoundComponent: () => (
+    <AppShell>
+      <NotFound />
+    </AppShell>
+  ),
+});
 
 const anmeldenRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -68,10 +75,9 @@ const appRoute = createRoute({
     if (!(await me)) throw redirect({ to: "/anmelden", replace: true });
   },
   component: () => (
-    <>
-      <AppHeader />
+    <AppShell>
       <Outlet />
-    </>
+    </AppShell>
   ),
 });
 
@@ -172,11 +178,15 @@ const dvelopRoute = createRoute({
   }),
   loaderDeps: ({ search }) => search,
   loader: ({ deps }) => loadDvelopContext(deps),
+  errorComponent: (props) => (
+    <AppShell>
+      <RouteError {...props} />
+    </AppShell>
+  ),
   component: () => (
-    <>
-      <AppHeader />
+    <AppShell>
       <Outlet />
-    </>
+    </AppShell>
   ),
 });
 
@@ -339,7 +349,12 @@ const routeTree = rootRoute.addChildren([
   ]),
 ]);
 
-export const router = createRouter({ routeTree, basepath: appBase, scrollRestoration: true });
+export const router = createRouter({
+  routeTree,
+  basepath: appBase,
+  scrollRestoration: true,
+  defaultErrorComponent: RouteError,
+});
 
 declare module "@tanstack/react-router" {
   interface Register {

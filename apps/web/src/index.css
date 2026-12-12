@@ -102,6 +102,11 @@
     @apply border-border outline-ring/50;
   }
 
+  /* WHY: keyboard focus must not scroll under the sticky header (57/65 px) or the mobile tab bar */
+  html {
+    @apply scroll-pt-16 scroll-pb-2 max-md:scroll-pb-[calc(80px+env(safe-area-inset-bottom))] md:scroll-pt-18;
+  }
+
   body {
     @apply bg-background font-sans text-foreground antialiased;
   }

@@ -121,7 +121,7 @@ export function FertigPage() {
           </Alert>
         ) : null}
 
-        <Card size="sm">
+        <Card>
           <CardContent className="flex flex-wrap items-center gap-x-5 gap-y-4">
             <div className="flex min-w-0 flex-1 basis-60 flex-col gap-1.5">
               <span className="font-mono font-semibold break-all">{doc.fileName}</span>

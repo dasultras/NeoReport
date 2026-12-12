@@ -11,25 +11,11 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { toast } from "@/components/ui/toast";
 import { adminBatchStatuses } from "@/lib/admin-filters";
 import { api } from "@/lib/api";
+import { batchStatus, batchStatuses, itemStatuses } from "@/lib/batch-status";
 import { formatDateTime, formatNumber } from "@/lib/format";
 
 type Batch = InferResponseType<typeof api.api.v1.admin.batches.$get, 200>[number];
 type Detail = InferResponseType<(typeof api.api.v1.admin.batches)[":batchId"]["$get"], 200>;
-type BatchStatus = (typeof adminBatchStatuses)[number];
-
-const statusLabels = {
-  laufend: "Läuft",
-  fehlgeschlagen: "Fehlgeschlagen",
-  abgebrochen: "Abgebrochen",
-  abgeschlossen: "Abgeschlossen",
-} satisfies Record<BatchStatus, string>;
-
-function statusOf(batch: Batch): BatchStatus {
-  if (batch.pending > 0) return "laufend";
-  if (batch.failed > 0) return "fehlgeschlagen";
-  if (batch.cancelled > 0) return "abgebrochen";
-  return "abgeschlossen";
-}
 
 const helper = createColumnHelper<DataTableFeatures, Batch>();
 const columns = helper.columns([
@@ -57,16 +43,15 @@ const columns = helper.columns([
     cell: ({ row }) =>
       formatNumber(row.original.total - row.original.pending) + " von " + formatNumber(row.original.total),
   }),
-  helper.accessor(statusOf, {
+  helper.accessor(batchStatus, {
     id: "status",
     header: "Status",
     cell: ({ getValue }) => (
-      <Badge variant={getValue() === "fehlgeschlagen" ? "destructive" : "secondary"}>{statusLabels[getValue()]}</Badge>
+      <Badge variant={batchStatuses[getValue()].variant}>{batchStatuses[getValue()].label}</Badge>
     ),
   }),
 ]);
 
-const itemLabels = { pending: "Offen", succeeded: "Fertig", failed: "Fehlgeschlagen", cancelled: "Abgebrochen" };
 const itemHelper = createColumnHelper<DataTableFeatures, Detail["items"][number]>();
 const itemColumns = itemHelper.columns([
   itemHelper.accessor("id", {
@@ -75,7 +60,7 @@ const itemColumns = itemHelper.columns([
   }),
   itemHelper.accessor("status", {
     header: "Status",
-    cell: ({ getValue }) => itemLabels[getValue()],
+    cell: ({ getValue }) => itemStatuses[getValue()].label,
   }),
   itemHelper.accessor("updatedAt", {
     header: "Letzte Änderung",
@@ -129,7 +114,7 @@ function JobDetail({ batch }: { batch: Detail }) {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">
-          {batch.succeeded} fertig · {batch.pending} offen · {batch.failed} fehlgeschlagen · {batch.cancelled}{" "}
+          {batch.succeeded} fertig · {batch.pending} ausstehend · {batch.failed} fehlgeschlagen · {batch.cancelled}{" "}
           abgebrochen
         </p>
         <div className="flex flex-wrap gap-2">
@@ -187,7 +172,7 @@ export function VerwaltungAuftraegePage() {
           <NativeSelectOption value="">Alle Status</NativeSelectOption>
           {adminBatchStatuses.map((value) => (
             <NativeSelectOption key={value} value={value}>
-              {statusLabels[value]}
+              {batchStatuses[value].label}
             </NativeSelectOption>
           ))}
         </NativeSelect>
@@ -197,7 +182,7 @@ export function VerwaltungAuftraegePage() {
           <DataTable
             label="Aufträge"
             columns={columns}
-            data={status ? batches.filter((job) => statusOf(job) === status) : batches}
+            data={status ? batches.filter((job) => batchStatus(job) === status) : batches}
             getRowId={(job) => job.batchId}
             emptyText="Keine Aufträge für diesen Status."
           />

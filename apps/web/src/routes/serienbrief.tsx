@@ -27,6 +27,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { api, appBase, me } from "@/lib/api";
+import { batchStatus, batchStatuses, itemStatus } from "@/lib/batch-status";
+import { errorToast } from "@/lib/error-texts";
 import { formatNumber, formatRelative } from "@/lib/format";
 
 type Batch = {
@@ -52,10 +54,8 @@ type Item = {
 };
 
 function BatchStatusBadge({ batch }: { batch: Pick<Batch, "pending" | "failed" | "cancelled"> }) {
-  if (batch.pending > 0) return <Badge variant="secondary">Läuft</Badge>;
-  if (batch.failed > 0) return <Badge variant="destructive">{formatNumber(batch.failed)} fehlgeschlagen</Badge>;
-  if (batch.cancelled > 0) return <Badge variant="secondary">{formatNumber(batch.cancelled)} abgebrochen</Badge>;
-  return <Badge variant="success">Fertig</Badge>;
+  const { label, variant } = batchStatuses[batchStatus(batch)];
+  return <Badge variant={variant}>{label}</Badge>;
 }
 
 function BatchProgress({ batch, label }: { batch: Batch; label: string }) {
@@ -64,6 +64,9 @@ function BatchProgress({ batch, label }: { batch: Batch; label: string }) {
     <Progress value={done} max={batch.total} aria-label={label} className="min-w-32 gap-1.5">
       <span className="font-mono text-xs">
         {formatNumber(done)} von {formatNumber(batch.total)}
+        {batch.failed > 0 ? (
+          <span className="text-destructive"> · {formatNumber(batch.failed)} fehlgeschlagen</span>
+        ) : null}
       </span>
     </Progress>
   );
@@ -155,7 +158,11 @@ export function SerienbriefPage() {
         setSubmitting(false);
         return;
       }
-      if (response.status !== 202) throw new Error(`Die API antwortet mit ${response.status}.`);
+      if (response.status !== 202) {
+        setSubmitting(false);
+        toast.add(errorToast("batchStart", response.status));
+        return;
+      }
       const batch = await response.json();
       toast.add({
         type: "success",
@@ -163,13 +170,9 @@ export function SerienbriefPage() {
         description: `${formatNumber(batch.total)} Empfänger werden im Hintergrund verarbeitet.`,
       });
       await navigate({ to: "/serienbrief/$batchId", params: { batchId: batch.batchId } });
-    } catch (error) {
+    } catch {
       setSubmitting(false);
-      toast.add({
-        type: "error",
-        title: "Der Serienbrief konnte nicht gestartet werden.",
-        description: error instanceof Error ? error.message : "Versuch es gleich noch einmal.",
-      });
+      toast.add(errorToast("batchStart"));
     }
   }
 
@@ -321,18 +324,6 @@ export function SerienbriefPage() {
   );
 }
 
-const itemStatuses = {
-  pending: { label: "Ausstehend", variant: "secondary" },
-  retrying: { label: "Wird wiederholt", variant: "warning" },
-  succeeded: { label: "Fertig", variant: "success" },
-  failed: { label: "Fehlgeschlagen", variant: "destructive" },
-  cancelled: { label: "Abgebrochen", variant: "secondary" },
-} as const;
-
-function itemStatus(item: Item) {
-  return item.status === "pending" && item.error ? itemStatuses.retrying : itemStatuses[item.status];
-}
-
 const itemHelper = createColumnHelper<DataTableFeatures, Item>();
 
 function itemColumns(batchId: string, target: Target) {
@@ -419,7 +410,10 @@ export function SerienbriefBatchPage() {
         param: { batchId: batch.batchId },
         json: {},
       });
-      if (response.status !== 202) throw new Error(`Die API antwortet mit ${response.status}.`);
+      if (response.status !== 202) {
+        toast.add(errorToast("batchRetry", response.status));
+        return;
+      }
       const { retried } = await response.json();
       toast.add({
         type: retried > 0 ? "success" : "info",
@@ -427,12 +421,8 @@ export function SerienbriefBatchPage() {
         description: retried > 0 ? `${formatNumber(retried)} Empfänger sind wieder in der Warteschlange.` : undefined,
       });
       await router.invalidate();
-    } catch (error) {
-      toast.add({
-        type: "error",
-        title: "Die Wiederholung konnte nicht gestartet werden.",
-        description: error instanceof Error ? error.message : "Versuch es gleich noch einmal.",
-      });
+    } catch {
+      toast.add(errorToast("batchRetry"));
     } finally {
       setRetrying(false);
     }

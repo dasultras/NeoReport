@@ -21,6 +21,7 @@ import { toast } from "@/components/ui/toast";
 import { api, me } from "@/lib/api";
 import { saveDocument } from "@/lib/documents";
 import { clientUrl, type DvelopForm, objectParam, repos } from "@/lib/dvelop";
+import { actionErrors, errorToast } from "@/lib/error-texts";
 import { renderPreview } from "@/lib/preview";
 import { withRequiredExamples } from "@/lib/preview-payload";
 
@@ -226,52 +227,38 @@ function TemplateForm({
 
   async function generate() {
     setGenerating(true);
-    try {
-      const response = await api.api.v1.render.$post({ json: { templateId, payload: formData } });
-      if (response.status === 507) throw new Error("Das PDF ist größer als der gesamte PDF-Speicher.");
-      if (!response.ok) throw new Error(`Die Render-API antwortet mit ${response.status}.`);
-      const renderId = response.headers.get("X-Render-Id");
-      if (!renderId) throw new Error("Die Render-API liefert keine Render-ID.");
-      await navigate({ to: "/fertig/$documentId", params: { documentId: renderId } });
-    } catch (error) {
+    const response = await api.api.v1.render.$post({ json: { templateId, payload: formData } }).catch(() => undefined);
+    const renderId = response?.ok ? response.headers.get("X-Render-Id") : null;
+    if (!renderId) {
       setGenerating(false);
-      toast.add({
-        type: "error",
-        title: "Das PDF konnte nicht erzeugt werden.",
-        description: error instanceof Error ? error.message : "Versuch es gleich noch einmal.",
-      });
+      toast.add(errorToast("render", response?.status));
+      return;
     }
+    await navigate({ to: "/fertig/$documentId", params: { documentId: renderId } });
   }
 
   async function store(dmsAdapter: string) {
     setStoring(true);
-    try {
-      const response = await api.api.v1.dms.store.$post({
-        json: { templateId, payload: formData, renderId: retryRenderId.current },
-      });
-      if (!response.ok) {
-        const failure: unknown = await response.json().catch(() => undefined);
-        if (isRecord(failure) && typeof failure.renderId === "string") retryRenderId.current = failure.renderId;
-        throw new Error(`Die API antwortet mit ${response.status}. Ein neuer Versuch legt kein Duplikat an.`);
-      }
-      const stored = await response.json();
-      const document = saveDocument({
-        templateId,
-        title,
-        fileName: `${templateId}.pdf`,
-        payload: formData,
-        manifest: undefined,
-        dms: { adapter: dmsAdapter, objectId: stored.objectId, href: stored.href },
-      });
-      await navigate({ to: "/fertig/$documentId", params: { documentId: document.id } });
-    } catch (error) {
+    const response = await api.api.v1.dms.store
+      .$post({ json: { templateId, payload: formData, renderId: retryRenderId.current } })
+      .catch(() => undefined);
+    if (!response?.ok) {
+      const failure: unknown = await response?.json().catch(() => undefined);
+      if (isRecord(failure) && typeof failure.renderId === "string") retryRenderId.current = failure.renderId;
       setStoring(false);
-      toast.add({
-        type: "error",
-        title: "Das PDF konnte nicht im DMS abgelegt werden.",
-        description: error instanceof Error ? error.message : "Versuch es gleich noch einmal.",
-      });
+      toast.add(errorToast("dmsStore", response?.status));
+      return;
     }
+    const stored = await response.json();
+    const document = saveDocument({
+      templateId,
+      title,
+      fileName: `${templateId}.pdf`,
+      payload: formData,
+      manifest: undefined,
+      dms: { adapter: dmsAdapter, objectId: stored.objectId, href: stored.href },
+    });
+    await navigate({ to: "/fertig/$documentId", params: { documentId: document.id } });
   }
 
   async function storeInDvelop(form: NonNullable<typeof dvelopForm>) {
@@ -308,13 +295,12 @@ function TemplateForm({
       });
       if (response.status === 409) {
         const conflict = await response.json();
+        setStoring(false);
         if (conflict.reason === "request-changed") {
           sessionStorage.removeItem(storageKey);
-          throw new Error(
-            "Der ursprüngliche Vorgang passt nicht zu diesen Eingaben. Prüf sie und sende das Formular erneut.",
-          );
+          toast.add(errorToast("dvelopStore", 409));
+          return;
         }
-        setStoring(false);
         setDvelopState(conflict.reason === "dms-review-required" ? { renderId: conflict.renderId } : "conflict");
         return;
       }
@@ -335,13 +321,19 @@ function TemplateForm({
           goToStep(steps.findIndex((step) => step.key === stepOf(first)));
         }
         const other = details.flatMap(({ property, message }) => (property || !message ? [] : [message]));
-        throw new Error(
-          [fieldErrors.length > 0 ? "Prüf die markierten Felder." : "", ...other].filter(Boolean).join(" "),
-        );
+        setStoring(false);
+        toast.add({
+          ...errorToast("dvelopStore", 422),
+          description: [fieldErrors.length > 0 ? actionErrors.dvelopStore[422] : "", ...other]
+            .filter(Boolean)
+            .join(" "),
+        });
+        return;
       }
-      if (response.status === 403) throw new Error("Du hast in NeoReport nur Leserechte.");
       if (!response.ok) {
-        throw new Error(`d.velop antwortet mit Status ${response.status}.`);
+        setStoring(false);
+        toast.add(errorToast("dvelopStore", response.status));
+        return;
       }
       const stored = await response.json();
       const document = saveDocument({
@@ -354,13 +346,9 @@ function TemplateForm({
       });
       await navigate({ to: "/fertig/$documentId", params: { documentId: document.id } });
       sessionStorage.removeItem(storageKey);
-    } catch (error) {
+    } catch {
       setStoring(false);
-      toast.add({
-        type: "error",
-        title: "Das PDF konnte nicht in d.velop abgelegt werden.",
-        description: error instanceof Error ? error.message : "Versuch es gleich noch einmal.",
-      });
+      toast.add(errorToast("dvelopStore"));
     }
   }
 

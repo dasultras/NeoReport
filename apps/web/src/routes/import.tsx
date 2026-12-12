@@ -374,7 +374,7 @@ export function ImportPage() {
 
       {picked ? (
         <>
-          <Card size="sm">
+          <Card>
             <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-3">
               <span
                 aria-hidden="true"

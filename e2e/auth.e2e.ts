@@ -18,7 +18,8 @@ test("signs in via single sign-on and signs out again", async ({ page }) => {
     organization: expect.objectContaining({ slug: "neoreport" }),
   });
 
-  await page.getByRole("button", { name: "Abmelden" }).click();
+  await page.getByRole("button", { name: /^Benutzermenü/ }).click();
+  await page.getByRole("menuitem", { name: "Abmelden" }).click();
   await expect(signIn).toBeVisible();
   await expect(page).toHaveURL(/\/anmelden$/);
   expect((await page.request.get("/api/v1/me")).status()).toBe(401);

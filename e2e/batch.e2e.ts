@@ -85,7 +85,7 @@ test("renders a serial letter as PDF files and restores each recipient from its 
 
   await page.getByRole("link", { name: "Alle Serienbriefe" }).click();
   const batches = page.getByRole("table", { name: "Deine Serienbriefe" });
-  await expect(batches.getByRole("row", { name: /rechnung/ }).first()).toContainText("Fertig");
+  await expect(batches.getByRole("row", { name: /rechnung/ }).first()).toContainText("Abgeschlossen");
   expect(await (await page.request.get("/api/v1/batches")).json()).toContainEqual(
     expect.objectContaining({ batchId, templateId: "rechnung", target: "download", total: 2, succeeded: 2 }),
   );

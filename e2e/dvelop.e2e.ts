@@ -111,7 +111,9 @@ test("creates an invoice from the customer file in the chosen target category", 
   await page.goto(entry(fakeObjects.folder, "create"));
   await expect(page).toHaveURL((url) => url.origin === fakeDvelopUrl && url.pathname === `${dvelopAppPath}/dms/dvelop`);
   await expect(page.getByRole("banner").getByText("Wim Writer")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Zurück zu d.velop" })).toHaveAttribute("href", "/");
+  await page.getByRole("button", { name: /^Benutzermenü/ }).click();
+  await expect(page.getByRole("menuitem", { name: "Zurück zu d.velop" })).toHaveAttribute("href", "/");
+  await page.keyboard.press("Escape");
   await expect(
     page.getByRole("heading", { name: `Dokument in Kundenakte ${fakeObjects.folder} erstellen` }),
   ).toBeVisible();
