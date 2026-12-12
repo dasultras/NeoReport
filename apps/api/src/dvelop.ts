@@ -37,8 +37,9 @@ import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { database } from "./db";
+import { errorMessage, errorSchema } from "./errors";
 import { type AppEnv, groupRole, provisionMembership, requireAdmin, requireWriter } from "./rbac";
-import { type Template, type TemplateRepo, render, templateRepo, validatePayload } from "./templates";
+import { type Template, type TemplateRepo, payloadMaxBytes, render, templateRepo, validatePayload } from "./templates";
 
 const env = parseEnv(process.env);
 const dvelop =
@@ -61,10 +62,6 @@ function configured() {
 
 function clientRedirect(c: Context): string {
   return `${configured().appPath}${clientPath}${new URL(c.req.url).search}`;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
@@ -247,7 +244,6 @@ function failure(c: Context<AppEnv>, error: unknown) {
   return c.json({ error: errorMessage(error) }, 502);
 }
 
-const errorSchema = z.object({ error: z.string() });
 const expiredSchema = errorSchema.extend({ loginUrl: z.string() });
 const detailsSchema = errorSchema.extend({
   details: z.array(z.object({ property: z.string().optional(), message: z.string().optional() })),
@@ -416,8 +412,7 @@ const validValuesRoute = createRoute({
 const documentsRoute = createRoute({
   method: "post",
   path: "/api/v1/dms/dvelop/{repoId}/documents",
-  // WHY: Typst receives the payload as one CLI argument, which Linux caps at 128 KiB
-  middleware: [bodyLimit({ maxSize: 100 * 1024 }), requireWriter] as const,
+  middleware: [bodyLimit({ maxSize: payloadMaxBytes }), requireWriter] as const,
   request: {
     params: repoParams,
     body: {
