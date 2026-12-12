@@ -691,7 +691,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
     const binding = (await bindings(repo)).find((entry) => entry.bindingId === bindingId);
     const template = binding && repo.templates.get(binding.templateId);
     if (!binding || !template) return c.json({ error: "Unknown binding" }, 404);
-    const details = validatePayload(template, payload);
+    const details = validatePayload(template, payload, repo.validator);
     if (details.length > 0) return c.json({ error: "Invalid payload", details }, 422);
     if (mode === "version" && !expectedVersion) {
       return c.json({ error: "A new version needs expectedVersion", details: [] }, 422);

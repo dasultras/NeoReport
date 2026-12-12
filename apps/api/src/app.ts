@@ -532,7 +532,7 @@ const routes = app
     const repo = templateRepo();
     const template = repo.templates.get(templateId);
     if (!template) return c.json({ error: "Unknown template" }, 404);
-    const details = validatePayload(template, payload);
+    const details = validatePayload(template, payload, repo.validator);
     if (details.length > 0) return c.json({ error: "Invalid payload", details }, 422);
     const fileName = `${templateId}.pdf`;
     const [row] = await database
@@ -645,7 +645,7 @@ const routes = app
     const repo = templateRepo();
     const template = repo.templates.get(templateId);
     if (!template) return c.json({ error: "Unknown template" }, 404);
-    const details = validatePayload(template, payload);
+    const details = validatePayload(template, payload, repo.validator);
     if (details.length > 0) return c.json({ error: "Invalid payload", details }, 422);
     const userId = c.get("user").id;
     const headers = c.req.raw.headers;
