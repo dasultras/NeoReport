@@ -2,9 +2,10 @@ import { type ErrorComponentProps, Link, useRouter } from "@tanstack/react-route
 import { CircleAlert, RotateCcw, Search } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useDocumentTitle } from "@/lib/document-title";
 
-const page = "mx-auto max-w-7xl px-4 pt-6 pb-8 md:px-6 md:pt-8 md:pb-12";
+export const page = "mx-auto max-w-7xl px-4 pt-6 pb-8 md:px-6 md:pt-8 md:pb-12";
 
 export function NotFound() {
   useDocumentTitle("Seite nicht gefunden");
@@ -62,6 +63,31 @@ export function RouteError({ error }: ErrorComponentProps) {
           </Link>
         </EmptyContent>
       </Empty>
+    </main>
+  );
+}
+
+export function StartPending() {
+  return (
+    <main aria-busy="true" className={`${page} flex flex-col gap-8`}>
+      <p role="status" className="sr-only">
+        Vorlagen werden geladen…
+      </p>
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-8.5 w-3/4" />
+        <Skeleton className="h-5 w-3/5" />
+      </div>
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="flex flex-col gap-4">
+          <Skeleton className="h-8 rounded-lg" />
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
+            {Array.from({ length: 6 }, (_, index) => (
+              <Skeleton key={index} className="h-28 rounded-lg" />
+            ))}
+          </div>
+        </div>
+        <Skeleton className="h-60 rounded-lg max-md:hidden" />
+      </div>
     </main>
   );
 }

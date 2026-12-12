@@ -13,7 +13,7 @@ test("restores the inputs of a generated PDF into the form", async ({ page }) =>
   expect(pdf.status()).toBe(200);
 
   await page
-    .locator('input[type="file"]')
+    .getByLabel(/Ziehe ein PDF hierher/)
     .setInputFiles({ name: "rechnung.pdf", mimeType: "application/pdf", buffer: await pdf.body() });
   await expect(page.getByRole("heading", { level: 1, name: "PDF weiterbearbeiten" })).toBeVisible();
   await expect(page.getByText("Eingebettete Daten gefunden")).toBeVisible();
@@ -33,7 +33,7 @@ test("explains a PDF without embedded data", async ({ page }) => {
   await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
   await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
 
-  await page.locator('input[type="file"]').setInputFiles({
+  await page.getByLabel(/Ziehe ein PDF hierher/).setInputFiles({
     name: "scan.pdf",
     mimeType: "application/pdf",
     buffer: Buffer.from(pdfWithoutEnvelope),

@@ -8,7 +8,7 @@ import {
 } from "@tanstack/react-router";
 import type { RJSFSchema } from "@rjsf/utils";
 import { AppShell } from "@/components/app-header";
-import { NotFound, RouteError } from "@/components/route-fallbacks";
+import { NotFound, RouteError, StartPending } from "@/components/route-fallbacks";
 import {
   adminBatchStatuses,
   auditActionLabels,
@@ -86,10 +86,11 @@ const startRoute = createRoute({
   path: "/",
   validateSearch: (search: Record<string, unknown>): { q?: string } => ({ q: text(search.q) }),
   loader: async () => {
-    const response = await api.api.v1.templates.$get();
-    if (!response.ok) throw new Error("Die Vorlagen konnten nicht geladen werden.");
+    const response = await api.api.v1.templates.$get().catch(() => undefined);
+    if (!response?.ok) throw new Error("Die Vorlagen konnten nicht geladen werden.");
     return response.json();
   },
+  pendingComponent: StartPending,
   component: lazyRouteComponent(() => import("@/routes/start"), "StartPage"),
 });
 
