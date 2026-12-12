@@ -37,6 +37,7 @@ type Batch = {
   pending: number;
   succeeded: number;
   failed: number;
+  cancelled: number;
   createdAt: string;
 };
 type Target = Batch["target"];
@@ -44,20 +45,21 @@ type Detail = { index: number; property?: string; message?: string };
 type Item = {
   id: string;
   fileName: string;
-  status: "pending" | "succeeded" | "failed";
+  status: "pending" | "succeeded" | "failed" | "cancelled";
   error: string | null;
   dmsObjectId: string | null;
   pdfAvailable: boolean;
 };
 
-function BatchStatusBadge({ batch }: { batch: Pick<Batch, "pending" | "failed"> }) {
+function BatchStatusBadge({ batch }: { batch: Pick<Batch, "pending" | "failed" | "cancelled"> }) {
   if (batch.pending > 0) return <Badge variant="secondary">Läuft</Badge>;
   if (batch.failed > 0) return <Badge variant="destructive">{formatNumber(batch.failed)} fehlgeschlagen</Badge>;
+  if (batch.cancelled > 0) return <Badge variant="secondary">{formatNumber(batch.cancelled)} abgebrochen</Badge>;
   return <Badge variant="success">Fertig</Badge>;
 }
 
 function BatchProgress({ batch, label }: { batch: Batch; label: string }) {
-  const done = batch.succeeded + batch.failed;
+  const done = batch.total - batch.pending;
   return (
     <Progress value={done} max={batch.total} aria-label={label} className="min-w-32 gap-1.5">
       <span className="font-mono text-xs">
@@ -324,6 +326,7 @@ const itemStatuses = {
   retrying: { label: "Wird wiederholt", variant: "warning" },
   succeeded: { label: "Fertig", variant: "success" },
   failed: { label: "Fehlgeschlagen", variant: "destructive" },
+  cancelled: { label: "Abgebrochen", variant: "secondary" },
 } as const;
 
 function itemStatus(item: Item) {
@@ -439,6 +442,7 @@ export function SerienbriefBatchPage() {
     { label: "Fertig", value: batch.succeeded },
     { label: "Ausstehend", value: batch.pending },
     { label: "Fehlgeschlagen", value: batch.failed },
+    { label: "Abgebrochen", value: batch.cancelled },
   ];
 
   return (

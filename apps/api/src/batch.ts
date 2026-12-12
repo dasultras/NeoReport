@@ -2,11 +2,11 @@ import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { AppDatabase } from "@neoreport/shared/db";
 import { render as renders, renderStatus } from "@neoreport/shared/db/schema";
 import { type DmsAdapter, extractDmsProperties } from "@neoreport/shared/dms";
-import { and, asc, count, desc, eq, inArray, isNotNull, max, min, sql } from "drizzle-orm";
+import { type SQL, and, asc, count, desc, eq, inArray, isNotNull, max, min, sql } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { fromDrizzle, type Job, type PgBoss } from "pg-boss";
 import { type PdfStore, PdfTooLargeError, pdfHeaders } from "./pdf-store";
-import { type AppEnv, requireWriter } from "./rbac";
+import { type AppEnv, renderOwner, requireAdmin, requireWriter } from "./rbac";
 import { payloadMaxBytes, render, templateRepo, validatePayload } from "./templates";
 
 const queue = "batch-render";
@@ -99,6 +99,13 @@ const summarySchema = z.object({
   pending: z.number().int(),
   succeeded: z.number().int(),
   failed: z.number().int(),
+  cancelled: z.number().int(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+const itemStatusSchema = z.object({
+  id: z.uuid(),
+  status: z.enum(renderStatus.enumValues),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -151,7 +158,7 @@ const createBatchRoute = createRoute({
       },
     },
     401: { description: "No session" },
-    403: { description: "Readers cannot start batches" },
+    403: { description: "Writer role required; API keys can queue download batches only" },
     404: {
       description: "Unknown template, or DMS target without configured DMS",
       content: { "application/json": { schema: errorSchema } },
@@ -195,16 +202,12 @@ const batchRoute = createRoute({
         "application/json": {
           schema: summarySchema.extend({
             items: z.array(
-              z.object({
-                id: z.uuid(),
+              itemStatusSchema.extend({
                 fileName: z.string(),
-                status: z.enum(renderStatus.enumValues),
                 error: z.string().nullable(),
                 dmsObjectId: z.string().nullable(),
                 dmsVersionId: z.string().nullable(),
                 pdfAvailable: z.boolean().openapi({ description: "PDF of a download item can still be downloaded" }),
-                createdAt: z.iso.datetime(),
-                updatedAt: z.iso.datetime(),
               }),
             ),
           }),
@@ -258,11 +261,73 @@ const batchPdfRoute = createRoute({
   },
 });
 
+const listAdminBatchesRoute = createRoute({
+  method: "get",
+  path: "/api/v1/admin/batches",
+  middleware: [requireAdmin] as const,
+  responses: {
+    200: {
+      description: "Instance batches, newest first",
+      content: { "application/json": { schema: z.array(summarySchema) } },
+    },
+    401: { description: "No session" },
+    403: { description: "Admins only" },
+  },
+});
+
+const adminBatchRoute = createRoute({
+  method: "get",
+  path: "/api/v1/admin/batches/{batchId}",
+  middleware: [requireAdmin] as const,
+  request: { params: batchParams },
+  responses: {
+    200: {
+      description: "Batch and item status metadata",
+      content: { "application/json": { schema: summarySchema.extend({ items: z.array(itemStatusSchema) }) } },
+    },
+    401: { description: "No session" },
+    403: { description: "Admins only" },
+    404: { description: "Unknown batch", content: { "application/json": { schema: errorSchema } } },
+  },
+});
+
+const retryAdminBatchRoute = createRoute({
+  method: "post",
+  path: "/api/v1/admin/batches/{batchId}/retry",
+  middleware: [requireAdmin] as const,
+  request: { params: batchParams },
+  responses: {
+    202: {
+      description: "Failed and cancelled items queued again",
+      content: { "application/json": { schema: batchParams.extend({ retried: z.number().int() }) } },
+    },
+    401: { description: "No session" },
+    403: { description: "Admins only" },
+    404: { description: "Unknown batch", content: { "application/json": { schema: errorSchema } } },
+  },
+});
+
+const cancelAdminBatchRoute = createRoute({
+  method: "post",
+  path: "/api/v1/admin/batches/{batchId}/cancel",
+  middleware: [requireAdmin] as const,
+  request: { params: batchParams },
+  responses: {
+    202: {
+      description: "Items waiting in the queue cancelled",
+      content: { "application/json": { schema: batchParams.extend({ cancelled: z.number().int() }) } },
+    },
+    401: { description: "No session" },
+    403: { description: "Admins only" },
+    404: { description: "Unknown batch", content: { "application/json": { schema: errorSchema } } },
+  },
+});
+
 const countWhere = (status: (typeof renderStatus.enumValues)[number]) =>
   sql<number>`count(*) filter (where ${renders.status} = ${status})`.mapWith(Number);
 
 export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
-  async function summaries(userId: string, batchId?: string) {
+  async function summaries(scope: SQL | undefined) {
     const rows = await database
       .select({
         batchId: renders.batchId,
@@ -273,11 +338,12 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
         pending: countWhere("pending"),
         succeeded: countWhere("succeeded"),
         failed: countWhere("failed"),
+        cancelled: countWhere("cancelled"),
         createdAt: min(renders.createdAt),
         updatedAt: max(renders.updatedAt),
       })
       .from(renders)
-      .where(and(eq(renders.userId, userId), batchId ? eq(renders.batchId, batchId) : isNotNull(renders.batchId)))
+      .where(scope)
       .groupBy(renders.batchId, renders.templateId, renders.target, renders.dms)
       .orderBy(desc(min(renders.createdAt)));
     return rows.flatMap(({ batchId: id, target, createdAt, updatedAt, ...row }) =>
@@ -287,9 +353,39 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
     );
   }
 
+  async function batchExists(scope: SQL | undefined) {
+    const [row] = await database.select({ id: renders.batchId }).from(renders).where(scope).limit(1);
+    return Boolean(row);
+  }
+
+  async function retryItems(scope: SQL | undefined) {
+    return database.transaction(async (tx) => {
+      const rows = await tx
+        .select({ id: renders.id, status: renders.status })
+        .from(renders)
+        .where(scope)
+        .orderBy(asc(renders.id))
+        .for("update");
+      const db = fromDrizzle(tx, sql);
+      const restarted = await rows.reduce(async (previous, { id, status }) => {
+        const ids = await previous;
+        const { affected } =
+          status === "cancelled" ? await boss.resume(queue, id, { db }) : await boss.retry(queue, id, { db });
+        if (affected > 0) ids.push(id);
+        return ids;
+      }, Promise.resolve<string[]>([]));
+      if (restarted.length > 0) {
+        await tx.update(renders).set({ status: "pending", error: null }).where(inArray(renders.id, restarted));
+      }
+      return restarted.length;
+    });
+  }
+
   return new OpenAPIHono<AppEnv>()
     .openapi(createBatchRoute, async (c) => {
       const { templateId, target, items, repositoryId, parentId, bindingId } = c.req.valid("json");
+      const apiKeyId = c.get("apiKeyId");
+      if (apiKeyId && target === "create") return c.json({ error: "Forbidden" }, 403);
       const repo = templateRepo();
       const template = repo.templates.get(templateId);
       if (!template) return c.json({ error: "Unknown template" }, 404);
@@ -306,6 +402,7 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
         // WHY: UUIDv7 ids sort in item order, so the batch keeps its recipient order without an extra column
         id: Bun.randomUUIDv7(),
         userId: c.get("user").id,
+        apiKeyId,
         batchId,
         templateId,
         commitSha: repo.commitSha,
@@ -336,11 +433,13 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
         202,
       );
     })
-    .openapi(listBatchesRoute, async (c) => c.json(await summaries(c.get("user").id), 200))
+    .openapi(listBatchesRoute, async (c) =>
+      c.json(await summaries(and(renderOwner(c), isNotNull(renders.batchId))), 200),
+    )
     .openapi(batchRoute, async (c) => {
       const { batchId } = c.req.valid("param");
-      const userId = c.get("user").id;
-      const [summary] = await summaries(userId, batchId);
+      const ownerBatch = and(eq(renders.batchId, batchId), renderOwner(c));
+      const [summary] = await summaries(ownerBatch);
       if (!summary) return c.json({ error: "Unknown batch" }, 404);
       const items = await database
         .select({
@@ -354,7 +453,7 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
           updatedAt: renders.updatedAt,
         })
         .from(renders)
-        .where(and(eq(renders.batchId, batchId), eq(renders.userId, userId)))
+        .where(ownerBatch)
         .orderBy(asc(renders.id));
       return c.json(
         {
@@ -374,39 +473,11 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
     .openapi(retryBatchRoute, async (c) => {
       const { batchId } = c.req.valid("param");
       const { renderId } = c.req.valid("json");
-      const userId = c.get("user").id;
-      const [batch] = await database
-        .select({ id: renders.batchId })
-        .from(renders)
-        .where(and(eq(renders.batchId, batchId), eq(renders.userId, userId)))
-        .limit(1);
-      if (!batch) return c.json({ error: "Unknown batch" }, 404);
-      const retried = await database.transaction(async (tx) => {
-        const rows = await tx
-          .select({ id: renders.id })
-          .from(renders)
-          .where(
-            and(
-              eq(renders.batchId, batchId),
-              eq(renders.userId, userId),
-              eq(renders.status, "failed"),
-              renderId ? eq(renders.id, renderId) : undefined,
-            ),
-          )
-          .orderBy(asc(renders.id))
-          .for("update");
-        const db = fromDrizzle(tx, sql);
-        const restarted = await rows.reduce(async (previous, { id }) => {
-          const ids = await previous;
-          const { affected } = await boss.retry(queue, id, { db });
-          if (affected > 0) ids.push(id);
-          return ids;
-        }, Promise.resolve<string[]>([]));
-        if (restarted.length > 0) {
-          await tx.update(renders).set({ status: "pending", error: null }).where(inArray(renders.id, restarted));
-        }
-        return restarted.length;
-      });
+      const ownerBatch = and(eq(renders.batchId, batchId), renderOwner(c));
+      if (!(await batchExists(ownerBatch))) return c.json({ error: "Unknown batch" }, 404);
+      const retried = await retryItems(
+        and(ownerBatch, eq(renders.status, "failed"), renderId ? eq(renders.id, renderId) : undefined),
+      );
       return c.json({ batchId, retried }, 202);
     })
     .openapi(batchPdfRoute, async (c) => {
@@ -418,7 +489,7 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
           and(
             eq(renders.id, renderId),
             eq(renders.batchId, batchId),
-            eq(renders.userId, c.get("user").id),
+            renderOwner(c),
             eq(renders.target, "download"),
             eq(renders.status, "succeeded"),
           ),
@@ -426,5 +497,61 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
       const pdf = row && (await pdfs.read(row.id));
       if (!row || !pdf) return c.json({ error: "Unknown item or PDF not available" }, 404);
       return c.body(pdf, 200, pdfHeaders(row.fileName));
+    })
+    .openapi(listAdminBatchesRoute, async (c) => c.json(await summaries(isNotNull(renders.batchId)), 200))
+    .openapi(adminBatchRoute, async (c) => {
+      const batch = eq(renders.batchId, c.req.valid("param").batchId);
+      const [summary] = await summaries(batch);
+      if (!summary) return c.json({ error: "Unknown batch" }, 404);
+      const items = await database
+        .select({ id: renders.id, status: renders.status, createdAt: renders.createdAt, updatedAt: renders.updatedAt })
+        .from(renders)
+        .where(batch)
+        .orderBy(asc(renders.id));
+      return c.json(
+        {
+          ...summary,
+          items: items.map(({ createdAt, updatedAt, ...item }) => ({
+            ...item,
+            createdAt: createdAt.toISOString(),
+            updatedAt: updatedAt.toISOString(),
+          })),
+        },
+        200,
+      );
+    })
+    .openapi(retryAdminBatchRoute, async (c) => {
+      const { batchId } = c.req.valid("param");
+      const batch = eq(renders.batchId, batchId);
+      if (!(await batchExists(batch))) return c.json({ error: "Unknown batch" }, 404);
+      const retried = await retryItems(and(batch, inArray(renders.status, ["failed", "cancelled"])));
+      return c.json({ batchId, retried }, 202);
+    })
+    .openapi(cancelAdminBatchRoute, async (c) => {
+      const { batchId } = c.req.valid("param");
+      const batch = eq(renders.batchId, batchId);
+      if (!(await batchExists(batch))) return c.json({ error: "Unknown batch" }, 404);
+      const cancelled = await database.transaction(async (tx) => {
+        const rows = await tx
+          .select({ id: renders.id })
+          .from(renders)
+          .where(and(batch, eq(renders.status, "pending")))
+          .orderBy(asc(renders.id))
+          .for("update");
+        const db = fromDrizzle(tx, sql);
+        const ids = await rows.reduce(async (previous, { id }) => {
+          const locked = await previous;
+          // INVARIANT: this pg-boss update locks only jobs a worker has not claimed
+          const { updated } = await boss.update(queue, undefined, { id, db });
+          if (updated > 0) locked.push(id);
+          return locked;
+        }, Promise.resolve<string[]>([]));
+        if (ids.length === 0) return 0;
+        const { affected } = await boss.cancel(queue, ids, { db });
+        if (affected !== ids.length) throw new Error("Could not cancel all locked batch items");
+        await tx.update(renders).set({ status: "cancelled" }).where(inArray(renders.id, ids));
+        return affected;
+      });
+      return c.json({ batchId, cancelled }, 202);
     });
 }

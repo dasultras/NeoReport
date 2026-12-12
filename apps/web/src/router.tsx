@@ -8,19 +8,17 @@ import {
 } from "@tanstack/react-router";
 import type { RJSFSchema } from "@rjsf/utils";
 import { AppHeader } from "@/components/app-header";
+import {
+  adminBatchStatuses,
+  auditActionLabels,
+  auditChannelLabels,
+  auditPageSize,
+  auditPeriods,
+  auditSince,
+} from "@/lib/admin-filters";
 import { api, appBase, me } from "@/lib/api";
 import { findDocument, loadDocument } from "@/lib/documents";
 import { loadDvelopContext, loadDvelopForm } from "@/lib/dvelop";
-import {
-  actionKinds,
-  channels,
-  jobGroups,
-  periods,
-  type ActionKind,
-  type Channel,
-  type JobGroup,
-  type Period,
-} from "@/mock/verwaltung";
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
@@ -239,8 +237,11 @@ const akteRoute = createRoute({
 });
 
 const verwaltungRoute = createRoute({
-  getParentRoute: () => mockRoute,
+  getParentRoute: () => appRoute,
   path: "verwaltung",
+  beforeLoad: async () => {
+    if ((await me)?.role !== "admin") throw redirect({ to: "/", replace: true });
+  },
   component: lazyRouteComponent(() => import("@/routes/verwaltung/layout"), "VerwaltungLayout"),
 });
 
@@ -248,7 +249,7 @@ const verwaltungIndexRoute = createRoute({
   getParentRoute: () => verwaltungRoute,
   path: "/",
   beforeLoad: () => {
-    throw redirect({ to: "/mock/verwaltung/vorlagen", replace: true });
+    throw redirect({ to: "/verwaltung/vorlagen", replace: true });
   },
 });
 
@@ -256,16 +257,34 @@ const verwaltungVorlagenRoute = createRoute({
   getParentRoute: () => verwaltungRoute,
   path: "vorlagen",
   validateSearch: (search: Record<string, unknown>): { q?: string } => ({ q: text(search.q) }),
+  loader: async () => {
+    const [response, dms] = await Promise.all([api.api.v1.admin.templates.$get(), api.api.v1.dms.status.$get()]);
+    if (!response.ok || !dms.ok) throw new Error("Der Vorlagenstand konnte nicht geladen werden.");
+    return { repository: await response.json(), dms: await dms.json() };
+  },
   component: lazyRouteComponent(() => import("@/routes/verwaltung/vorlagen"), "VerwaltungVorlagenPage"),
 });
 
 const verwaltungAuftraegeRoute = createRoute({
   getParentRoute: () => verwaltungRoute,
   path: "auftraege",
-  validateSearch: (search: Record<string, unknown>): { status?: JobGroup; auftrag?: string } => ({
-    status: jobGroups.find((group) => group.id === search.status)?.id,
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { status?: (typeof adminBatchStatuses)[number]; auftrag?: string } => ({
+    status: adminBatchStatuses.find((status) => status === search.status),
     auftrag: text(search.auftrag),
   }),
+  loaderDeps: ({ search: { auftrag } }) => ({ auftrag }),
+  loader: async ({ deps: { auftrag } }) => {
+    const [list, detail] = await Promise.all([
+      api.api.v1.admin.batches.$get(),
+      auftrag ? api.api.v1.admin.batches[":batchId"].$get({ param: { batchId: auftrag } }) : undefined,
+    ]);
+    if (!list.ok || (detail && !detail.ok && detail.status >= 500)) {
+      throw new Error("Die Aufträge konnten nicht geladen werden.");
+    }
+    return { batches: await list.json(), batch: detail?.ok ? await detail.json() : undefined };
+  },
   component: lazyRouteComponent(() => import("@/routes/verwaltung/auftraege"), "VerwaltungAuftraegePage"),
 });
 
@@ -274,18 +293,45 @@ const verwaltungProtokollRoute = createRoute({
   path: "protokoll",
   validateSearch: (
     search: Record<string, unknown>,
-  ): { zeitraum?: Period; q?: string; aktion?: ActionKind; zugang?: Channel } => ({
-    zeitraum: periods.find((period) => period.id === search.zeitraum)?.id,
-    q: text(search.q),
-    aktion: actionKinds.find((kind) => kind.id === search.aktion)?.id,
-    zugang: channels.find((channel) => channel === search.zugang),
+  ): {
+    zeitraum?: (typeof auditPeriods)[number]["id"];
+    q?: string;
+    aktion?: keyof typeof auditActionLabels;
+    zugang?: keyof typeof auditChannelLabels;
+    seite?: number;
+  } => ({
+    zeitraum: auditPeriods.find((period) => period.id === search.zeitraum)?.id,
+    q: text(search.q)?.slice(0, 200),
+    aktion: (Object.keys(auditActionLabels) as (keyof typeof auditActionLabels)[]).find((key) => key === search.aktion),
+    zugang: (Object.keys(auditChannelLabels) as (keyof typeof auditChannelLabels)[]).find(
+      (key) => key === search.zugang,
+    ),
+    seite: positiveInt(search.seite),
   }),
+  loaderDeps: ({ search }) => search,
+  loader: async ({ deps }) => {
+    const filters = { since: auditSince(deps.zeitraum), q: deps.q, action: deps.aktion, channel: deps.zugang };
+    const response = await api.api.v1.admin.audit.$get({
+      query: { ...filters, offset: ((deps.seite ?? 1) - 1) * auditPageSize, limit: auditPageSize },
+    });
+    if (!response.ok) throw new Error("Das Protokoll konnte nicht geladen werden.");
+    return { ...(await response.json()), filters };
+  },
   component: lazyRouteComponent(() => import("@/routes/verwaltung/protokoll"), "VerwaltungProtokollPage"),
 });
 
 const verwaltungZugaengeRoute = createRoute({
   getParentRoute: () => verwaltungRoute,
   path: "zugaenge",
+  loader: async () => {
+    const [keys, grants, dms] = await Promise.all([
+      api.api.v1.admin["api-keys"].$get(),
+      api.api.v1.admin["mcp-access"].$get(),
+      api.api.v1.dms.status.$get(),
+    ]);
+    if (!keys.ok || !grants.ok || !dms.ok) throw new Error("Die Zugänge konnten nicht geladen werden.");
+    return { keys: await keys.json(), grants: await grants.json(), dms: await dms.json() };
+  },
   component: lazyRouteComponent(() => import("@/routes/verwaltung/zugaenge"), "VerwaltungZugaengePage"),
 });
 
@@ -293,9 +339,13 @@ const routeTree = rootRoute.addChildren([
   anmeldenRoute,
   zugriffRoute,
   dvelopRoute.addChildren([dvelopPageRoute]),
-  appRoute.addChildren([startRoute, formularRoute, fertigRoute, importRoute, serienbriefRoute, serienbriefBatchRoute]),
-  mockRoute.addChildren([
-    akteRoute,
+  appRoute.addChildren([
+    startRoute,
+    formularRoute,
+    fertigRoute,
+    importRoute,
+    serienbriefRoute,
+    serienbriefBatchRoute,
     verwaltungRoute.addChildren([
       verwaltungIndexRoute,
       verwaltungVorlagenRoute,
@@ -304,6 +354,7 @@ const routeTree = rootRoute.addChildren([
       verwaltungZugaengeRoute,
     ]),
   ]),
+  mockRoute.addChildren([akteRoute]),
 ]);
 
 export const router = createRouter({ routeTree, basepath: appBase, scrollRestoration: true });

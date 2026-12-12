@@ -3,15 +3,16 @@ import { mkdtemp, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OpenAPIHono } from "@hono/zod-openapi";
-import type { AppDatabase } from "@neoreport/shared/db";
-import type { render as renders } from "@neoreport/shared/db/schema";
+import { type AppDatabase, createDatabase, migrateDatabase } from "@neoreport/shared/db";
+import { render as renders, user } from "@neoreport/shared/db/schema";
 import type { DmsAdapter, DmsStoreRequest } from "@neoreport/shared/dms";
 import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
-import type { Job, PgBoss } from "pg-boss";
+import { eq } from "drizzle-orm";
+import { type Job, PgBoss } from "pg-boss";
 import { batchRoutes, runBatchItem, startBatchWorker } from "./batch";
 import { PdfTooLargeError, type PdfStore, createPdfStore } from "./pdf-store";
-import type { AppEnv } from "./rbac";
+import type { AppEnv, Role } from "./rbac";
 import { type TemplateRepo, loadTemplateRepo } from "./templates";
 
 type Row = typeof renders.$inferSelect;
@@ -85,6 +86,7 @@ function renderRow(overrides: Partial<Row>): Row {
   return {
     id: crypto.randomUUID(),
     userId: "alice",
+    apiKeyId: null,
     batchId: crypto.randomUUID(),
     templateId: "rechnung",
     commitSha: "0".repeat(40),
@@ -106,22 +108,22 @@ function renderRow(overrides: Partial<Row>): Row {
   };
 }
 
-function routes(database: AppDatabase = untouched, dms?: DmsAdapter) {
+function routes(database: AppDatabase = untouched, dms?: DmsAdapter, boss: PgBoss = untouched, role: Role = "member") {
   const app = new OpenAPIHono<AppEnv>();
   app.use(async (c, next) => {
     const now = new Date();
     c.set("user", {
-      id: "alice",
+      id: role === "admin" ? "admin" : "alice",
       name: "Alice",
       email: "alice@example.test",
       emailVerified: true,
       createdAt: now,
       updatedAt: now,
     });
-    c.set("membership", { role: "member", organization: { id: "fixture", name: "NeoReport", slug: "neoreport" } });
+    c.set("membership", { role, organization: { id: "fixture", name: "NeoReport", slug: "neoreport" } });
     await next();
   });
-  return app.route("/", batchRoutes({ boss: untouched as PgBoss, database, dms, pdfs }));
+  return app.route("/", batchRoutes({ boss, database, dms, pdfs }));
 }
 
 function client(dms?: DmsAdapter) {
@@ -371,4 +373,136 @@ describe("batch PDF downloads", () => {
       { id: expired, status: "succeeded", pdfAvailable: false },
     ]);
   });
+});
+
+describe("admin batches", () => {
+  const queue = "batch-render";
+  const base = "/api/v1/admin/batches";
+  const adminUrl = parseEnv(process.env).DATABASE_URL;
+  const databaseName = `neoreport_test_${crypto.randomUUID().replaceAll("-", "")}`;
+  const databaseUrl = Object.assign(new URL(adminUrl), { pathname: `/${databaseName}` }).href;
+  const admin = createDatabase(adminUrl);
+  const database = createDatabase(databaseUrl);
+  const boss = new PgBoss(databaseUrl);
+
+  beforeAll(async () => {
+    await admin.$client.query(`CREATE DATABASE ${databaseName}`);
+    await migrateDatabase(database);
+    await database.insert(user).values([
+      { id: "alice", name: "Alice", email: "alice@example.test" },
+      { id: "admin", name: "Admin", email: "admin@example.test" },
+    ]);
+    await boss.start();
+    await boss.createQueue(queue);
+  });
+
+  afterAll(async () => {
+    await boss.stop();
+    await database.$client.end();
+    await admin.$client.query(`DROP DATABASE IF EXISTS ${databaseName}`);
+    await admin.$client.end();
+  });
+
+  test("sees another user's batches with operational metadata only", async () => {
+    const batchId = crypto.randomUUID();
+    const row = renderRow({
+      batchId,
+      fileName: "private-recipient.pdf",
+      error: "private-error",
+      dmsRepositoryId: "private-repository",
+      dmsObjectId: "private-document",
+    });
+    await database.insert(renders).values([row, renderRow({ batchId: null })]);
+    const app = routes(database, undefined, boss, "admin");
+    const expected = {
+      batchId,
+      templateId: "rechnung",
+      target: "download",
+      dms: null,
+      total: 1,
+      pending: 1,
+      succeeded: 0,
+      failed: 0,
+      cancelled: 0,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+
+    const list = await app.request(base);
+    expect(list.status).toBe(200);
+    expect(await list.json()).toEqual([expected]);
+    const detail = await app.request(`${base}/${batchId}`);
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toEqual({
+      ...expected,
+      items: [{ id: row.id, status: "pending", createdAt: expected.createdAt, updatedAt: expected.updatedAt }],
+    });
+    expect((await app.request(`/api/v1/batches/${batchId}`)).status).toBe(404);
+    expect((await routes().request(`${base}/${batchId}`)).status).toBe(403);
+  });
+
+  test("cancels queued items while active work finishes and only admins can resume cancellations", async () => {
+    const batchId = crypto.randomUUID();
+    const active = renderRow({ batchId });
+    const waiting = renderRow({ batchId });
+    const backingOff = renderRow({ batchId, error: "temporary error" });
+    const failed = renderRow({ batchId, status: "failed", error: "terminal error" });
+    await database.insert(renders).values([active, waiting, backingOff, failed]);
+    await boss.send(queue, { renderId: active.id, payload: example }, { id: active.id });
+    const [claimed] = await boss.fetch<Parameters<typeof runBatchItem>[1]>(queue);
+    expect(claimed?.id).toBe(active.id);
+    await boss.send(queue, { renderId: waiting.id }, { id: waiting.id });
+    await boss.send(queue, { renderId: backingOff.id }, { id: backingOff.id, retryDelay: 60, retryLimit: 1 });
+    await boss.fail(queue, backingOff.id);
+    await boss.send(queue, { renderId: failed.id }, { id: failed.id, retryLimit: 0 });
+    await boss.fail(queue, failed.id);
+    const app = routes(database, undefined, boss, "admin");
+
+    const cancelled = await app.request(`${base}/${batchId}/cancel`, { method: "POST" });
+    expect(cancelled.status).toBe(202);
+    expect(await cancelled.json()).toEqual({ batchId, cancelled: 2 });
+    expect(new Map((await boss.findJobs(queue)).map(({ id, state }) => [id, state]))).toEqual(
+      new Map([
+        [active.id, "active"],
+        [waiting.id, "cancelled"],
+        [backingOff.id, "cancelled"],
+        [failed.id, "failed"],
+      ]),
+    );
+    expect(await (await app.request(`${base}/${batchId}`)).json()).toMatchObject({
+      pending: 1,
+      failed: 1,
+      cancelled: 2,
+    });
+    await runBatchItem({ database, pdfs }, claimed!.data);
+    expect((await boss.complete(queue, claimed!)).affected).toBe(1);
+
+    const owner = routes(database, undefined, boss);
+    const ownerRetry = await owner.request(`/api/v1/batches/${batchId}/retry`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ renderId: waiting.id }),
+    });
+    expect(await ownerRetry.json()).toEqual({ batchId, retried: 0 });
+    const retry = await app.request(`${base}/${batchId}/retry`, { method: "POST" });
+    expect(retry.status).toBe(202);
+    expect(await retry.json()).toEqual({ batchId, retried: 3 });
+    expect(new Map((await boss.findJobs(queue)).map(({ id, state }) => [id, state]))).toEqual(
+      new Map([
+        [active.id, "completed"],
+        [waiting.id, "created"],
+        [backingOff.id, "created"],
+        [failed.id, "retry"],
+      ]),
+    );
+    const items = await database.select().from(renders).where(eq(renders.batchId, batchId));
+    expect(new Map(items.map(({ id, status, error }) => [id, { status, error }]))).toEqual(
+      new Map([
+        [active.id, { status: "succeeded", error: null }],
+        [waiting.id, { status: "pending", error: null }],
+        [backingOff.id, { status: "pending", error: null }],
+        [failed.id, { status: "pending", error: null }],
+      ]),
+    );
+  }, 30_000);
 });

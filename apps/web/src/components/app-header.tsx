@@ -57,6 +57,11 @@ export function AppHeader() {
           <Link to="/serienbrief" className={navLink}>
             Serienbrief
           </Link>
+          {user?.role === "admin" ? (
+            <Link to="/verwaltung" className={navLink}>
+              Verwaltung
+            </Link>
+          ) : null}
         </nav>
         <div className="ml-auto flex items-center gap-3">
           <ThemeToggle />

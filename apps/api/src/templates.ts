@@ -11,6 +11,7 @@ export type TemplateRepo = {
   dir: string;
   commitSha: string;
   typstVersion: string;
+  loadedAt: string;
   templates: Map<string, Template>;
   files: Set<string>;
   validator: ReturnType<typeof customizeValidator>;
@@ -84,6 +85,7 @@ export async function scanTemplateRepo(dir: string): Promise<TemplateRepo> {
     files: new Set(
       (await $`git -C ${dir} ls-files -z`.text()).split("\0").filter((path) => path && !/(^|\/)\./.test(path)),
     ),
+    loadedAt: new Date().toISOString(),
     validator: customizeValidator(),
   };
 }

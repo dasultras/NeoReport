@@ -684,6 +684,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
       internalChanges,
       ...body
     } = c.req.valid("json");
+    c.set("auditDmsVersion", mode === "version");
     const headers = c.get("dvelopHeaders");
     const userId = c.get("user").id;
     const repo = templateRepo();

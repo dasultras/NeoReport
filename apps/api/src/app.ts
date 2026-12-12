@@ -2,7 +2,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { createPaperlessAdapter } from "@neoreport/adapter-paperless";
-import { render as renders, renderStatus, renderTarget } from "@neoreport/shared/db/schema";
+import { render as renders, renderStatus, renderTarget, user as users } from "@neoreport/shared/db/schema";
 import { DmsConflictError, DmsNotFoundError, extractDmsProperties, prefillFromDms } from "@neoreport/shared/dms";
 import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
@@ -12,17 +12,29 @@ import type { Handler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { serveStatic } from "hono/bun";
 import { PgBoss } from "pg-boss";
-import { auth, handleAuthRequest } from "./auth";
+import { adminApiKeyRoutes } from "./admin-api-keys";
+import { adminAuditRoutes } from "./admin-audit";
+import { adminMcpRoutes } from "./admin-mcp";
+import { auditV1Requests, recordAudit } from "./audit-request";
+import { auth, handleAuthRequest, machineKeyConfigIds } from "./auth";
 import { batchRoutes } from "./batch";
 import { database } from "./db";
 import { dvelopRoutes, dvelopUser } from "./dvelop";
 import { mcpRoute } from "./mcp";
 import { PdfTooLargeError, createPdfStore, pdfHeaders } from "./pdf-store";
-import { type AppEnv, membership, requireWriter } from "./rbac";
-import { loadTemplateRepo, payloadMaxBytes, render, templateRepo, validatePayload } from "./templates";
+import { type AppEnv, canWrite, membership, renderOwner, requireAdmin, requireWriter } from "./rbac";
+import {
+  type TemplateRepo,
+  loadTemplateRepo,
+  payloadMaxBytes,
+  render,
+  templateRepo,
+  validatePayload,
+} from "./templates";
 import { verifyWebhook } from "./webhook";
 
 const env = parseEnv(process.env);
+const appOrigin = new URL(env.BETTER_AUTH_URL).origin;
 const mcp = mcpRoute(env);
 export const boss = new PgBoss(env.DATABASE_URL);
 export const pdfs = createPdfStore(env);
@@ -88,6 +100,42 @@ const dmsStoredSchema = z.object({
   href: z.string().optional(),
 });
 const objectParams = z.object({ objectId: z.string() });
+const templateCatalogSchema = z.array(
+  z.object({ id: z.string(), title: z.string(), description: z.string().optional() }),
+);
+const templateAdminSchema = z.object({
+  branch: z.string(),
+  commitSha: z.string(),
+  loadedAt: z.iso.datetime(),
+  typstVersion: z.string(),
+  templates: templateCatalogSchema,
+});
+
+const templateAdminResponse = {
+  200: {
+    description: "Loaded template repository and catalog",
+    content: { "application/json": { schema: templateAdminSchema } },
+  },
+  401: { description: "No session" },
+  403: { description: "Administrator role required" },
+};
+
+const adminTemplatesRoute = createRoute({
+  method: "get",
+  path: "/api/v1/admin/templates",
+  middleware: [requireAdmin] as const,
+  responses: templateAdminResponse,
+});
+
+const adminTemplateSyncRoute = createRoute({
+  method: "post",
+  path: "/api/v1/admin/templates/sync",
+  middleware: [requireAdmin] as const,
+  responses: {
+    ...templateAdminResponse,
+    502: { description: "Git synchronization failed", content: { "application/json": { schema: errorSchema } } },
+  },
+});
 
 const templatesRoute = createRoute({
   method: "get",
@@ -95,11 +143,7 @@ const templatesRoute = createRoute({
   responses: {
     200: {
       description: "Template catalog of the cloned repository",
-      content: {
-        "application/json": {
-          schema: z.array(z.object({ id: z.string(), title: z.string(), description: z.string().optional() })),
-        },
-      },
+      content: { "application/json": { schema: templateCatalogSchema } },
     },
     401: { description: "No session" },
   },
@@ -374,10 +418,48 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export const app = new OpenAPIHono<AppEnv>();
 
+function templateCatalog(repo: TemplateRepo) {
+  return [...repo.templates.values()]
+    .map(({ id, title, description }) => ({ id, title, description }))
+    .toSorted((a, b) => a.title.localeCompare(b.title, "de"));
+}
+
+function templateAdminStatus(repo: TemplateRepo) {
+  const { commitSha, loadedAt, typstVersion } = repo;
+  return { branch: env.GIT_BRANCH, commitSha, loadedAt, typstVersion, templates: templateCatalog(repo) };
+}
+
 app.on(["GET", "POST"], "/api/auth/*", (c) => handleAuthRequest(c.req.raw));
 app.on(["GET", "HEAD"], "/.well-known/*", (c) => auth.handler(c.req.raw));
 app.all("/api/mcp", bodyLimit({ maxSize: 1024 * 1024 }), (c) => mcp(c.req.raw));
+
+const keyRenderReads = /^\/api\/v1\/renders\/[0-9A-Fa-f-]{36}(?:\/pdf)?$/u;
+const keyBatchReads = /^\/api\/v1\/batches(?:\/[0-9A-Fa-f-]{36}(?:\/items\/[0-9A-Fa-f-]{36}\/pdf)?)?$/u;
+const keyBatchWrites = /^\/api\/v1\/batches(?:\/[0-9A-Fa-f-]{36}\/retry)?$/u;
+
 app.use("/api/v1/*", async (c, next) => {
+  const secret = c.req.header("x-api-key");
+  if (secret !== undefined) {
+    const { method, path } = c.req;
+    const renderAllowed = method === "POST" ? path === renderRoute.path : method === "GET" && keyRenderReads.test(path);
+    const batchAllowed = method === "POST" ? keyBatchWrites.test(path) : method === "GET" && keyBatchReads.test(path);
+    if (!renderAllowed && !batchAllowed) return c.json({ error: "Forbidden" }, 403);
+    if (!secret) return c.json({ error: "Unauthorized" }, 401);
+    const { key } = await auth.api.verifyApiKey({ body: { key: secret } });
+    if (!key?.enabled) return c.json({ error: "Unauthorized" }, 401);
+    if (key.configId !== machineKeyConfigIds.batch && !(renderAllowed && key.configId === machineKeyConfigIds.render)) {
+      return c.json({ error: "Forbidden" }, 403);
+    }
+    const access = await membership(key.referenceId);
+    if (!access || !canWrite(access.role)) return c.json({ error: "Forbidden" }, 403);
+    const [issuer] = await database.select().from(users).where(eq(users.id, key.referenceId));
+    if (!issuer) return c.json({ error: "Forbidden" }, 403);
+    c.set("user", issuer);
+    c.set("membership", { ...access, role: "member" });
+    c.set("apiKeyId", key.id);
+    c.header("Cache-Control", "private, no-store");
+    return next();
+  }
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
   const dvelop = await dvelopUser(c, session?.user.id);
   if (dvelop instanceof Response) return dvelop;
@@ -385,11 +467,17 @@ app.use("/api/v1/*", async (c, next) => {
   if (!user) return c.json({ error: "Unauthorized" }, 401);
   const access = await membership(user.id);
   if (!access) return c.json({ error: "Forbidden" }, 403);
+  const { method, path } = c.req;
+  const origin = c.req.header("Origin");
+  if (path.startsWith("/api/v1/admin/") && method !== "GET" && method !== "HEAD" && origin && origin !== appOrigin) {
+    return c.json({ error: "Forbidden origin" }, 403);
+  }
   c.set("user", user);
   c.set("membership", dvelop ? { ...access, role: dvelop.role } : access);
   if (dvelop) c.set("dvelopHeaders", dvelop.headers);
   await next();
 });
+app.use("/api/v1/*", auditV1Requests);
 
 const routes = app
   .openapi(healthRoute, (c) => c.json({ status: "ok" as const }, 200))
@@ -398,22 +486,36 @@ const routes = app
     if (!verifyWebhook(env.GIT_WEBHOOK_SECRET, await c.req.text(), c.req.raw.headers)) {
       return c.json({ error: "Invalid signature" }, 401);
     }
-    const { commitSha } = await loadTemplateRepo(env, dirname(templateRepo().dir));
-    return c.json({ commitSha }, 200);
+    try {
+      const { commitSha } = await loadTemplateRepo(env, dirname(templateRepo().dir));
+      await recordAudit({
+        actorId: null,
+        channel: "webhook",
+        action: "repo.sync",
+        outcome: "succeeded",
+        objectId: commitSha,
+      });
+      return c.json({ commitSha }, 200);
+    } catch (error) {
+      await recordAudit({ actorId: null, channel: "webhook", action: "repo.sync", outcome: "failed" });
+      throw error;
+    }
   })
   .openapi(meRoute, async (c) => {
     const { name, email } = c.get("user");
     const sessionSource = c.get("dvelopHeaders") ? "dvelop" : "oidc";
     return c.json({ name, email, sessionSource, ...c.get("membership") }, 200);
   })
-  .openapi(templatesRoute, (c) =>
-    c.json(
-      [...templateRepo().templates.values()]
-        .map(({ id, title, description }) => ({ id, title, description }))
-        .toSorted((a, b) => a.title.localeCompare(b.title, "de")),
-      200,
-    ),
-  )
+  .openapi(templatesRoute, (c) => c.json(templateCatalog(templateRepo()), 200))
+  .openapi(adminTemplatesRoute, (c) => c.json(templateAdminStatus(templateRepo()), 200))
+  .openapi(adminTemplateSyncRoute, async (c) => {
+    try {
+      const repo = await loadTemplateRepo(env, dirname(templateRepo().dir));
+      return c.json(templateAdminStatus(repo), 200);
+    } catch {
+      return c.json({ error: "Git synchronization failed" }, 502);
+    }
+  })
   .openapi(schemaRoute, (c) => {
     const template = templateRepo().templates.get(c.req.valid("param").templateId);
     if (!template) return c.json({ error: "Unknown template" }, 404);
@@ -435,7 +537,14 @@ const routes = app
     const fileName = `${templateId}.pdf`;
     const [row] = await database
       .insert(renders)
-      .values({ userId: c.get("user").id, templateId, commitSha: repo.commitSha, fileName, target: "download" })
+      .values({
+        userId: c.get("user").id,
+        apiKeyId: c.get("apiKeyId"),
+        templateId,
+        commitSha: repo.commitSha,
+        fileName,
+        target: "download",
+      })
       .returning({ id: renders.id });
     if (!row) throw new Error("Render row was not created");
     const finish = (values: Partial<typeof renders.$inferInsert>) =>
@@ -471,7 +580,7 @@ const routes = app
         updatedAt: renders.updatedAt,
       })
       .from(renders)
-      .where(and(eq(renders.id, c.req.valid("param").renderId), eq(renders.userId, c.get("user").id)));
+      .where(and(eq(renders.id, c.req.valid("param").renderId), renderOwner(c)));
     if (!row) return c.json({ error: "Unknown render" }, 404);
     return c.json({ ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() }, 200);
   })
@@ -482,7 +591,7 @@ const routes = app
       .where(
         and(
           eq(renders.id, c.req.valid("param").renderId),
-          eq(renders.userId, c.get("user").id),
+          renderOwner(c),
           eq(renders.target, "download"),
           eq(renders.status, "succeeded"),
         ),
@@ -531,6 +640,7 @@ const routes = app
   .openapi(dmsStoreRoute, async (c) => {
     if (!dms) return c.json({ error: "No DMS configured" }, 404);
     const { templateId, payload, renderId, fileName = `${templateId}.pdf`, ...request } = c.req.valid("json");
+    c.set("auditDmsVersion", request.target === "version");
     const { target, repositoryId, parentId, objectId, bindingId } = request;
     const repo = templateRepo();
     const template = repo.templates.get(templateId);
@@ -601,6 +711,9 @@ const routes = app
     }
   })
   .route("/", batchRoutes({ boss, database, dms, pdfs }))
+  .route("/", adminApiKeyRoutes)
+  .route("/", adminAuditRoutes(database))
+  .route("/", adminMcpRoutes)
   .route("/", dvelopRoutes);
 
 // WHY: OpenAPI path parameters cannot span slashes, so the raw file route stays undocumented
