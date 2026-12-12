@@ -4,6 +4,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { writeAudit } from "./admin-audit";
 import { auth, machineKeyConfigIds, machineKeyNameMaxLength, machineKeyScope } from "./auth";
 import { database } from "./db";
+import { errorSchema } from "./errors";
 import { type AppEnv, requireAdmin } from "./rbac";
 
 const path = "/api/v1/admin/api-keys";
@@ -78,7 +79,7 @@ const revokeKeyRoute = createRoute({
     403: { description: "Administrator role required" },
     404: {
       description: "Unknown active key",
-      content: { "application/json": { schema: z.object({ error: z.string() }) } },
+      content: { "application/json": { schema: errorSchema } },
     },
   },
 });
