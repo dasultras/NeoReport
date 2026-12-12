@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { findSchemaDefinition, retrieveSchema, type RJSFSchema } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
 
-const validator = customizeValidator();
 const formatExamples = new Map([
   ["date", "2025-01-15"],
   ["date-time", "2025-01-15T12:00:00Z"],
@@ -13,7 +12,7 @@ const formatExamples = new Map([
 ]);
 
 // shortcut: samples cover common fields, extend when a migrated schema needs more constraints
-function samplePayload(root: RJSFSchema): unknown {
+function samplePayload(root: RJSFSchema, validator: ReturnType<typeof customizeValidator>): unknown {
   let remaining = 100_000;
 
   function sample(schema: RJSFSchema | boolean): unknown {
@@ -101,12 +100,13 @@ async function generateExample(dir: string): Promise<string> {
   }
   if (!schema || typeof schema !== "object" || Array.isArray(schema)) throw new Error("Invalid schema.json");
 
+  const validator = customizeValidator();
   const existing = await example.exists();
   const payload: unknown = existing
     ? await example.json().catch(() => {
         throw new Error("Cannot read existing example.json as JSON");
       })
-    : samplePayload(schema);
+    : samplePayload(schema, validator);
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Expected an object example");
   const { errors } = validator.validateFormData(payload, schema);
   if (errors.length) {

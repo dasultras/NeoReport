@@ -7,10 +7,11 @@ import { $ } from "bun";
 test("generates valid examples and reports per-template failures without overwriting files", async () => {
   const checkout = await mkdtemp(join(tmpdir(), "neoreport-examples-"));
   const template = (id: string, file: string) => join(checkout, "templates", id, file);
+  const copiedId = "urn:neoreport:test:copied-schema";
   const schemas = {
     invalid: { type: "object", properties: { code: { type: "string", pattern: "^XYZ-[0-9]+$" } } },
-    kept: { type: "object" },
-    outdated: { type: "object", additionalProperties: false },
+    kept: { $id: copiedId, type: "object" },
+    outdated: { $id: copiedId, type: "object", additionalProperties: false },
     valid: {
       type: "object",
       additionalProperties: false,
