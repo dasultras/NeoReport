@@ -30,7 +30,7 @@ def write_json(path, value):
 def footage_frames(source):
     path = PUBLIC / "footage" / f"{source}.mp4"
     if not path.is_file():
-        raise ValueError(f"Missing footage {source}. Record the demo scenes first (see Demo/README.md).")
+        raise ValueError(f"Missing footage {source}. Record the demo scenes first (see demo/README.md).")
     raw = subprocess.check_output([
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json",
         "-show_entries", "stream=avg_frame_rate,nb_frames",
@@ -52,7 +52,7 @@ def narration(base, sentence_pairs):
             return saved["response"]
     print(f"Generating {base}", flush=True)
     raw = subprocess.check_output([
-        "npm", "exec", "--", "elevenlabs", "text-to-speech", "convert_with_timestamps",
+        "bun", "x", "--no-install", "elevenlabs", "text-to-speech", "convert_with_timestamps",
         "--voice-id", VOICE_ID, "--model-id", MODEL, "--language-code", "de",
         "--text", spoken, "--format", "json", "--no-retry",
     ], cwd=ROOT, text=True)
