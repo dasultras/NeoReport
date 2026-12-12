@@ -4,12 +4,11 @@ import shutil
 import struct
 import subprocess
 import sys
-from pathlib import Path
 
 from prepare import FPS, ROOT, WORK
 
 DELIVERY = ROOT / "out"
-FFMPEG_SKILL = Path.home() / ".agents" / "skills" / "ffmpeg-skill" / "scripts"
+FFMPEG_SKILL = ROOT / ".agents" / "skills" / "ffmpeg-skill" / "scripts"
 
 
 def ffmpeg_skill(tool, *args):
@@ -67,7 +66,7 @@ def main():
     parser.add_argument("cuts", nargs="+")
     args = parser.parse_args()
     if not FFMPEG_SKILL.is_dir():
-        parser.error("Install ffmpeg-skill for Codex before mastering")
+        parser.error("Restore the project skills before mastering (see demo/README.md)")
     cuts = {cut["id"]: cut for cut in json.loads((WORK / "manifest.json").read_text(encoding="utf-8"))}
     DELIVERY.mkdir(exist_ok=True)
     for composition in args.cuts:

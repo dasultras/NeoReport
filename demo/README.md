@@ -45,10 +45,10 @@ For the pilot, prepare `WalkthroughPilot` and render it to `work/b-pilot.mp4`. T
 
 ## Master and package
 
-Install the [FFmpeg skill for Codex](https://github.com/kajisho5/ffmpeg-skill) and make sure FFmpeg 6.1+ is on `PATH`.
+Make sure FFmpeg 6.1+ is on `PATH`. From `demo/`, restore the [FFmpeg skill](https://github.com/kajisho5/ffmpeg-skill) pinned in `skills-lock.json`.
 
 ```sh
-bun x ffmpeg-skill@4.40.16 --codex
+bun x skills@1.10.1 install --frozen-lockfile --agent codex
 python3 scripts/deliver.py Trailer Walkthrough Overview
 ```
 
