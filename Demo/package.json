@@ -1,0 +1,23 @@
+{
+  "name": "neoreport-demo-video",
+  "private": true,
+  "scripts": {
+    "check": "tsc --noEmit",
+    "studio": "remotion studio src/index.tsx"
+  },
+  "dependencies": {
+    "@elevenlabs/cli": "1.17.1",
+    "@remotion/captions": "4.0.549",
+    "@remotion/cli": "4.0.549",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.549",
+    "shadcn": "4.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.0.2"
+  }
+}
