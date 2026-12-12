@@ -1,6 +1,6 @@
 import { lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { RJSFSchema } from "@rjsf/utils";
+import { DEFAULT_ID_SEPARATOR, type RJSFSchema } from "@rjsf/utils";
 
 const elementWidgets = {
   screen: undefined,
@@ -110,6 +110,7 @@ function screenSchema(raw: unknown): [string, RJSFSchema] {
   const [screen, extraScreen] = [...elements.values()].filter(({ type }) => type === "screen");
   if (!screen || extraScreen) throw new Error("Expected exactly one screen root");
   elements.delete(screen.runtimeId);
+  const formIds = new Map<string, ReadonlyMap<string, string>[]>();
 
   function takeChild(id: string): Element {
     const child = elements.get(id);
@@ -127,7 +128,12 @@ function screenSchema(raw: unknown): [string, RJSFSchema] {
     return { id: field.id, name: field.name, options };
   }
 
-  function fieldsSchema(ids: string[], branchScope?: Set<string>): RJSFSchema {
+  function fieldsSchema(
+    ids: string[],
+    path: string[],
+    selections: ReadonlyMap<string, string>,
+    branchScope?: Set<string>,
+  ): RJSFSchema {
     const properties = new Map<string, RJSFSchema>();
     const required: string[] = [];
     const conditions: RJSFSchema[] = [];
@@ -142,8 +148,20 @@ function screenSchema(raw: unknown): [string, RJSFSchema] {
 
       const schema: RJSFSchema = { type: "string", title: field.name, "x-xential-id": field.id };
       const key = addProperty(properties, field.name, schema, scope);
+      const fieldPath = [...path, key];
+      const formId = fieldPath.join(DEFAULT_ID_SEPARATOR);
+      const previous = formIds.get(formId) ?? [];
+      if (
+        previous.some((branch) =>
+          [...selections].every(([selection, option]) => (branch.get(selection) ?? option) === option),
+        )
+      ) {
+        throw new Error(`Duplicate form ID: ${formId}`);
+      }
+      previous.push(selections);
+      formIds.set(formId, previous);
       if (field.type === "component") {
-        Object.assign(schema, fieldsSchema(field.children));
+        Object.assign(schema, fieldsSchema(field.children, fieldPath, selections));
       } else if (field.type === "selection") {
         const optionIds = new Set<string>();
         const selectionOutputs: ReturnType<typeof alternateOutput>[] = [];
@@ -161,7 +179,7 @@ function screenSchema(raw: unknown): [string, RJSFSchema] {
             conditions.push({
               if: { properties: { [key]: { const: option.id } }, required: [key] },
               // oxlint-disable-next-line no-thenable -- Draft-07 uses then as a schema keyword.
-              then: fieldsSchema(option.children, scope),
+              then: fieldsSchema(option.children, path, new Map([...selections, [field.runtimeId, option.id]]), scope),
             });
           }
           return [{ const: option.id, title: option.name }];
@@ -186,7 +204,7 @@ function screenSchema(raw: unknown): [string, RJSFSchema] {
     return schema;
   }
 
-  const schema = fieldsSchema(screen.children);
+  const schema = fieldsSchema(screen.children, [], new Map());
   if (elements.size) throw new Error("Wizard screen has unreachable elements");
   return [screen.name, { title: screen.name, "x-xential-id": screen.id, ...schema }];
 }

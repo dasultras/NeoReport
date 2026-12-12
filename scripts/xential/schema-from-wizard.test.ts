@@ -173,6 +173,25 @@ test("rejects colliding field keys and nested option branches on the same object
   expect(() => schemaFromWizard(capture)).toThrow("Nested option branches");
 });
 
+test("rejects duplicate form IDs only when both fields can appear together", () => {
+  const capture = wizard();
+  const page = capture.screens[0]!;
+  const mail = page.elements.find(({ id }) => id === "mail")!;
+  const pickup = page.elements.find(({ id }) => id === "pickup")!;
+  const flat = element("flat", "Contact.City", "textinput");
+  const nested = element("nested-city", "City", "textinput");
+  const contact = element("contact", "Contact", "component", [nested]);
+  mail.childDesignRuntimeIds = [flat.runtimeId];
+  pickup.childDesignRuntimeIds = [contact.runtimeId];
+  page.elements.push(flat, nested, contact);
+
+  expect(() => schemaFromWizard(capture)).not.toThrow();
+
+  mail.childDesignRuntimeIds.push(contact.runtimeId);
+  pickup.childDesignRuntimeIds = [];
+  expect(() => schemaFromWizard(capture)).toThrow("Duplicate form ID");
+});
+
 test.each([
   ["unknown field type", "name", { type: "calendar" }, "Unsupported wizard element type"],
   ["non-single selection", "delivery", { selectiontype: "multiple" }, "Unsupported selection type"],
