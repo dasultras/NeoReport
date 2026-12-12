@@ -1,191 +1,108 @@
 import { createColumnHelper } from "@tanstack/react-table";
-import { useNavigate, useSearch } from "@tanstack/react-router";
-import { ExternalLink, RefreshCw, Search } from "lucide-react";
-import { useMemo, useState } from "react";
-import { CategoryLabel } from "@/components/category-label";
+import { Link, useLoaderData, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import type { InferResponseType } from "hono/client";
+import { RefreshCw, Search } from "lucide-react";
+import { useState } from "react";
 import { DataTable, type DataTableFeatures } from "@/components/data-table";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Spinner } from "@/components/ui/spinner";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
-import { formatDate, formatRelative } from "@/lib/format";
-import { categoryOf, templates, type Template } from "@/mock/data";
-import { instance, lastSyncAt, repositories } from "@/mock/verwaltung";
+import { api } from "@/lib/api";
+import { formatDateTime } from "@/lib/format";
 
-function offeredFor(template: Template): string {
-  return template.offeredFor === "alle" ? "alle Akten" : template.offeredFor.join(", ");
-}
+type Template = InferResponseType<typeof api.api.v1.admin.templates.$get, 200>["templates"][number];
+type Installation = InferResponseType<(typeof api.api.v1.admin.dvelop)[":repoId"]["installation-test"]["$get"], 200>;
 
 const helper = createColumnHelper<DataTableFeatures, Template>();
 const columns = helper.columns([
-  helper.accessor("name", {
+  helper.accessor("title", {
     header: "Vorlage",
     cell: ({ row }) => (
-      <span className="flex flex-col gap-0.5">
-        <span className="font-semibold">{row.original.name}</span>
-        <span className="font-mono text-xs text-muted-foreground">{row.original.id}</span>
-      </span>
+      <Link
+        to="/vorlagen/$templateId"
+        params={{ templateId: row.original.id }}
+        className="font-semibold hover:underline"
+      >
+        {row.original.title}
+      </Link>
     ),
   }),
-  helper.accessor((template) => categoryOf(template.category).label, {
-    id: "kategorie",
-    header: "Kategorie",
-    cell: ({ row }) => <CategoryLabel category={row.original.category} />,
+  helper.accessor("id", {
+    header: "ID",
+    cell: ({ getValue }) => <span className="font-mono text-muted-foreground">{getValue()}</span>,
   }),
-  helper.accessor("schemaVersion", {
-    header: "Schema",
-    cell: ({ getValue }) => <span className="font-mono">v{getValue()}</span>,
-  }),
-  helper.accessor(offeredFor, {
-    id: "angeboten",
-    header: "Angeboten in d.velop für",
-  }),
-  helper.accessor("approvedBy", { header: "Freigabe durch" }),
-  helper.accessor("changedAt", {
-    header: "Geändert",
-    cell: ({ getValue }) => formatDate(getValue()),
-  }),
+  helper.accessor("description", { header: "Beschreibung" }),
 ]);
 
-function SyncButton({ onDone }: { onDone: () => void }) {
+export function VerwaltungVorlagenPage() {
+  const { repository, dms } = useLoaderData({ from: "/app/verwaltung/vorlagen" });
+  const { q = "" } = useSearch({ from: "/app/verwaltung/vorlagen" });
+  const navigate = useNavigate({ from: "/verwaltung/vorlagen" });
+  const router = useRouter();
   const [syncing, setSyncing] = useState(false);
+  const needle = q.trim().toLocaleLowerCase("de");
+  const visible = repository.templates.filter((template) =>
+    [template.title, template.id, template.description ?? ""].some((value) =>
+      value.toLocaleLowerCase("de").includes(needle),
+    ),
+  );
 
   async function sync() {
     setSyncing(true);
-    await new Promise((resolve) => setTimeout(resolve, 1400));
-    setSyncing(false);
-    onDone();
-    toast.add({
-      type: "success",
-      title: "Synchronisiert",
-      description: "Keine neuen Commits seit dem letzten Abgleich.",
-    });
+    try {
+      const response = await api.api.v1.admin.templates.sync.$post();
+      if (!response.ok) throw new Error("Sync failed");
+      await router.invalidate();
+      toast.add({ type: "success", title: "Vorlagen synchronisiert" });
+    } catch {
+      toast.add({ type: "error", title: "Vorlagen konnten nicht synchronisiert werden" });
+    } finally {
+      setSyncing(false);
+    }
   }
-
-  return (
-    <Button size="lg" disabled={syncing} onClick={() => void sync()}>
-      {syncing ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
-      {syncing ? "Synchronisiert…" : "Jetzt synchronisieren"}
-    </Button>
-  );
-}
-
-export function VerwaltungVorlagenPage() {
-  const { q = "" } = useSearch({ from: "/mock/verwaltung/vorlagen" });
-  const navigate = useNavigate({ from: "/mock/verwaltung/vorlagen" });
-  const [syncedAt, setSyncedAt] = useState<string>();
-  const visible = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    return templates.filter((template) =>
-      [template.name, template.id, categoryOf(template.category).label, offeredFor(template), template.approvedBy]
-        .join(" ")
-        .toLowerCase()
-        .includes(needle),
-    );
-  }, [q]);
 
   return (
     <>
       <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex max-w-2xl flex-col gap-1.5">
-          <h1 className="text-3xl font-bold tracking-tight">Vorlagen & Repositories</h1>
-          <p className="text-muted-foreground">
-            Gepflegt wird im Git-Host per Merge Request. Hier siehst du, welchen Stand diese Instanz gerade ausliefert.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            size="lg"
-            onClick={() =>
-              toast.add({
-                type: "info",
-                title: "Kein Git-Host im Mock",
-                description: "In echt öffnet sich das Repository.",
-              })
-            }
-          >
-            Im Git-Host öffnen
-            <ExternalLink data-icon="inline-end" />
-          </Button>
-          <SyncButton onDone={() => setSyncedAt(new Date().toISOString())} />
-        </div>
+        <h1 className="text-3xl font-bold tracking-tight">Vorlagen & Repositories</h1>
+        <Button size="lg" disabled={syncing} onClick={() => void sync()}>
+          {syncing ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
+          {syncing ? "Synchronisiert…" : "Jetzt synchronisieren"}
+        </Button>
       </header>
 
       <Card>
         <CardHeader>
           <CardTitle>
-            <h2 className="text-lg font-bold tracking-tight">Repositories</h2>
+            <h2 className="text-lg font-bold tracking-tight">Geladener Repository-Stand</h2>
           </CardTitle>
-          <CardDescription aria-live="polite">
-            {syncedAt
-              ? "Gerade eben synchronisiert, keine neuen Commits"
-              : `Zuletzt per Webhook synchronisiert ${formatRelative(lastSyncAt)}`}
-          </CardDescription>
         </CardHeader>
         <CardContent>
-          <Table aria-label="Repositories">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Repository</TableHead>
-                <TableHead>Eingebunden als</TableHead>
-                <TableHead>Stand</TableHead>
-                <TableHead>Letzte Änderung</TableHead>
-                <TableHead>Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {repositories.map((repository) => (
-                <TableRow key={repository.name}>
-                  <TableCell className="align-top">
-                    <span className="flex flex-col gap-0.5">
-                      <span className="font-mono font-semibold">{repository.name}</span>
-                      <span className="text-xs text-muted-foreground">{repository.description}</span>
-                    </span>
-                  </TableCell>
-                  <TableCell className="align-top font-mono text-muted-foreground">{repository.mountedAs}</TableCell>
-                  <TableCell className="align-top font-mono">{repository.ref}</TableCell>
-                  <TableCell className="align-top">
-                    <span className="flex flex-col gap-0.5">
-                      <span>{repository.lastChange.message}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {repository.lastChange.author}, {formatRelative(repository.lastChange.at)}
-                      </span>
-                    </span>
-                  </TableCell>
-                  <TableCell className="align-top">
-                    {repository.update ? (
-                      <Badge variant="warning">{repository.update}</Badge>
-                    ) : (
-                      <Badge variant="success">Aktuell</Badge>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <dl className="grid gap-3 sm:grid-cols-2">
+            {[
+              ["Branch", repository.branch],
+              ["Commit", repository.commitSha],
+              ["Geladen am", formatDateTime(repository.loadedAt)],
+              ["Typst", repository.typstVersion],
+            ].map(([label, value]) => (
+              <div key={label} className="flex min-w-0 flex-col gap-1">
+                <dt className="text-sm text-muted-foreground">{label}</dt>
+                <dd className="font-mono text-sm break-all">{value}</dd>
+              </div>
+            ))}
+          </dl>
         </CardContent>
-        <CardFooter className="text-sm text-muted-foreground">
-          <p>
-            Schriften: 3 Corporate-Fonts aus <span className="font-mono">fonts/</span>. Die Lizenz erlaubt die
-            Auslieferung an den Browser, die Vorschau rendert deshalb lokal.
-          </p>
-        </CardFooter>
       </Card>
 
       <Card>
-        <CardHeader className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <CardTitle>
-              <h2 className="text-lg font-bold tracking-tight">
-                Vorlagen auf <span className="font-mono text-base">{instance.branch}</span>
-              </h2>
-            </CardTitle>
-            <CardDescription>{templates.length} Vorlagen, alle mit bestandener PDF/A-Prüfung</CardDescription>
-          </div>
+        <CardHeader className="flex flex-wrap items-center justify-between gap-3">
+          <CardTitle>
+            <h2 className="text-lg font-bold tracking-tight">Vorlagen</h2>
+          </CardTitle>
           <InputGroup className="w-full sm:w-72">
             <InputGroupAddon>
               <Search />
@@ -193,7 +110,7 @@ export function VerwaltungVorlagenPage() {
             <InputGroupInput
               type="search"
               aria-label="Vorlagen durchsuchen"
-              placeholder="Vorlage, Akte oder Team"
+              placeholder="Name, ID oder Beschreibung"
               value={q}
               onChange={(event) => void navigate({ search: { q: event.target.value }, replace: true })}
             />
@@ -206,10 +123,93 @@ export function VerwaltungVorlagenPage() {
             data={visible}
             getRowId={(template) => template.id}
             unit={["Vorlage", "Vorlagen"]}
-            emptyText={`Keine Vorlage passt zu „${q}“.`}
+            emptyText={q ? "Keine Vorlage passt zur Suche." : "Das Repository enthält keine Vorlagen."}
           />
         </CardContent>
       </Card>
+      {dms.adapter === "dvelop" ? <DvelopInstallation /> : null}
     </>
+  );
+}
+
+function DvelopInstallation() {
+  const [repoId, setRepoId] = useState("");
+  const [result, setResult] = useState<Installation>();
+  const [busy, setBusy] = useState(false);
+
+  async function check() {
+    setBusy(true);
+    setResult(undefined);
+    try {
+      const response = await api.api.v1.admin.dvelop[":repoId"]["installation-test"].$get({
+        param: { repoId: repoId.trim() },
+      });
+      if (!response.ok) throw new Error("Installation test failed");
+      setResult(await response.json());
+    } catch {
+      toast.add({
+        type: "error",
+        title: "d.velop-Installationstest fehlgeschlagen",
+        description: "Prüfe die Repository-ID und deine d.velop-Sitzung.",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2 className="text-lg font-bold tracking-tight">d.velop-Installationstest</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <form
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void check();
+          }}
+        >
+          <Field className="max-w-xs">
+            <FieldLabel htmlFor="dvelop-admin-repo">d.velop-Repository-ID</FieldLabel>
+            <Input
+              id="dvelop-admin-repo"
+              value={repoId}
+              onChange={(event) => setRepoId(event.target.value)}
+              required
+              disabled={busy}
+            />
+          </Field>
+          <Button type="submit" variant="outline" disabled={busy || !repoId.trim()}>
+            Installation prüfen
+          </Button>
+        </form>
+        {result ? (
+          <div role="status" className="flex flex-col gap-2 text-sm">
+            <p>
+              {result.repository.name ?? result.repository.id} · {result.categories} Kategorien · Quelle{" "}
+              {result.sourceId}
+            </p>
+            {result.bindings.length ? (
+              <ul className="flex flex-col gap-1">
+                {result.bindings.map((binding) => (
+                  <li key={binding.bindingId}>
+                    <strong>
+                      {binding.templateId} ({binding.bindingId})
+                    </strong>
+                    {": "}
+                    {[...binding.problems, ...binding.unmapped].join(", ") || "Zuordnung geprüft"}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>Keine Zuordnungen für dieses Repository.</p>
+            )}
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
   );
 }

@@ -2,7 +2,10 @@ import { requireMcpAuth } from "@better-auth/mcp";
 import { z } from "@hono/zod-openapi";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import type { Environment } from "@neoreport/shared/env";
-import { auth, mcpResource } from "./auth";
+import { DPOP_SIGNING_ALGORITHMS, parseAccessTokenAuthorization } from "better-auth/oauth2";
+import { auth, hasMcpConsent, mcpConsentClaim, mcpResource } from "./auth";
+import { recordAudit } from "./audit-request";
+import { membership } from "./rbac";
 import {
   commitProjectBranch,
   createProjectBranch,
@@ -41,7 +44,7 @@ async function readText(repo: TemplateRepo, path: string): Promise<string> {
   return text;
 }
 
-export function mcpHandler(env: Environment) {
+export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
   return createMcpHandler(({ authInfo }) => {
     const actor = () => actorSchema.parse(authInfo?.extra);
     const server = new McpServer({ name: "neoreport", version: "1.0.0" });
@@ -154,7 +157,17 @@ export function mcpHandler(env: Environment) {
         description: `Create or resume an isolated working copy of a project branch from ${env.GIT_BRANCH}. Names start with mcp/.`,
         inputSchema: z.object({ branch: z.string().describe("Branch name, e.g. mcp/kunde-a") }),
       },
-      async (args) => json(await createProjectBranch(env, actor().userId, args.branch)),
+      async (args) => {
+        const result = await createProjectBranch(env, actor().userId, args.branch);
+        await audit?.({
+          actorId: actor().userId,
+          channel: "mcp",
+          action: "mcp.branch",
+          outcome: "succeeded",
+          objectId: result.baseCommitSha,
+        });
+        return json(result);
+      },
     );
 
     server.registerTool(
@@ -169,6 +182,7 @@ export function mcpHandler(env: Environment) {
       },
       async (args) => {
         await writeProjectFile(actor().userId, args.branch, args.path, args.content);
+        await audit?.({ actorId: actor().userId, channel: "mcp", action: "mcp.branch", outcome: "succeeded" });
         return json({ branch: args.branch, path: args.path });
       },
     );
@@ -191,9 +205,22 @@ export function mcpHandler(env: Environment) {
       },
       async (args) => {
         const { userId, name, email } = actor();
-        return json(
-          await commitProjectBranch(env, userId, args.branch, args.message, { name, email }, args.push ?? false),
+        const result = await commitProjectBranch(
+          env,
+          userId,
+          args.branch,
+          args.message,
+          { name, email },
+          args.push ?? false,
         );
+        await audit?.({
+          actorId: userId,
+          channel: "mcp",
+          action: "mcp.branch",
+          outcome: "succeeded",
+          objectId: result.commitSha,
+        });
+        return json(result);
       },
     );
 
@@ -202,16 +229,39 @@ export function mcpHandler(env: Environment) {
 }
 
 export function mcpRoute(env: Environment) {
-  const handler = mcpHandler(env);
+  const handler = mcpHandler(env, recordAudit);
+  const resource = new URL(mcpResource);
+  const metadata = `${resource.origin}/.well-known/oauth-protected-resource${resource.pathname}`;
   return requireMcpAuth(
     auth,
     async (request, claims) => {
-      const user = claims.sub ? await (await auth.$context).internalAdapter.findUserById(claims.sub) : null;
-      if (!user) return Response.json({ error: "Unknown user" }, { status: 403 });
+      const { sub, azp, [mcpConsentClaim]: consentId } = claims;
+      const authorization = parseAccessTokenAuthorization(request.headers.get("Authorization"));
+      if (
+        !sub ||
+        typeof azp !== "string" ||
+        (consentId !== undefined && typeof consentId !== "string") ||
+        !(await hasMcpConsent(sub, azp, consentId))
+      ) {
+        const challenge =
+          authorization?.scheme === "DPoP"
+            ? `DPoP error="invalid_token", algs="${DPOP_SIGNING_ALGORITHMS.join(" ")}"`
+            : `Bearer error="invalid_token", resource_metadata="${metadata}"`;
+        return Response.json(
+          { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Unauthorized" } },
+          {
+            status: 401,
+            headers: { "WWW-Authenticate": challenge, "Access-Control-Expose-Headers": "WWW-Authenticate" },
+          },
+        );
+      }
+      const { internalAdapter } = await auth.$context;
+      const [user, access] = await Promise.all([internalAdapter.findUserById(sub), membership(sub)]);
+      if (!user || !access) return Response.json({ error: "Forbidden" }, { status: 403 });
       return handler.fetch(request, {
         authInfo: {
-          token: request.headers.get("Authorization")?.split(" ")[1] ?? "",
-          clientId: typeof claims.azp === "string" ? claims.azp : "",
+          token: authorization?.token ?? "",
+          clientId: azp,
           scopes: typeof claims.scope === "string" ? claims.scope.split(" ") : [],
           extra: { userId: user.id, name: user.name, email: user.email },
         },

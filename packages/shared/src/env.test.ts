@@ -16,6 +16,7 @@ describe("environment", () => {
     expect(env.PDF_STORAGE_DIR).toEndWith("neoreport-pdfs");
     expect(env.PDF_RETENTION_DAYS).toBe(7);
     expect(env.PDF_MAX_MIB).toBe(1024);
+    expect(env.AUDIT_RETENTION_DAYS).toBe(0);
   });
 
   test("accepts a Paperless-ngx DMS adapter", () => {
@@ -75,6 +76,8 @@ describe("environment", () => {
     { PDF_RETENTION_DAYS: "1.5" },
     { PDF_MAX_MIB: "-1" },
     { PDF_MAX_MIB: "9007199254740993" },
+    { AUDIT_RETENTION_DAYS: "-1" },
+    { AUDIT_RETENTION_DAYS: "1.5" },
     { DMS_ADAPTER: "dvelop" },
     { DMS_ADAPTER: "dvelop", DVELOP_BASE_URL: "ftp://dms.example.com" },
     { DMS_ADAPTER: "dvelop", DVELOP_BASE_URL: "https://dms.example.com", DVELOP_APP_PATH: "neoreport" },

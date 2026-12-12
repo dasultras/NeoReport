@@ -1,0 +1,192 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
+import { apikey, auditEvent, member, render as renders } from "@neoreport/shared/db/schema";
+import { parseEnv } from "@neoreport/shared/env";
+import { makeSignature } from "better-auth/crypto";
+import { eq } from "drizzle-orm";
+
+const databaseUrl = new URL(parseEnv(process.env).DATABASE_URL);
+const ownerDatabase = createDatabase(databaseUrl.href);
+const databaseName = `neoreport_test_${crypto.randomUUID().replaceAll("-", "")}`;
+const keys = "/api/v1/admin/api-keys";
+const batches = "/api/v1/batches";
+let workDir: string;
+let database: typeof import("./db").database;
+let app: typeof import("./app").app;
+let boss: typeof import("./app").boss;
+let pdfs: typeof import("./app").pdfs;
+let auth: typeof import("./auth").auth;
+let payload: Record<string, unknown>;
+
+beforeAll(async () => {
+  await ownerDatabase.$client.query(`CREATE DATABASE ${databaseName}`);
+  databaseUrl.pathname = `/${databaseName}`;
+  workDir = await mkdtemp(join(tmpdir(), "neoreport-api-keys-"));
+  process.env.DATABASE_URL = databaseUrl.href;
+  process.env.PDF_STORAGE_DIR = join(workDir, "pdfs");
+  delete process.env.DMS_ADAPTER;
+  ({ database } = await import("./db"));
+  await migrateDatabase(database);
+  ({ app, boss, pdfs } = await import("./app"));
+  ({ auth } = await import("./auth"));
+  const { loadTemplateRepo } = await import("./templates");
+  const repo = await loadTemplateRepo(parseEnv({}), join(workDir, "repo"));
+  payload = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();
+  await boss.start();
+  await boss.createQueue("batch-render");
+}, 60_000);
+
+afterAll(async () => {
+  await boss?.stop();
+  await database?.$client.end();
+  await ownerDatabase.$client.query(`DROP DATABASE IF EXISTS ${databaseName}`);
+  await ownerDatabase.$client.end();
+  if (workDir) await rm(workDir, { recursive: true, force: true });
+});
+
+async function signIn(name: string, role: "admin" | "member" = "admin") {
+  const { internalAdapter, authCookies, secret } = await auth.$context;
+  const user = await internalAdapter.createUser(
+    { name, email: `${name}@example.test` },
+    { method: "oauth", oauth: { providerId: "oidc" } },
+  );
+  await database.update(member).set({ role }).where(eq(member.userId, user.id));
+  const session = await internalAdapter.createSession(user.id);
+  const cookie = `${authCookies.sessionToken.name}=${encodeURIComponent(`${session.token}.${await makeSignature(session.token, secret)}`)}`;
+  return { id: user.id, cookie };
+}
+
+function request(path: string, options: { cookie?: string; secret?: string; body?: object; method?: string } = {}) {
+  const { cookie, secret, body, method = body === undefined ? "GET" : "POST" } = options;
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (cookie) headers.set("Cookie", cookie);
+  if (secret) headers.set("X-API-Key", secret);
+  return app.request(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+}
+
+type KeyMetadata = {
+  id: string;
+  name: string;
+  scope: "render" | "batch";
+  start: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+};
+
+async function createKey(cookie: string, name: string, scope: KeyMetadata["scope"]) {
+  const response = await request(keys, { cookie, body: { name, scope } });
+  expect(response.status).toBe(201);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  return response.json() as Promise<{ key: KeyMetadata; secret: string }>;
+}
+
+test("lists safe key metadata and revokes an issuer's key from another admin session", async () => {
+  const issuer = await signIn("issuer");
+  const admin = await signIn("admin");
+  const regular = await signIn("regular", "member");
+  expect((await request(keys, { cookie: regular.cookie })).status).toBe(403);
+  expect((await request("/api/auth/api-key/create", { cookie: regular.cookie, body: { name: "Other" } })).status).toBe(
+    404,
+  );
+
+  const { key, secret } = await createKey(issuer.cookie, "Connector", "render");
+  expect(key).toEqual({
+    id: expect.any(String),
+    name: "Connector",
+    scope: "render",
+    start: expect.any(String),
+    createdAt: expect.any(String),
+    lastUsedAt: null,
+  });
+  expect(secret.startsWith(key.start!)).toBe(true);
+  expect(secret.length).toBeGreaterThan(key.start!.length);
+  const [stored] = await database.select().from(apikey).where(eq(apikey.id, key.id));
+  expect(stored?.key).toEqual(expect.any(String));
+  expect(stored?.key).not.toBe(secret);
+  expect(stored?.referenceId).toBe(issuer.id);
+  const listed = await request(keys, { cookie: admin.cookie });
+  expect(listed.status).toBe(200);
+  expect(await listed.json()).toContainEqual(key);
+  const missing = `/api/v1/renders/${crypto.randomUUID()}`;
+  expect((await request(missing, { secret })).status).toBe(404);
+  expect(await (await request(keys, { cookie: admin.cookie })).json()).toContainEqual({
+    ...key,
+    lastUsedAt: expect.any(String),
+  });
+
+  expect((await request(`${keys}/${key.id}`, { cookie: admin.cookie, method: "DELETE" })).status).toBe(204);
+  expect(await (await request(keys, { cookie: admin.cookie })).json()).not.toContainEqual(
+    expect.objectContaining({ id: key.id }),
+  );
+  expect((await request(missing, { secret })).status).toBe(401);
+  const entries = await database.select().from(auditEvent).where(eq(auditEvent.objectId, key.id));
+  expect(entries).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        action: "api-key.create",
+        actorId: issuer.id,
+        channel: "browser",
+        outcome: "succeeded",
+      }),
+      expect.objectContaining({
+        action: "api-key.revoke",
+        actorId: admin.id,
+        channel: "browser",
+        outcome: "succeeded",
+      }),
+    ]),
+  );
+});
+
+test("machine credentials access only their own renders and download batches within scope", async () => {
+  const { id, cookie } = await signIn("operator");
+  const { secret: first } = await createKey(cookie, "Downloads", "batch");
+  const { secret: second } = await createKey(cookie, "Other downloads", "batch");
+  const { secret: renderOnly } = await createKey(cookie, "Single PDFs", "render");
+  const body = { templateId: "rechnung", payload };
+  const single = await request("/api/v1/render", { secret: renderOnly, body });
+  expect(single.status).toBe(200);
+  const renderId = single.headers.get("X-Render-Id");
+  expect(renderId).toEqual(expect.any(String));
+  expect((await request(`/api/v1/renders/${renderId}`, { secret: renderOnly })).status).toBe(200);
+  expect((await request(`/api/v1/renders/${renderId}/pdf`, { secret: renderOnly })).status).toBe(200);
+  expect((await request(`/api/v1/renders/${renderId}`, { secret: first })).status).toBe(404);
+  expect((await request(`/api/v1/renders/${renderId}/pdf`, { cookie })).status).toBe(404);
+  const browser = await request("/api/v1/render", { cookie, body });
+  expect(browser.status).toBe(200);
+  const browserRenderId = browser.headers.get("X-Render-Id");
+  expect((await request(`/api/v1/renders/${browserRenderId}`, { secret: first })).status).toBe(404);
+
+  const batchBody = { templateId: "rechnung", items: [{ payload }] };
+  expect((await request(batches, { secret: renderOnly, body: batchBody })).status).toBe(403);
+  expect((await request(batches, { secret: first, body: { ...batchBody, target: "create" } })).status).toBe(403);
+  const queued = await request(batches, { secret: first, body: batchBody });
+  expect(queued.status).toBe(202);
+  const { batchId, items } = (await queued.json()) as { batchId: string; items: { id: string }[] };
+  const itemId = items[0]!.id;
+  await pdfs.write(itemId, new TextEncoder().encode("%PDF-fixture").buffer);
+  await database.update(renders).set({ status: "succeeded" }).where(eq(renders.id, itemId));
+  const batchPath = `${batches}/${batchId}`;
+  expect((await request(batchPath, { secret: first })).status).toBe(200);
+  expect((await request(`${batchPath}/items/${itemId}/pdf`, { secret: first })).status).toBe(200);
+  expect(await (await request(batches, { secret: first })).json()).toContainEqual(expect.objectContaining({ batchId }));
+  expect(await (await request(batches, { secret: second })).json()).toEqual([]);
+  expect((await request(batchPath, { cookie })).status).toBe(404);
+  expect((await request(`${batchPath}/items/${itemId}/pdf`, { secret: second })).status).toBe(404);
+  expect((await request(`${batchPath}/retry`, { secret: second, body: {} })).status).toBe(404);
+  expect((await request(`${batchPath}/retry`, { secret: first, body: {} })).status).toBe(202);
+
+  const forbidden = await Promise.all(
+    [keys, "/api/v1/me", "/api/v1/dms/status", "/api/v1/templates"].map((path) => request(path, { secret: first })),
+  );
+  expect(forbidden.map(({ status }) => status)).toEqual([403, 403, 403, 403]);
+  const session = await request("/api/auth/get-session", { secret: first });
+  expect(await session.json()).toBeNull();
+  expect(session.headers.has("Set-Cookie")).toBe(false);
+  expect((await request("/api/mcp", { secret: first, method: "POST" })).status).toBe(401);
+  await database.update(member).set({ role: "reader" }).where(eq(member.userId, id));
+  expect((await request(batchPath, { secret: first })).status).toBe(403);
+}, 30_000);

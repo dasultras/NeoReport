@@ -27,6 +27,8 @@ describe("HTTP API", () => {
     ["GET", "/api/v1/batches/6f9c2f4e-8a51-4c1e-9d1e-3c2b8f0a7d11"],
     ["POST", "/api/v1/batches/6f9c2f4e-8a51-4c1e-9d1e-3c2b8f0a7d11/retry"],
     ["GET", "/api/v1/batches/6f9c2f4e-8a51-4c1e-9d1e-3c2b8f0a7d11/items/6f9c2f4e-8a51-4c1e-9d1e-3c2b8f0a7d11/pdf"],
+    ["GET", "/api/v1/admin/templates"],
+    ["POST", "/api/v1/admin/templates/sync"],
     ["GET", "/api/v1/dms/dvelop/client?repoId=r&docId=d"],
     ["POST", "/api/v1/dms/dvelop/r/documents"],
     ["GET", "/api/v1/admin/dvelop/r/installation-test"],
@@ -65,6 +67,8 @@ describe("HTTP API", () => {
         "/api/v1/dms/dvelop/{repoId}/documents": expect.any(Object),
         "/api/v1/admin/dvelop/{repoId}/installation-test": expect.any(Object),
         "/api/v1/admin/dvelop/{repoId}/extensions": expect.any(Object),
+        "/api/v1/admin/templates": expect.any(Object),
+        "/api/v1/admin/templates/sync": expect.any(Object),
         "/api/webhooks/git": expect.any(Object),
       },
     });

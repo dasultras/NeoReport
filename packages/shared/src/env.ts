@@ -47,6 +47,7 @@ const envSchema = z
     PDF_STORAGE_DIR: z.string().min(1).default(join(tmpdir(), "neoreport-pdfs")),
     PDF_RETENTION_DAYS: z.coerce.number().int().min(1).default(7),
     PDF_MAX_MIB: z.coerce.number().int().min(1).default(1024),
+    AUDIT_RETENTION_DAYS: z.coerce.number().int().min(0).max(2_147_483_647).default(0),
   })
   .and(dmsSchema)
   .transform((env) => ({

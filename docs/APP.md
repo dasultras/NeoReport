@@ -11,6 +11,15 @@ Konfiguration per Env-Vars (`GIT_REPO_URL`, `GIT_BRANCH`, Deploy Key per `GIT_SS
 
 Zum Herunterladen erzeugte PDFs aus Formular und Serienbrief legt der App-Service im Volume `pdf-data` ab (`PDF_STORAGE_DIR`). Abrufen kann sie nur das erzeugende Konto über die API, standardmäßig 7 Tage lang (`PDF_RETENTION_DAYS`) und bis zusammen 1 GiB (`PDF_MAX_MIB`). Passt ein neues PDF nicht mehr hinein, fallen die ältesten zuerst weg. Ins DMS abgelegte PDFs bleiben nur im DMS ([ADR 0009](decisions/0009-pdf-ablage-im-volume.md)).
 
+### Verwaltung
+
+Die Rolle `admin` gibt Zugriff auf `/verwaltung` und die Admin-Endpunkte. d.velop weist die Rolle über `DVELOP_ADMIN_GROUPS` zu. Bei OIDC vergibt der Betreiber die Rolle in der NeoReport-Organisation.
+
+- **Vorlagen** zeigen den geladenen Git-Stand. Ein manueller Sync nutzt denselben Git-Klon wie der Push-Webhook. Im d.velop-Betrieb kann die Administration die Zuordnungen eines Repositorys prüfen.
+- **Aufträge** zeigen den Fortschritt aller Serienbrief-Batches. Der Abbruch stoppt wartende Vorgänge. Bereits übernommene Vorgänge können abschließen. Die Empfängerdateien bleiben über die bestehenden Eigentümer-Endpunkte geschützt.
+- **Protokoll** speichert Zeitpunkt, Akteur-ID, Aktion, Kanal, Ergebnis und technische Objekt-ID in PostgreSQL. Die Administration kann filtern und als CSV exportieren. `AUDIT_RETENTION_DAYS=0` bewahrt Einträge dauerhaft auf. Ein positiver Wert aktiviert die Löschung älterer Einträge beim Start und stündlich im Betrieb.
+- **Zugänge** verwalten API-Schlüssel und MCP-Freigaben. Fachverfahren senden den Schlüssel im Header `X-API-Key`. Er kann eigene PDF-Renders und je nach Scope eigene Download-Batches erstellen und abrufen. Better Auth speichert den Hash. Die Oberfläche zeigt den Schlüssel einmal bei der Erstellung an. MCP-Freigaben lassen sich je Konto und Client widerrufen.
+
 ## 2. Vorlagenpflege & Nutzung
 
 - **Git als Single Source of Truth:** Ein Kunden-Repo enthält Templates (`main.typ`, `schema.json`), Textbausteine, Corporate Design (`@corp/design`) und Fonts (`fonts/`). Weitere Repos (z. B. konzernweites Design-Paket, Abteilungs-Textbausteine) lassen sich optional per Tag unter eigenem Pfad bzw. Package-Namespace einbinden.
