@@ -11,6 +11,7 @@ import {
 import { and, desc, eq, sql } from "drizzle-orm";
 import { writeAudit } from "./admin-audit";
 import { database } from "./db";
+import { errorSchema } from "./errors";
 import { type AppEnv, requireAdmin } from "./rbac";
 
 const grantSchema = z.object({
@@ -43,7 +44,7 @@ const revokeRoute = createRoute({
     204: { description: "MCP grant revoked" },
     401: { description: "No session" },
     403: { description: "Administrator role required" },
-    404: { description: "Unknown grant", content: { "application/json": { schema: z.object({ error: z.string() }) } } },
+    404: { description: "Unknown grant", content: { "application/json": { schema: errorSchema } } },
   },
 });
 

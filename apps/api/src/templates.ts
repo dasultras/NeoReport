@@ -17,7 +17,6 @@ export type TemplateRepo = {
   validator: ReturnType<typeof customizeValidator>;
 };
 
-const defaultValidator = customizeValidator();
 // WHY: Typst receives the payload as one CLI argument, which Linux caps at 128 KiB
 export const payloadMaxBytes = 100 * 1024;
 
@@ -103,7 +102,7 @@ async function sshCommand(keyFile: string, knownHostsFile: string | undefined, b
 export function validatePayload(
   template: Template,
   payload: unknown,
-  validator = defaultValidator,
+  validator: TemplateRepo["validator"],
 ): { property?: string; message?: string }[] {
   return validator
     .validateFormData(payload, template.schema)

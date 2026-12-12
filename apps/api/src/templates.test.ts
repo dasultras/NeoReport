@@ -35,7 +35,7 @@ describe("template repository", () => {
   });
 
   test("rejects payloads that violate the schema", () => {
-    expect(validatePayload(template("rechnung"), { kunde: {} })).toContainEqual({
+    expect(validatePayload(template("rechnung"), { kunde: {} }, repo.validator)).toContainEqual({
       property: ".kunde.name",
       message: "must have required property 'Firma oder Name'",
     });

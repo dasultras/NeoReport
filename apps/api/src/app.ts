@@ -19,6 +19,7 @@ import { auditV1Requests, recordAudit } from "./audit-request";
 import { auth, handleAuthRequest, machineKeyConfigIds } from "./auth";
 import { batchRoutes } from "./batch";
 import { database } from "./db";
+import { errorMessage, errorSchema } from "./errors";
 import { dvelopRoutes, dvelopUser } from "./dvelop";
 import { mcpRoute } from "./mcp";
 import { PdfTooLargeError, createPdfStore, pdfHeaders } from "./pdf-store";
@@ -81,7 +82,6 @@ const meRoute = createRoute({
 });
 
 const payloadLimit = bodyLimit({ maxSize: payloadMaxBytes });
-const errorSchema = z.object({ error: z.string() });
 const invalidPayloadSchema = errorSchema.extend({
   details: z.array(z.object({ property: z.string().optional(), message: z.string().optional() })),
 });
@@ -408,10 +408,6 @@ const webhookRoute = createRoute({
   },
 });
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -532,7 +528,7 @@ const routes = app
     const repo = templateRepo();
     const template = repo.templates.get(templateId);
     if (!template) return c.json({ error: "Unknown template" }, 404);
-    const details = validatePayload(template, payload);
+    const details = validatePayload(template, payload, repo.validator);
     if (details.length > 0) return c.json({ error: "Invalid payload", details }, 422);
     const fileName = `${templateId}.pdf`;
     const [row] = await database
@@ -645,7 +641,7 @@ const routes = app
     const repo = templateRepo();
     const template = repo.templates.get(templateId);
     if (!template) return c.json({ error: "Unknown template" }, 404);
-    const details = validatePayload(template, payload);
+    const details = validatePayload(template, payload, repo.validator);
     if (details.length > 0) return c.json({ error: "Invalid payload", details }, 422);
     const userId = c.get("user").id;
     const headers = c.req.raw.headers;

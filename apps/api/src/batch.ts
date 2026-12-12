@@ -5,6 +5,7 @@ import { type DmsAdapter, extractDmsProperties } from "@neoreport/shared/dms";
 import { type SQL, and, asc, count, desc, eq, inArray, isNotNull, max, min, sql } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { fromDrizzle, type Job, type PgBoss } from "pg-boss";
+import { errorMessage, errorSchema } from "./errors";
 import { type PdfStore, PdfTooLargeError, pdfHeaders } from "./pdf-store";
 import { type AppEnv, renderOwner, requireAdmin, requireWriter } from "./rbac";
 import { payloadMaxBytes, render, templateRepo, validatePayload } from "./templates";
@@ -62,7 +63,7 @@ export async function runBatchItem(
       dmsVersionId: created.versionId,
     });
   } catch (error) {
-    await finish({ error: error instanceof Error ? error.message : String(error) });
+    await finish({ error: errorMessage(error) });
     throw error;
   }
 }
@@ -88,7 +89,6 @@ export async function startBatchWorker(deps: BatchDeps): Promise<void> {
   });
 }
 
-const errorSchema = z.object({ error: z.string() });
 const batchParams = z.object({ batchId: z.uuid() });
 const summarySchema = z.object({
   batchId: z.uuid(),
