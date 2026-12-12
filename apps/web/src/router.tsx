@@ -8,7 +8,7 @@ import {
 } from "@tanstack/react-router";
 import type { RJSFSchema } from "@rjsf/utils";
 import { AppShell } from "@/components/app-header";
-import { NotFound, RouteError, StartPending } from "@/components/route-fallbacks";
+import { FormularPending, NotFound, RouteError, StartPending } from "@/components/route-fallbacks";
 import {
   adminBatchStatuses,
   auditActionLabels,
@@ -121,13 +121,13 @@ const formularRoute = createRoute({
   }),
   loader: async ({ params: { templateId }, deps: { dmsObjectId, dokument, repoId, docId, bindingId, version } }) => {
     const [schema, example, dms, document] = await Promise.all([
-      api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } }),
-      fetch(`${appBase}api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`),
-      api.api.v1.dms.status.$get(),
+      api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } }).catch(() => undefined),
+      fetch(`${appBase}api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`).catch(() => undefined),
+      api.api.v1.dms.status.$get().catch(() => undefined),
       dokument ? (findDocument(dokument) ?? loadDocument(dokument)) : undefined,
     ]);
-    if (schema.status === 404) return undefined;
-    if (!schema.ok || !dms.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
+    if (schema?.status === 404) return undefined;
+    if (!schema?.ok || !dms?.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
     if (dokument && !document) throw redirect({ to: "/fertig/$documentId", params: { documentId: dokument } });
     const dmsStatus = await dms.json();
     const dvelop =
@@ -145,7 +145,7 @@ const formularRoute = createRoute({
         : undefined;
     return {
       schema: (await schema.json()) as RJSFSchema,
-      example: example.ok ? ((await example.json()) as unknown) : undefined,
+      example: example?.ok ? ((await example.json()) as unknown) : undefined,
       documentPayload: document?.templateId === templateId ? document.payload : undefined,
       dms: dmsStatus,
       prefill: prefill?.ok ? await prefill.json() : undefined,
@@ -153,6 +153,7 @@ const formularRoute = createRoute({
       dvelop,
     };
   },
+  pendingComponent: FormularPending,
   component: lazyRouteComponent(() => import("@/routes/formular"), "FormularPage"),
 });
 

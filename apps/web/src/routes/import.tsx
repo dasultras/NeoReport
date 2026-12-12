@@ -71,7 +71,8 @@ async function analyzePdf(file: File): Promise<Analysis> {
     payload: formData,
     manifest: envelope.manifest,
     migration,
-    errorCount: validator.validateFormData(formData, schema, undefined, transformErrors).errors.length,
+    errorCount: validator.validateFormData(formData, schema, undefined, (errors) => transformErrors(errors, schema))
+      .errors.length,
   };
 }
 

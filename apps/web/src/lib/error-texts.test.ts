@@ -12,3 +12,12 @@ test("maps known statuses and falls back to the unreachable text", () => {
   });
   expect(errorToast("batchRetry").description).toBe(errorToast("batchRetry", 500).description);
 });
+
+test("uses the invalid-input title for 422", () => {
+  expect(errorToast("render", 422)).toEqual({
+    type: "error",
+    title: "Einige Angaben passen nicht zur Vorlage.",
+    description: "Prüf die markierten Felder.",
+  });
+  expect(errorToast("dmsStore", 422).title).toBe("Das PDF konnte nicht im DMS abgelegt werden.");
+});

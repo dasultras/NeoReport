@@ -91,3 +91,31 @@ export function StartPending() {
     </main>
   );
 }
+
+export function FormularPending() {
+  return (
+    <main aria-busy="true" className={`${page} flex flex-col gap-6`}>
+      <p role="status" className="sr-only">
+        Vorlage wird geladen…
+      </p>
+      <Skeleton className="h-7 w-30" />
+      <Skeleton className="h-8.5 w-60" />
+      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="flex flex-col gap-4">
+          <div className="-mx-4 flex gap-2 overflow-hidden px-4 md:mx-0 md:grid md:grid-cols-4 md:px-0">
+            {Array.from({ length: 4 }, (_, index) => (
+              <Skeleton key={index} className="h-18 w-52 shrink-0 rounded-md md:w-auto" />
+            ))}
+          </div>
+          {Array.from({ length: 5 }, (_, index) => (
+            <div key={index} className="flex flex-col gap-2">
+              <Skeleton className="h-4 w-3/10" />
+              <Skeleton className="h-8 rounded-lg" />
+            </div>
+          ))}
+        </div>
+        <Skeleton className="aspect-[210/297] rounded-lg max-md:hidden" />
+      </div>
+    </main>
+  );
+}

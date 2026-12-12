@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useMatchRoute } from "@tanstack/react-router";
 import { ArrowLeft, ChevronDown, FilePlus, Files, LogOut, Settings2 } from "lucide-react";
 import { type ReactNode, use } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -100,6 +100,11 @@ function skipToContent(event: React.MouseEvent) {
 export function AppShell({ children }: { children: ReactNode }) {
   const user = use(me);
   const admin = user?.role === "admin";
+  const matchRoute = useMatchRoute();
+  const creating =
+    matchRoute({ to: "/vorlagen/$templateId" }) || matchRoute({ to: "/vorlagen/$templateId", pending: true })
+      ? "page"
+      : undefined;
 
   return (
     <>
@@ -124,7 +129,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             aria-label="Hauptnavigation"
             className="hidden gap-1 rounded-full bg-card p-1 ring-1 ring-border md:flex"
           >
-            <Link to="/" activeOptions={{ exact: true, includeSearch: false }} className={navLink}>
+            <Link
+              to="/"
+              activeOptions={{ exact: true, includeSearch: false }}
+              aria-current={creating}
+              className={navLink}
+            >
               Dokument erstellen
             </Link>
             <Link to="/serienbrief" className={navLink}>
@@ -150,7 +160,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         aria-label="Hauptnavigation"
         className="fixed right-[max(--spacing(2),env(safe-area-inset-right))] bottom-[calc(--spacing(2)+env(safe-area-inset-bottom))] left-[max(--spacing(2),env(safe-area-inset-left))] z-40 flex rounded-full bg-card p-1 shadow-[0_6px_20px_-8px_rgb(0_0_0/0.25)] ring-1 ring-border md:hidden pointer-coarse:[body:has(:is(input,textarea,select):focus)_&]:hidden"
       >
-        <Link to="/" activeOptions={{ exact: true, includeSearch: false }} className={tabLink}>
+        <Link to="/" activeOptions={{ exact: true, includeSearch: false }} aria-current={creating} className={tabLink}>
           <FilePlus aria-hidden="true" />
           Erstellen
         </Link>

@@ -9,16 +9,30 @@ import {
 } from "@rjsf/utils";
 import { Link, useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { cn } from "cn";
-import { Check, ChevronLeft, ChevronRight, CircleAlert, FileInput, FileText, FolderInput } from "lucide-react";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Eye,
+  FileInput,
+  FileText,
+  FolderInput,
+  Pencil,
+} from "lucide-react";
 import { use, useEffect, useMemo, useRef, useState } from "react";
 import { fieldId, templates, transformErrors, validator, widgets } from "@/components/rjsf";
 import { DvelopBanner } from "@/components/dvelop-banner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { page } from "@/components/route-fallbacks";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api, me } from "@/lib/api";
+import { useDocumentTitle } from "@/lib/document-title";
 import { saveDocument } from "@/lib/documents";
 import { clientUrl, type DvelopForm, objectParam, repos } from "@/lib/dvelop";
 import { actionErrors, errorToast } from "@/lib/error-texts";
@@ -53,12 +67,13 @@ function withOptions(schema: RJSFSchema, options: Record<string, string[]>): RJS
   return copy;
 }
 
-function focusField(id: string) {
+function focusField(id: string): boolean {
   const target = document.getElementById(id) ?? document.getElementById(`${id}-0`);
   const control = target?.matches("input, select, textarea, button")
     ? target
     : target?.querySelector<HTMLElement>("input, select, textarea, button");
   control?.focus();
+  return Boolean(control);
 }
 
 function Preview({
@@ -67,12 +82,16 @@ function Preview({
   schemaUtils,
   example,
   formData,
+  invalid,
+  className,
 }: {
   templateId: string;
   title: string;
   schemaUtils: SchemaUtilsType;
   example: unknown;
   formData: FormData;
+  invalid: boolean;
+  className?: string;
 }) {
   const [url, setUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -100,23 +119,34 @@ function Preview({
   useEffect(() => () => (url ? URL.revokeObjectURL(url) : undefined), [url]);
 
   return (
-    <section aria-label="Vorschau" className="flex flex-col gap-3 lg:sticky lg:top-6">
-      <p aria-live="polite" className={cn("text-sm", failed ? "text-warning" : "text-muted-foreground")}>
-        {failed
-          ? "Die Vorschau passt noch nicht zu allen Eingaben. Prüfe die markierten Felder."
-          : url
-            ? "Felder, die noch fehlen, zeigt die Vorschau mit Beispielwerten."
-            : "Vorschau wird geladen…"}
-      </p>
-      <div className="max-h-[calc(100svh-6rem)] overflow-auto rounded-xl bg-white ring-1 ring-foreground/10">
-        {url ? (
-          <img src={url} alt={`Vorschau: ${title}`} className="w-full" />
+    <section aria-label="Vorschau" className={cn("flex flex-col gap-3 lg:sticky lg:top-22", className)}>
+      <p
+        aria-live="polite"
+        className={cn("flex items-center gap-2 text-sm", failed || invalid ? "text-warning" : "text-muted-foreground")}
+      >
+        {failed || invalid ? (
+          "Die Vorschau passt noch nicht zu allen Eingaben. Prüfe die markierten Felder."
+        ) : url ? (
+          "Felder, die noch fehlen, zeigt die Vorschau mit Beispielwerten."
         ) : (
-          <div className="flex aspect-[210/297] items-center justify-center">
-            <Spinner />
-          </div>
+          <>
+            <Spinner aria-hidden="true" />
+            Vorschau wird geladen…
+          </>
         )}
-      </div>
+      </p>
+      {url ? (
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Vorschauseite"
+          className="max-h-[calc(100svh-9rem)] overflow-auto rounded-lg bg-white ring-1 ring-foreground/10 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
+        >
+          <img src={url} alt={`Vorschau: ${title}`} className="w-full" />
+        </div>
+      ) : (
+        <Skeleton className="aspect-[210/297] rounded-lg" />
+      )}
     </section>
   );
 }
@@ -173,15 +203,20 @@ function TemplateForm({
   const [generating, setGenerating] = useState(false);
   const [storing, setStoring] = useState(false);
   const pendingFocus = useRef<string | undefined>(undefined);
+  const stepList = useRef<HTMLOListElement>(null);
   // WHY: a retry under the same render id lets the DMS uniqueTag prevent a duplicate
   const retryRenderId = useRef<string | undefined>(undefined);
-  const [dmsErrors, setDmsErrors] = useState<RJSFValidationError[]>([]);
+  const [serverErrors, setServerErrors] = useState<RJSFValidationError[]>([]);
+  const [view, setView] = useState<"eingaben" | "vorschau">("eingaben");
   const [alterationText, setAlterationText] = useState("");
   const [dvelopState, setDvelopState] = useState<"expired" | "conflict" | { renderId: string }>();
   const { adapter } = dms;
   const canStore = use(me)?.role !== "reader";
   const isVersion = Boolean(search.version);
   const dvelopMode = isVersion ? "edit" : "create";
+  const storesInDvelop = Boolean(dvelopForm && canStore && !dvelopState);
+  const storesInDms = Boolean(adapter && adapter !== "dvelop" && canStore);
+  useDocumentTitle(title);
 
   useEffect(() => {
     if (!prefillFailed) return;
@@ -193,9 +228,8 @@ function TemplateForm({
   }, [prefillFailed]);
 
   useEffect(() => {
-    if (!pendingFocus.current) return;
-    focusField(pendingFocus.current);
-    pendingFocus.current = undefined;
+    // WHY: the target step renders only after the navigation commits, a few renders later
+    if (pendingFocus.current && focusField(pendingFocus.current)) pendingFocus.current = undefined;
   });
 
   const stepIndex = Math.min((search.schritt ?? 1) - 1, steps.length - 1);
@@ -203,38 +237,77 @@ function TemplateForm({
   if (!current) throw new Error(`Template ${templateId} has no steps`);
   const next = steps[stepIndex + 1];
 
-  const { errors } = validator.validateFormData(formData, formSchema, undefined, transformErrors);
+  const { errors } = validator.validateFormData(formData, formSchema, undefined, (raw) =>
+    transformErrors(raw, formSchema),
+  );
   const shown = [
     ...errors.filter((error) => revealAll || visited.has(stepOf(error)) || touched.has(fieldIdOf(error))),
-    ...dmsErrors,
+    ...serverErrors,
   ];
   const missingIn = (key: string) => errors.filter((error) => stepOf(error) === key).length;
   const complete = errors.length === 0;
 
+  useEffect(() => {
+    const list = stepList.current;
+    const item = list?.children[stepIndex]?.getBoundingClientRect();
+    if (!list || !item) return;
+    const bounds = list.getBoundingClientRect();
+    list.scrollLeft += item.left + item.width / 2 - (bounds.left + bounds.width / 2);
+  }, [stepIndex]);
+
   const goToStep = (index: number) => {
     if (!steps[index]) return;
     setVisited((previous) => new Set(previous).add(current.key));
+    // WHY: the footer button that triggered the change may unmount, focus would fall back to body
+    stepList.current?.querySelectorAll("button")[index]?.focus();
     void navigate({ search: (previous) => ({ ...previous, schritt: index + 1 }), resetScroll: false });
   };
+
+  function jumpTo(error: RJSFValidationError) {
+    setView("eingaben");
+    pendingFocus.current = fieldIdOf(error);
+    goToStep(steps.findIndex((step) => step.key === stepOf(error)));
+  }
 
   function showMissing() {
     const first = errors[0];
     if (!first) return;
     setRevealAll(true);
-    pendingFocus.current = fieldIdOf(first);
-    goToStep(steps.findIndex((step) => step.key === stepOf(first)));
+    jumpTo(first);
+  }
+
+  function showInvalid(
+    action: "render" | "dmsStore" | "dvelopStore",
+    details: { property?: string; message?: string }[],
+  ) {
+    const fieldErrors = details.flatMap(({ property, message = "" }) =>
+      property ? [{ property, message, stack: `${property} ${message}`, name: "server" }] : [],
+    );
+    setServerErrors(fieldErrors);
+    const first = fieldErrors[0];
+    if (first) jumpTo(first);
+    const other = details.flatMap(({ property, message }) => (property || !message ? [] : [message]));
+    toast.add({
+      ...errorToast(action, 422),
+      description: [fieldErrors.length > 0 ? actionErrors[action][422] : "", ...other].filter(Boolean).join(" "),
+    });
   }
 
   async function generate() {
     setGenerating(true);
     const response = await api.api.v1.render.$post({ json: { templateId, payload: formData } }).catch(() => undefined);
     const renderId = response?.ok ? response.headers.get("X-Render-Id") : null;
-    if (!renderId) {
-      setGenerating(false);
-      toast.add(errorToast("render", response?.status));
+    if (renderId) {
+      await navigate({ to: "/fertig/$documentId", params: { documentId: renderId } });
       return;
     }
-    await navigate({ to: "/fertig/$documentId", params: { documentId: renderId } });
+    setGenerating(false);
+    if (response?.status === 422) {
+      const failure = await response.json();
+      showInvalid("render", "details" in failure ? failure.details : []);
+      return;
+    }
+    toast.add(errorToast("render", response?.status));
   }
 
   async function store(dmsAdapter: string) {
@@ -242,6 +315,11 @@ function TemplateForm({
     const response = await api.api.v1.dms.store
       .$post({ json: { templateId, payload: formData, renderId: retryRenderId.current } })
       .catch(() => undefined);
+    if (response?.status === 422) {
+      setStoring(false);
+      showInvalid("dmsStore", (await response.json()).details);
+      return;
+    }
     if (!response?.ok) {
       const failure: unknown = await response?.json().catch(() => undefined);
       if (isRecord(failure) && typeof failure.renderId === "string") retryRenderId.current = failure.renderId;
@@ -310,24 +388,8 @@ function TemplateForm({
         return;
       }
       if (response.status === 422) {
-        const { details } = await response.json();
-        const fieldErrors = details.flatMap(({ property, message = "" }) =>
-          property ? [{ property, message, stack: `${property} ${message}`, name: "dms" }] : [],
-        );
-        setDmsErrors(fieldErrors);
-        const first = fieldErrors[0];
-        if (first) {
-          pendingFocus.current = fieldIdOf(first);
-          goToStep(steps.findIndex((step) => step.key === stepOf(first)));
-        }
-        const other = details.flatMap(({ property, message }) => (property || !message ? [] : [message]));
         setStoring(false);
-        toast.add({
-          ...errorToast("dvelopStore", 422),
-          description: [fieldErrors.length > 0 ? actionErrors.dvelopStore[422] : "", ...other]
-            .filter(Boolean)
-            .join(" "),
-        });
+        showInvalid("dvelopStore", (await response.json()).details);
         return;
       }
       if (!response.ok) {
@@ -355,43 +417,68 @@ function TemplateForm({
   const busy = generating || storing;
   const actions = (
     <>
-      {dvelopForm && canStore && !dvelopState ? (
-        <Button variant="outline" size="lg" disabled={!complete || busy} onClick={() => storeInDvelop(dvelopForm)}>
+      {dvelopForm && storesInDvelop ? (
+        <Button
+          variant="outline"
+          size="lg"
+          disabled={!complete || busy}
+          focusableWhenDisabled={busy}
+          onClick={() => storeInDvelop(dvelopForm)}
+        >
           {storing ? <Spinner data-icon="inline-start" /> : <FolderInput data-icon="inline-start" />}
           {storing ? "Wird in d.velop abgelegt…" : isVersion ? "Als neue Version ablegen" : "In d.velop ablegen"}
         </Button>
       ) : null}
-      {adapter && adapter !== "dvelop" && canStore ? (
-        <Button variant="outline" size="lg" disabled={!complete || busy} onClick={() => store(adapter)}>
+      {adapter && storesInDms ? (
+        <Button
+          variant="outline"
+          size="lg"
+          disabled={!complete || busy}
+          focusableWhenDisabled={busy}
+          onClick={() => store(adapter)}
+        >
           {storing ? <Spinner data-icon="inline-start" /> : <FolderInput data-icon="inline-start" />}
           {storing ? "Wird im DMS abgelegt…" : "Im DMS ablegen"}
         </Button>
       ) : null}
-      <Button size="lg" disabled={!complete || busy} onClick={generate}>
+      <Button size="lg" disabled={!complete || busy} focusableWhenDisabled={busy} onClick={generate}>
         {generating ? <Spinner data-icon="inline-start" /> : <FileText data-icon="inline-start" />}
         {generating ? "PDF wird erzeugt…" : "PDF erzeugen"}
       </Button>
     </>
   );
+  const missingButton = (className?: string) =>
+    complete ? null : (
+      <Button variant="outline" size="lg" className={className} onClick={showMissing}>
+        <CircleAlert data-icon="inline-start" className="text-warning" />
+        {missingText(errors.length)}
+      </Button>
+    );
 
   return (
-    <main className="mx-auto flex max-w-7xl flex-col gap-6 px-6 py-6">
+    <main className={`${page} flex flex-col gap-6`}>
+      <Link
+        to="/"
+        className={buttonVariants({
+          variant: "ghost",
+          size: "sm",
+          className: "-ml-2 self-start text-muted-foreground",
+        })}
+      >
+        <ChevronLeft data-icon="inline-start" />
+        Alle Vorlagen
+      </Link>
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-2">
-          <Link to="/" className={buttonVariants({ variant: "ghost", size: "sm", className: "-ml-2 self-start" })}>
-            <ChevronLeft data-icon="inline-start" />
-            Alle Vorlagen
-          </Link>
-          <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
-          {schema.description ? <p className="max-w-2xl text-muted-foreground">{schema.description}</p> : null}
+        <div className="flex max-w-2xl flex-col gap-1.5">
+          <h1 className="text-3xl font-bold tracking-[-0.03em]">{title}</h1>
+          {schema.description ? (
+            <p title={schema.description} className="line-clamp-2 text-muted-foreground">
+              {schema.description}
+            </p>
+          ) : null}
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          {complete ? null : (
-            <Button variant="outline" size="lg" onClick={showMissing}>
-              <CircleAlert data-icon="inline-start" className="text-warning" />
-              {missingText(errors.length)}
-            </Button>
-          )}
+        <div className="flex flex-wrap items-center gap-2 max-md:hidden">
+          {missingButton()}
           {actions}
         </div>
       </div>
@@ -419,25 +506,55 @@ function TemplateForm({
         </Alert>
       ) : null}
 
-      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <section aria-label="Eingaben" className="flex flex-col gap-6">
-          <ol aria-label="Schritte" className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-2">
+      <ToggleGroup
+        aria-label="Ansicht"
+        value={[view]}
+        onValueChange={([selected]) => {
+          if (selected === "eingaben" || selected === "vorschau") setView(selected);
+        }}
+        className="w-full gap-0 bg-secondary p-[3px] md:hidden"
+      >
+        <ToggleGroupItem
+          value="eingaben"
+          className="h-9 flex-1 gap-1.5 rounded-md aria-pressed:bg-background aria-pressed:shadow-sm pointer-coarse:h-11"
+        >
+          <Pencil />
+          Eingaben
+        </ToggleGroupItem>
+        <ToggleGroupItem
+          value="vorschau"
+          className="h-9 flex-1 gap-1.5 rounded-md aria-pressed:bg-background aria-pressed:shadow-sm pointer-coarse:h-11"
+        >
+          <Eye />
+          Vorschau
+        </ToggleGroupItem>
+      </ToggleGroup>
+      {missingButton("w-full md:hidden")}
+
+      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <section aria-label="Eingaben" className={cn("flex flex-col gap-6", view === "vorschau" && "max-md:hidden")}>
+          <ol
+            ref={stepList}
+            aria-label="Schritte"
+            className="-mx-4 -mt-1 flex gap-2 overflow-x-auto px-4 py-1 md:m-0 md:grid md:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] md:overflow-visible md:p-0"
+          >
             {steps.map((step, index) => {
               const missing = missingIn(step.key);
               const isCurrent = index === stepIndex;
               const done = !isCurrent && missing === 0;
               return (
-                <li key={step.key}>
+                <li key={step.key} className="w-52 shrink-0 md:w-auto">
                   <button
                     type="button"
+                    title={step.label}
                     aria-current={isCurrent ? "step" : undefined}
                     onClick={() => goToStep(index)}
                     className={cn(
-                      "flex h-full w-full flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors outline-none hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
-                      isCurrent && "border-primary bg-primary/5 hover:bg-primary/5",
+                      "flex h-full w-full flex-col items-start gap-1 rounded-md border p-3 text-left outline-none hover:bg-muted/50 active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid",
+                      isCurrent && "border-primary bg-primary/5 hover:bg-primary/5 active:bg-primary/10",
                     )}
                   >
-                    <span className="flex items-start gap-2 text-sm font-semibold">
+                    <span className="flex w-full items-start gap-2 text-sm font-semibold">
                       <span
                         aria-hidden="true"
                         className={cn(
@@ -449,7 +566,7 @@ function TemplateForm({
                       >
                         {done ? <Check className="size-3.5" /> : index + 1}
                       </span>
-                      {step.label}
+                      <span className="min-w-0 truncate md:line-clamp-2 md:whitespace-normal">{step.label}</span>
                     </span>
                     <span className={cn("mt-auto text-xs", missing > 0 ? "text-warning" : "text-muted-foreground")}>
                       {missing > 0 ? missingText(missing) : "Vollständig"}
@@ -461,6 +578,8 @@ function TemplateForm({
           </ol>
 
           <Form
+            // WHY: rjsf renders a changed step in its own later update, after the pending focus effect ran
+            key={current.key}
             tagName="div"
             schema={formSchema}
             uiSchema={uiSchema}
@@ -474,7 +593,7 @@ function TemplateForm({
             showErrorList={false}
             onChange={(event) => {
               retryRenderId.current = undefined;
-              setDmsErrors([]);
+              setServerErrors([]);
               setFormData(event.formData ?? {});
             }}
             onBlur={(id) => {
@@ -484,16 +603,16 @@ function TemplateForm({
 
           {next ? null : (
             <p className="text-sm text-muted-foreground">
-              {dvelopForm
+              {storesInDvelop
                 ? "Du lädst das PDF nach dem Erzeugen herunter oder legst es direkt in d.velop ab."
-                : adapter && adapter !== "dvelop"
+                : storesInDms
                   ? "Du lädst das PDF nach dem Erzeugen herunter oder legst es direkt im DMS ab."
                   : "Nach dem Erzeugen lädst du das PDF herunter."}{" "}
               Deine Eingaben stecken im PDF, du kannst es später weiterbearbeiten.
             </p>
           )}
 
-          <div className="flex items-center justify-between gap-3 border-t pt-5">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-t pt-5">
             {stepIndex > 0 ? (
               <Button variant="outline" size="lg" onClick={() => goToStep(stepIndex - 1)}>
                 <ChevronLeft data-icon="inline-start" />
@@ -508,7 +627,7 @@ function TemplateForm({
                 <ChevronRight data-icon="inline-end" />
               </Button>
             ) : (
-              <div className="flex flex-wrap justify-end gap-3">{actions}</div>
+              <div className="flex flex-wrap justify-end gap-2">{actions}</div>
             )}
           </div>
         </section>
@@ -519,31 +638,27 @@ function TemplateForm({
           schemaUtils={schemaUtils}
           example={example}
           formData={formData}
+          invalid={shown.length > 0}
+          className={cn(view === "eingaben" && "max-md:hidden")}
         />
       </div>
     </main>
   );
 }
 
-export function FormularPage() {
-  const { templateId } = useParams({ from: "/app/vorlagen/$templateId" });
-  const { dokument, repoId, docId, bindingId, version } = useSearch({ from: "/app/vorlagen/$templateId" });
-  const template = useLoaderData({ from: "/app/vorlagen/$templateId" });
-  if (template) {
-    return (
-      <TemplateForm
-        key={JSON.stringify([templateId, dokument, repoId, docId, bindingId, version])}
-        templateId={templateId}
-        {...template}
-      />
-    );
-  }
+function TemplateNotFound({ templateId }: { templateId: string }) {
+  useDocumentTitle("Vorlage nicht gefunden");
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-16">
+    <main className={page}>
       <Empty>
         <EmptyHeader>
-          <EmptyTitle>Vorlage nicht gefunden</EmptyTitle>
+          <EmptyMedia variant="icon">
+            <FileText />
+          </EmptyMedia>
+          <EmptyTitle>
+            <h1>Vorlage nicht gefunden</h1>
+          </EmptyTitle>
           <EmptyDescription>Die Vorlage „{templateId}“ gibt es im Vorlagen-Repository nicht (mehr).</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
@@ -553,5 +668,20 @@ export function FormularPage() {
         </EmptyContent>
       </Empty>
     </main>
+  );
+}
+
+export function FormularPage() {
+  const { templateId } = useParams({ from: "/app/vorlagen/$templateId" });
+  const { dokument, repoId, docId, bindingId, version } = useSearch({ from: "/app/vorlagen/$templateId" });
+  const template = useLoaderData({ from: "/app/vorlagen/$templateId" });
+  if (!template) return <TemplateNotFound templateId={templateId} />;
+
+  return (
+    <TemplateForm
+      key={JSON.stringify([templateId, dokument, repoId, docId, bindingId, version])}
+      templateId={templateId}
+      {...template}
+    />
   );
 }
