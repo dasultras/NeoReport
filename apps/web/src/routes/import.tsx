@@ -5,6 +5,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { cn } from "cn";
 import { Check, ChevronLeft, ChevronRight, FileText, Info, Minus, X } from "lucide-react";
 import { Suspense, use, useState } from "react";
+import { EnvelopeCard } from "@/components/envelope-card";
 import { handedOverPdf, PdfDropzone, PdfInput } from "@/components/pdf-input";
 import { transformErrors, validator } from "@/components/rjsf";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +15,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api } from "@/lib/api";
 import { saveDocument } from "@/lib/documents";
-import { formatNumber } from "@/lib/format";
+import { formatFileSize } from "@/lib/format";
 
 type Imported = {
   kind: "ok";
@@ -37,12 +38,6 @@ const checkStyles: Record<CheckState, { className: string; Icon: typeof Check }>
   fail: { className: "bg-destructive/10 text-destructive", Icon: X },
   skip: { className: "bg-secondary text-muted-foreground", Icon: Minus },
 };
-
-const envelopeFiles = [
-  { file: "payload.json", term: "Eingaben", text: "Alles, was im Formular stand, als strukturierte Daten." },
-  { file: "schema.json", term: "Schema", text: "Die Regeln der Eingabemaske zum Zeitpunkt der Erstellung." },
-  { file: "manifest.json", term: "Manifest", text: "Welche Vorlage, welcher Commit, welche Typst-Version." },
-];
 
 async function analyzePdf(file: File): Promise<Analysis> {
   const envelope = await extractEnvelope(await file.arrayBuffer()).catch(() => undefined);
@@ -316,34 +311,7 @@ function ImportResult({
         )}
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <h2 className="font-semibold">Was im PDF steckt</h2>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <dl className="flex flex-col gap-3">
-            {envelopeFiles.map((entry) => (
-              <div
-                key={entry.file}
-                className={cn(
-                  "flex flex-col gap-0.5 rounded-lg px-3 py-2.5",
-                  found ? "bg-secondary" : "bg-destructive/5 ring-1 ring-destructive/20",
-                )}
-              >
-                <dt className="flex items-baseline justify-between gap-2 font-semibold">
-                  {entry.term}
-                  <span className={cn("font-mono text-xs", found ? "text-primary" : "text-destructive line-through")}>
-                    {entry.file}
-                  </span>
-                </dt>
-                <dd className="text-sm text-muted-foreground">{entry.text}</dd>
-              </div>
-            ))}
-          </dl>
-        </CardContent>
-      </Card>
+      <EnvelopeCard failed={!found} />
     </div>
   );
 }
@@ -385,9 +353,7 @@ export function ImportPage() {
               </span>
               <div className="flex min-w-0 flex-1 basis-60 flex-col gap-0.5">
                 <span className="font-mono font-semibold break-all">{picked.file.name}</span>
-                <span className="text-sm text-muted-foreground">
-                  {formatNumber(Math.ceil(picked.file.size / 1024))} KB
-                </span>
+                <span className="text-sm text-muted-foreground">{formatFileSize(picked.file.size)}</span>
               </div>
               <ChooseOtherPdf onPdf={choose} />
             </CardContent>

@@ -119,3 +119,24 @@ export function FormularPending() {
     </main>
   );
 }
+
+export function FertigPending() {
+  return (
+    <main aria-busy="true" className={`${page} grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]`}>
+      <p role="status" className="sr-only">
+        Dokument wird geladen…
+      </p>
+      <div className="flex flex-col gap-6">
+        <div className="flex items-center gap-4">
+          <Skeleton className="size-12 shrink-0 rounded-lg" />
+          <div className="flex grow flex-col gap-2">
+            <Skeleton className="h-7.5 w-50" />
+            <Skeleton className="h-4.5 w-30" />
+          </div>
+        </div>
+        <Skeleton className="h-24 rounded-lg" />
+      </div>
+      <Skeleton className="h-65 rounded-lg" />
+    </main>
+  );
+}

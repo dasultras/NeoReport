@@ -158,12 +158,24 @@ test("keeps the stored file when the folder link fails and repairs the link", as
   expect(response.status()).toBe(201);
   const { objectId } = await response.json();
   await expect(page.getByText("Datei gespeichert, Aktenlink fehlgeschlagen")).toBeVisible();
+  await expect(page.getByText("DMS d.velop")).toBeVisible();
   expect((await fake(page, "state")).children[fakeObjects.folder]).toEqual([]);
+  await capturePrMedia(page, "fertig-dvelop");
+
+  const link = `**/api/v1/dms/dvelop/*/objects/*/link`;
+  await page.route(link, (route) => route.fulfill({ status: 404, json: { error: "Not found" } }));
+  await page.getByRole("button", { name: "Aktenverknüpfung reparieren" }).click();
+  await expect(page.getByText("Das Dokument oder die Akte gibt es in d.velop nicht mehr.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Aktenverknüpfung reparieren" })).toBeFocused();
+  await page.getByRole("button", { name: "Schließen" }).click();
+  await expect(page.getByText("Das Dokument oder die Akte gibt es in d.velop nicht mehr.")).toBeHidden();
+  await page.unroute(link);
 
   await fake(page, "fail-links", { enabled: false });
   await page.getByRole("button", { name: "Aktenverknüpfung reparieren" }).click();
   await expect(page.getByText("Mit der Akte verknüpft")).toBeVisible();
   await expect(page.getByText("Datei gespeichert, Aktenlink fehlgeschlagen")).toBeHidden();
+  await expect(page.getByRole("heading", { level: 1, name: "Im DMS abgelegt" })).toBeFocused();
   const state = await fake(page, "state");
   expect(state.children[fakeObjects.folder]).toEqual([objectId]);
   expect(state.objects.filter(({ category }) => category === "RECH")).toHaveLength(2);
@@ -232,6 +244,22 @@ test("re-edits a stored invoice as a new version and stops on a concurrent chang
   const object = (await fake(page, "state")).objects.find(({ id }) => id === objectId);
   expect(object?.properties["42"]).toEqual(["4800"]);
   expect(object?.versions).toHaveLength(3);
+});
+
+test("explains an expired d.velop session on the completion page", async ({ context, page }) => {
+  const render = await page.request.post("api/v1/render", { data: { templateId: "rechnung", payload: invoice } });
+  expect(render.status()).toBe(200);
+  await page.goto(`fertig/${render.headers()["x-render-id"]}`);
+  await expect(page.getByRole("heading", { name: "PDF erzeugt" })).toBeVisible();
+  await page.getByRole("main").getByRole("link", { name: "Zur Startseite" }).click();
+  await expect(page.getByRole("heading", { name: "Neues Dokument erstellen" })).toBeVisible();
+
+  await context.clearCookies();
+  await page.goBack();
+
+  await expect(page.getByRole("heading", { level: 1, name: "d.velop-Sitzung abgelaufen" })).toBeVisible();
+  await expect(page.getByText("Deine d.velop-Sitzung ist abgelaufen. Melde dich in d.velop neu an.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Zurück zu d.velop" })).toHaveAttribute("href", "/");
 });
 
 test("downloads single and batch PDFs through the d.velop gateway", async ({ page }) => {

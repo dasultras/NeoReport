@@ -36,8 +36,9 @@ test("fills an invoice with live preview, downloads the PDF and edits it again",
   await page.reload();
   await expect(page.getByRole("heading", { name: "PDF erzeugt" })).toBeVisible();
   await expect(page.getByText("Rechnung", { exact: true })).toBeVisible();
-  await expect(page.getByText('"templateId": "rechnung"')).toBeVisible();
   await capturePrMedia(page, "pdf-erzeugt");
+  await page.getByText("Technische Details").click();
+  await expect(page.getByText('"templateId": "rechnung"')).toBeVisible();
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),

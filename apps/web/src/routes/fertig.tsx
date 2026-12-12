@@ -1,24 +1,33 @@
 import { Link, useLoaderData } from "@tanstack/react-router";
-import { Check, CircleAlert, Download, ExternalLink, Link2Off, Pencil } from "lucide-react";
-import { useState } from "react";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { ArrowLeft, Check, CircleAlert, Download, ExternalLink, FileText, Link2Off, LogIn, Pencil } from "lucide-react";
+import { type RefObject, use, useEffect, useRef, useState } from "react";
+import { alertAction } from "@/components/dvelop-banner";
+import { EnvelopeCard } from "@/components/envelope-card";
+import { page } from "@/components/route-fallbacks";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Card, CardContent } from "@/components/ui/card";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
+import { me } from "@/lib/api";
+import { useDocumentTitle } from "@/lib/document-title";
 import type { GeneratedDocument } from "@/lib/documents";
 import { objectParam, repos } from "@/lib/dvelop";
-import { formatNumber } from "@/lib/format";
+import { dvelopExpired, errorToast } from "@/lib/error-texts";
+import { formatFileSize } from "@/lib/format";
 
-const envelope = [
-  { file: "payload.json", text: "Deine Eingaben als strukturierte Daten" },
-  { file: "schema.json", text: "Regeln der Eingabemaske" },
-  { file: "manifest.json", text: "Vorlage, Commit und Typst-Version" },
-];
+const adapterLabels: Record<string, string> = { dvelop: "d.velop", paperless: "Paperless-ngx" };
 
-function LinkRepair({ dms }: { dms: NonNullable<GeneratedDocument["dms"]> }) {
+function LinkRepair({
+  dms,
+  heading,
+}: {
+  dms: NonNullable<GeneratedDocument["dms"]>;
+  heading: RefObject<HTMLHeadingElement | null>;
+}) {
+  const canRepair = use(me)?.role !== "reader";
   const [linked, setLinked] = useState(dms.linked !== false);
   const [repairing, setRepairing] = useState(false);
   const { repoId, renderId } = dms;
@@ -31,17 +40,11 @@ function LinkRepair({ dms }: { dms: NonNullable<GeneratedDocument["dms"]> }) {
       .catch(() => undefined);
     setRepairing(false);
     if (!response?.ok) {
-      toast.add({
-        type: "error",
-        title: "Die Aktenverknüpfung ist wieder fehlgeschlagen.",
-        description:
-          response?.status === 401
-            ? "Deine d.velop-Sitzung ist abgelaufen. Melde dich in d.velop neu an."
-            : "Das PDF bleibt gespeichert. Versuch es gleich noch einmal.",
-      });
+      toast.add(errorToast("dvelopLink", response?.status));
       return;
     }
     setLinked(true);
+    heading.current?.focus();
     toast.add({ type: "success", title: "Mit der Akte verknüpft" });
   }
 
@@ -50,38 +53,69 @@ function LinkRepair({ dms }: { dms: NonNullable<GeneratedDocument["dms"]> }) {
       <Link2Off />
       <AlertTitle>Datei gespeichert, Aktenlink fehlgeschlagen</AlertTitle>
       <AlertDescription>
-        Das PDF liegt in d.velop als Dokument <span className="font-mono">{dms.objectId}</span>, steht aber noch nicht
-        in der Akte. {dms.linkError}
+        Das PDF liegt in d.velop als Dokument <span className="font-mono break-all">{dms.objectId}</span>, steht aber
+        noch nicht in der Akte.
       </AlertDescription>
-      <AlertAction>
-        <Button variant="outline" size="sm" disabled={repairing} onClick={() => repair(repoId, renderId)}>
+      {canRepair ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={repairing}
+          focusableWhenDisabled
+          onClick={() => repair(repoId, renderId)}
+          className={alertAction}
+        >
           {repairing ? <Spinner data-icon="inline-start" /> : null}
-          Aktenverknüpfung reparieren
+          {repairing ? "Wird verknüpft…" : "Aktenverknüpfung reparieren"}
         </Button>
-      </AlertAction>
+      ) : null}
     </Alert>
   );
 }
 
 export function FertigPage() {
   const doc = useLoaderData({ from: "/app/fertig/$documentId" });
+  const heading =
+    doc === "expired"
+      ? "d.velop-Sitzung abgelaufen"
+      : !doc
+        ? "Dokument nicht mehr verfügbar"
+        : doc.dms
+          ? "Im DMS abgelegt"
+          : "PDF erzeugt";
+  useDocumentTitle(heading);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // WHY: the triggering button unmounts on navigation, focus would fall back to body
+  useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
 
-  if (!doc) {
+  if (typeof doc !== "object") {
     return (
-      <main className="mx-auto max-w-3xl px-6 py-16">
+      <main className={page}>
         <Empty>
           <EmptyHeader>
-            <EmptyTitle>Dokument nicht mehr verfügbar</EmptyTitle>
+            <EmptyMedia variant="icon">{doc === "expired" ? <LogIn /> : <FileText />}</EmptyMedia>
+            <EmptyTitle>
+              <h1 ref={headingRef} tabIndex={-1} className="outline-none">
+                {heading}
+              </h1>
+            </EmptyTitle>
             <EmptyDescription>
-              NeoReport hält erzeugte PDFs nur für das Konto bereit, das sie erzeugt hat, und nur begrenzt lange. Bei
-              knappem Speicher fallen die ältesten früher weg. Im DMS abgelegte Dokumente findest du im DMS, alle
-              anderen erzeugst du über das Formular neu.
+              {doc === "expired"
+                ? dvelopExpired
+                : "NeoReport hält erzeugte PDFs nur für das Konto bereit, das sie erzeugt hat, und nur begrenzt lange. Bei knappem Speicher fallen die ältesten früher weg. Im DMS abgelegte Dokumente findest du im DMS, alle anderen erzeugst du über das Formular neu."}
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Link to="/" className={buttonVariants({ variant: "outline" })}>
-              Zur Startseite
-            </Link>
+            {doc === "expired" ? (
+              <a href="/" className={buttonVariants({ variant: "outline" })}>
+                <ArrowLeft data-icon="inline-start" />
+                Zurück zu d.velop
+              </a>
+            ) : (
+              <Link to="/" className={buttonVariants({ variant: "outline" })}>
+                Zur Startseite
+              </Link>
+            )}
           </EmptyContent>
         </Empty>
       </main>
@@ -89,22 +123,24 @@ export function FertigPage() {
   }
 
   return (
-    <main className="mx-auto grid max-w-7xl items-start gap-8 px-6 py-9 lg:grid-cols-[minmax(0,1fr)_22rem]">
+    <main className={`${page} grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]`}>
       <div className="flex flex-col gap-6">
         <header className="flex items-center gap-4">
           <span
             aria-hidden="true"
-            className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-success/15 text-success motion-safe:animate-in motion-safe:zoom-in-50 motion-safe:fade-in"
+            className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-success/15 text-success"
           >
             <Check className="size-7" />
           </span>
           <div className="flex flex-col gap-1">
-            <h1 className="text-3xl font-bold tracking-tight">{doc.dms ? "Im DMS abgelegt" : "PDF erzeugt"}</h1>
+            <h1 ref={headingRef} tabIndex={-1} className="text-3xl font-bold tracking-[-0.03em] outline-none">
+              {heading}
+            </h1>
             <p className="text-muted-foreground">{doc.title}</p>
           </div>
         </header>
 
-        {doc.dms ? <LinkRepair dms={doc.dms} /> : null}
+        {doc.dms ? <LinkRepair dms={doc.dms} heading={headingRef} /> : null}
         {doc.dms?.warnings?.length ? (
           <Alert>
             <CircleAlert />
@@ -122,22 +158,26 @@ export function FertigPage() {
         ) : null}
 
         <Card>
-          <CardContent className="flex flex-wrap items-center gap-x-5 gap-y-4">
-            <div className="flex min-w-0 flex-1 basis-60 flex-col gap-1.5">
+          <CardContent className="flex items-start gap-4">
+            <span
+              aria-hidden="true"
+              className="flex size-10 shrink-0 items-center justify-center rounded-md bg-secondary text-foreground"
+            >
+              <FileText className="size-5" />
+            </span>
+            <div className="flex min-w-0 flex-col gap-1.5">
               <span className="font-mono font-semibold break-all">{doc.fileName}</span>
-              <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-                {doc.pdf ? <span>{formatNumber(Math.ceil(doc.pdf.size / 1024))} KB</span> : null}
+              <span className="flex flex-wrap items-center gap-3 text-muted-foreground">
+                {doc.pdf ? <span>{formatFileSize(doc.pdf.size)}</span> : null}
                 {doc.dms ? (
                   <>
-                    <span>
-                      DMS <span className="font-mono text-foreground">{doc.dms.adapter}</span>
-                    </span>
-                    <span>
-                      Dokument-ID <span className="font-mono text-foreground">{doc.dms.objectId}</span>
+                    <span>DMS {adapterLabels[doc.dms.adapter] ?? doc.dms.adapter}</span>
+                    <span className="break-all">
+                      Dokument-ID <span className="font-mono">{doc.dms.objectId}</span>
                     </span>
                     {doc.dms.versionId ? (
-                      <span>
-                        Version <span className="font-mono text-foreground">{doc.dms.versionId}</span>
+                      <span className="break-all">
+                        Version <span className="font-mono">{doc.dms.versionId}</span>
                       </span>
                     ) : null}
                   </>
@@ -145,75 +185,49 @@ export function FertigPage() {
                 <Badge variant="success">PDF/A-3b, archivfähig</Badge>
               </span>
             </div>
-            <div className="flex flex-wrap gap-2">
-              {doc.pdf ? (
-                <a href={doc.pdf.url} download={doc.fileName} className={buttonVariants({ variant: "outline" })}>
-                  <Download data-icon="inline-start" />
-                  Herunterladen
-                </a>
-              ) : null}
-              {doc.dms?.href ? (
-                <a
-                  href={doc.dms.href}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={buttonVariants({ variant: "outline" })}
-                >
-                  <ExternalLink data-icon="inline-start" />
-                  Im DMS öffnen
-                </a>
-              ) : null}
-              {doc.dms?.adapter === "dvelop" && doc.dms.repoId ? (
-                <Link
-                  to="/dms/dvelop"
-                  search={{ repoId: doc.dms.repoId, docId: doc.dms.objectId, mode: "edit" }}
-                  className={buttonVariants({ variant: "outline" })}
-                >
-                  <Pencil data-icon="inline-start" />
-                  Eingaben ändern
-                </Link>
-              ) : (
-                <Link
-                  to="/vorlagen/$templateId"
-                  params={{ templateId: doc.templateId }}
-                  search={{ dokument: doc.id }}
-                  className={buttonVariants({ variant: "outline" })}
-                >
-                  <Pencil data-icon="inline-start" />
-                  Eingaben ändern
-                </Link>
-              )}
-            </div>
           </CardContent>
         </Card>
 
-        <Link to="/" className={buttonVariants({ variant: "ghost", className: "self-start" })}>
-          Zur Startseite
-        </Link>
+        <div className="flex flex-wrap gap-2 max-md:*:grow">
+          {doc.pdf ? (
+            <a href={doc.pdf.url} download={doc.fileName} className={buttonVariants()}>
+              <Download data-icon="inline-start" />
+              Herunterladen
+            </a>
+          ) : null}
+          {doc.dms?.href ? (
+            <a href={doc.dms.href} target="_blank" rel="noreferrer" className={buttonVariants()}>
+              <ExternalLink data-icon="inline-start" />
+              Im DMS öffnen
+            </a>
+          ) : null}
+          {doc.dms?.adapter === "dvelop" && doc.dms.repoId ? (
+            <Link
+              to="/dms/dvelop"
+              search={{ repoId: doc.dms.repoId, docId: doc.dms.objectId, mode: "edit" }}
+              className={buttonVariants({ variant: "outline" })}
+            >
+              <Pencil data-icon="inline-start" />
+              Eingaben ändern
+            </Link>
+          ) : (
+            <Link
+              to="/vorlagen/$templateId"
+              params={{ templateId: doc.templateId }}
+              search={{ dokument: doc.id }}
+              className={buttonVariants({ variant: "outline" })}
+            >
+              <Pencil data-icon="inline-start" />
+              Eingaben ändern
+            </Link>
+          )}
+          <Link to="/" className={buttonVariants({ variant: "ghost" })}>
+            Zur Startseite
+          </Link>
+        </div>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <h2 className="font-semibold">Im PDF steckt mehr als Text</h2>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <ul className="flex flex-col gap-2">
-            {envelope.map((entry) => (
-              <li key={entry.file} className="flex flex-col gap-0.5 rounded-lg bg-secondary px-3 py-2.5">
-                <span className="font-mono text-sm font-semibold text-primary">{entry.file}</span>
-                <span className="text-sm text-muted-foreground">{entry.text}</span>
-              </li>
-            ))}
-          </ul>
-          {doc.manifest === undefined ? null : (
-            <pre className="overflow-x-auto rounded-lg bg-secondary p-3.5 font-mono text-xs leading-relaxed">
-              {JSON.stringify(doc.manifest, null, 2)}
-            </pre>
-          )}
-        </CardContent>
-      </Card>
+      <EnvelopeCard manifest={doc.manifest} />
     </main>
   );
 }

@@ -8,7 +8,7 @@ import {
 } from "@tanstack/react-router";
 import type { RJSFSchema } from "@rjsf/utils";
 import { AppShell } from "@/components/app-header";
-import { FormularPending, NotFound, RouteError, StartPending } from "@/components/route-fallbacks";
+import { FertigPending, FormularPending, NotFound, RouteError, StartPending } from "@/components/route-fallbacks";
 import {
   adminBatchStatuses,
   auditActionLabels,
@@ -128,7 +128,9 @@ const formularRoute = createRoute({
     ]);
     if (schema?.status === 404) return undefined;
     if (!schema?.ok || !dms?.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
-    if (dokument && !document) throw redirect({ to: "/fertig/$documentId", params: { documentId: dokument } });
+    if (dokument && typeof document !== "object") {
+      throw redirect({ to: "/fertig/$documentId", params: { documentId: dokument } });
+    }
     const dmsStatus = await dms.json();
     const dvelop =
       dmsStatus.adapter === "dvelop" && repoId && docId && bindingId
@@ -146,7 +148,8 @@ const formularRoute = createRoute({
     return {
       schema: (await schema.json()) as RJSFSchema,
       example: example?.ok ? ((await example.json()) as unknown) : undefined,
-      documentPayload: document?.templateId === templateId ? document.payload : undefined,
+      documentPayload:
+        typeof document === "object" && document.templateId === templateId ? document.payload : undefined,
       dms: dmsStatus,
       prefill: prefill?.ok ? await prefill.json() : undefined,
       prefillFailed: Boolean(dmsObjectId && dmsStatus.enabled && !prefill?.ok),
@@ -166,6 +169,7 @@ const fertigRoute = createRoute({
     const document = findDocument(documentId);
     return document?.dms ? document : loadDocument(documentId);
   },
+  pendingComponent: FertigPending,
   component: lazyRouteComponent(() => import("@/routes/fertig"), "FertigPage"),
 });
 

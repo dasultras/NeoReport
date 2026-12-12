@@ -6,7 +6,7 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import type { DvelopForm } from "@/lib/dvelop";
 
-const alertAction = "col-start-2 mt-1.5 justify-self-start text-foreground";
+export const alertAction = "col-start-2 mt-1.5 justify-self-start text-foreground";
 
 export function DvelopBanner({
   form,

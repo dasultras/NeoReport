@@ -2,6 +2,8 @@ const unreachable = "NeoReport ist gerade nicht erreichbar. Versuch es gleich no
 const readOnly = "Du hast in NeoReport nur Leserechte.";
 const tooLarge = "Die Eingaben sind größer als 100 KiB. Kürze lange Texte oder Anlagen.";
 const checkFields = "Prüf die markierten Felder.";
+const dvelopUnreachable = "d.velop hat nicht geantwortet. Versuch es gleich noch einmal.";
+export const dvelopExpired = "Deine d.velop-Sitzung ist abgelaufen. Melde dich in d.velop neu an.";
 
 type ActionTexts = { title: string; invalidTitle?: string } & Partial<Record<number, string>>;
 
@@ -30,7 +32,13 @@ export const actionErrors = {
     409: "Der ursprüngliche Vorgang passt nicht zu diesen Eingaben. Prüf sie und sende das Formular erneut.",
     413: tooLarge,
     422: checkFields,
-    502: "d.velop hat nicht geantwortet. Versuch es gleich noch einmal.",
+    502: dvelopUnreachable,
+  },
+  dvelopLink: {
+    title: "Die Aktenverknüpfung ist wieder fehlgeschlagen.",
+    401: dvelopExpired,
+    404: "Das Dokument oder die Akte gibt es in d.velop nicht mehr.",
+    502: dvelopUnreachable,
   },
   batchStart: {
     title: "Der Serienbrief konnte nicht gestartet werden.",

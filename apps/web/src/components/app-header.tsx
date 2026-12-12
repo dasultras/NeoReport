@@ -101,10 +101,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const user = use(me);
   const admin = user?.role === "admin";
   const matchRoute = useMatchRoute();
-  const creating =
-    matchRoute({ to: "/vorlagen/$templateId" }) || matchRoute({ to: "/vorlagen/$templateId", pending: true })
-      ? "page"
-      : undefined;
+  const creating = (["/vorlagen/$templateId", "/fertig/$documentId"] as const).some(
+    (to) => matchRoute({ to }) || matchRoute({ to, pending: true }),
+  )
+    ? "page"
+    : undefined;
 
   return (
     <>

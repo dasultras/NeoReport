@@ -28,6 +28,7 @@ function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
   return (
     <ToastPrimitive.Viewport
       data-slot="toast-viewport"
+      aria-label="Benachrichtigungen"
       className={cn(
         "pointer-events-none fixed right-[max(--spacing(4),env(safe-area-inset-right))] bottom-[calc(88px+env(safe-area-inset-bottom))] left-[max(--spacing(4),env(safe-area-inset-left))] z-50 outline-none md:bottom-4 md:left-auto md:w-full md:max-w-sm",
         className,
@@ -88,6 +89,8 @@ function ToastClose({ className, children, render = closeButton, ...props }: Toa
     <ToastPrimitive.Close
       data-slot="toast-close"
       aria-label="Schließen"
+      // WHY: Base UI hides the close button from assistive tech while the stack is collapsed, though it stays visible and focusable
+      aria-hidden={false}
       render={render}
       className={cn("-mt-2 -mr-2 text-muted-foreground hover:text-foreground", className)}
       {...props}
