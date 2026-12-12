@@ -219,23 +219,6 @@ const serienbriefBatchRoute = createRoute({
   component: lazyRouteComponent(() => import("@/routes/serienbrief"), "SerienbriefBatchPage"),
 });
 
-const mockRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "mock",
-  component: () => (
-    <>
-      <AppHeader />
-      <Outlet />
-    </>
-  ),
-});
-
-const akteRoute = createRoute({
-  getParentRoute: () => mockRoute,
-  path: "akte/$akteId",
-  component: lazyRouteComponent(() => import("@/routes/akte"), "AktePage"),
-});
-
 const verwaltungRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "verwaltung",
@@ -354,7 +337,6 @@ const routeTree = rootRoute.addChildren([
       verwaltungZugaengeRoute,
     ]),
   ]),
-  mockRoute.addChildren([akteRoute]),
 ]);
 
 export const router = createRouter({ routeTree, basepath: appBase, scrollRestoration: true });
