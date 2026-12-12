@@ -1,205 +1,191 @@
-import { Bot, Copy, Plus } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLoaderData, useRouter } from "@tanstack/react-router";
+import { Copy, Plus } from "lucide-react";
+import { useState } from "react";
 import { ConfirmButton } from "@/components/confirm-button";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
-import { appBase } from "@/lib/api";
-import { formatDate, formatRelative } from "@/lib/format";
-import { agents, apiKeys, createApiKey, keyScopes, loginProviders, mcpUrl, type ApiKey } from "@/mock/verwaltung";
+import { api } from "@/lib/api";
+import { formatDateTime } from "@/lib/format";
 
-async function copy(text: string, what: string) {
+type Access = ReturnType<typeof useAccess>;
+const scopes = {
+  render: "Dokumente erzeugen",
+  batch: "Dokumente erzeugen und Download-Aufträge starten",
+} as const;
+
+async function copy(value: string) {
   try {
-    await navigator.clipboard.writeText(text);
-    toast.add({ type: "success", title: `${what} kopiert` });
+    await navigator.clipboard.writeText(value);
+    toast.add({ type: "success", title: "In Zwischenablage kopiert" });
   } catch {
     toast.add({
       type: "error",
-      title: "Kopieren nicht möglich",
-      description: "Der Browser erlaubt keinen Zugriff auf die Zwischenablage. Markiere den Text und kopiere von Hand.",
+      title: "Kopieren fehlgeschlagen",
+      description: "Markiere den Text und kopiere von Hand.",
     });
   }
 }
 
-function NewKeyForm({
-  onCreate,
-  onCancel,
-}: {
-  onCreate: (name: string, scope: ApiKey["scope"]) => void;
-  onCancel: () => void;
-}) {
-  const [name, setName] = useState("");
-  const [scope, setScope] = useState<ApiKey["scope"]>(keyScopes[0]);
-  const [invalid, setInvalid] = useState(false);
-  const nameInput = useRef<HTMLInputElement>(null);
-
-  return (
-    <form
-      className="flex flex-wrap items-start gap-3 rounded-lg bg-secondary p-4"
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!name.trim()) {
-          setInvalid(true);
-          nameInput.current?.focus();
-          return;
-        }
-        onCreate(name.trim(), scope);
-      }}
-    >
-      <Field data-invalid={invalid || undefined} className="flex-[1_1_14rem]">
-        <FieldLabel htmlFor="key-name">Wofür ist der Schlüssel?</FieldLabel>
-        <Input
-          ref={nameInput}
-          id="key-name"
-          autoFocus
-          placeholder="z. B. Fachverfahren Ordnungsamt"
-          aria-invalid={invalid || undefined}
-          aria-describedby={invalid ? "key-name-error" : undefined}
-          value={name}
-          onChange={(event) => {
-            setName(event.target.value);
-            if (event.target.value.trim()) setInvalid(false);
-          }}
-        />
-        {invalid ? <FieldError id="key-name-error">Gib an, wofür der Schlüssel ist.</FieldError> : null}
-      </Field>
-      <Field className="flex-[1_1_14rem]">
-        <FieldLabel htmlFor="key-scope">Darf</FieldLabel>
-        <NativeSelect
-          id="key-scope"
-          className="w-full"
-          value={scope}
-          onChange={(event) => setScope(keyScopes.find((entry) => entry === event.target.value) ?? keyScopes[0])}
-        >
-          {keyScopes.map((entry) => (
-            <NativeSelectOption key={entry} value={entry}>
-              {entry}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </Field>
-      <div className="flex basis-full gap-2">
-        <Button type="submit" size="lg">
-          Erstellen
-        </Button>
-        <Button type="button" variant="outline" size="lg" onClick={onCancel}>
-          Abbrechen
-        </Button>
-      </div>
-    </form>
-  );
+function useAccess() {
+  return useLoaderData({ from: "/app/verwaltung/zugaenge" });
 }
 
-function ApiKeysSection() {
-  const [keys, setKeys] = useState(apiKeys);
-  const [mode, setMode] = useState<"idle" | "form" | { name: string; secret: string }>("idle");
+function ApiKeys({ keys }: { keys: Access["keys"] }) {
+  const router = useRouter();
+  const [form, setForm] = useState(false);
+  const [name, setName] = useState("");
+  const [scope, setScope] = useState<keyof typeof scopes>("render");
+  const [secret, setSecret] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  async function create() {
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    try {
+      const response = await api.api.v1.admin["api-keys"].$post({ json: { name: name.trim(), scope } });
+      if (!response.ok) throw new Error("Key creation failed");
+      setSecret((await response.json()).secret);
+      setForm(false);
+      setName("");
+      setScope("render");
+      await router.invalidate();
+    } catch {
+      toast.add({ type: "error", title: "API-Schlüssel konnte nicht erstellt werden" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revoke(keyId: string) {
+    try {
+      const response = await api.api.v1.admin["api-keys"][":keyId"].$delete({ param: { keyId } });
+      if (!response.ok) throw new Error("Key revocation failed");
+      setSecret(undefined);
+      toast.add({ type: "success", title: "API-Schlüssel widerrufen" });
+      await router.invalidate();
+    } catch {
+      toast.add({ type: "error", title: "API-Schlüssel konnte nicht widerrufen werden" });
+    }
+  }
 
   return (
     <Card>
-      <CardHeader className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <CardTitle>
-            <h2 className="text-lg font-bold tracking-tight">API-Schlüssel für Fachverfahren</h2>
-          </CardTitle>
-          <CardDescription>
-            Dokumente erzeugen über <span className="font-mono text-foreground">POST /render</span>.{" "}
-            <a
-              href={`${appBase}api/docs`}
-              target="_blank"
-              rel="noreferrer"
-              className="font-semibold text-primary hover:underline"
-            >
-              API-Dokumentation öffnen
-            </a>
-          </CardDescription>
-        </div>
-        {mode === "idle" ? (
-          <Button variant="outline" size="lg" onClick={() => setMode("form")}>
-            <Plus data-icon="inline-start" />
-            Schlüssel erstellen
+      <CardHeader className="flex flex-wrap items-center justify-between gap-3">
+        <CardTitle>
+          <h2 className="text-lg font-bold tracking-tight">API-Schlüssel für Fachverfahren</h2>
+        </CardTitle>
+        {!form ? (
+          <Button
+            variant="outline"
+            onClick={() => {
+              setSecret(undefined);
+              setForm(true);
+            }}
+          >
+            <Plus data-icon="inline-start" /> Schlüssel erstellen
           </Button>
         ) : null}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {mode === "form" ? (
-          <NewKeyForm
-            onCancel={() => setMode("idle")}
-            onCreate={(name, scope) => {
-              const { key, secret } = createApiKey(name, scope);
-              setKeys((previous) => [...previous, key]);
-              setMode({ name, secret });
+        {form ? (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void create();
             }}
-          />
-        ) : null}
-        {typeof mode === "object" ? (
-          <div role="status" className="flex flex-col gap-3 rounded-lg bg-warning/10 p-4">
-            <p className="font-semibold">Schlüssel für „{mode.name}“ erstellt. Er wird nur jetzt angezeigt.</p>
+            className="grid items-end gap-3 md:grid-cols-2"
+          >
+            <Field>
+              <FieldLabel htmlFor="key-name">Wofür ist der Schlüssel?</FieldLabel>
+              <Input
+                id="key-name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                required
+                maxLength={100}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="key-scope">Darf</FieldLabel>
+              <NativeSelect
+                id="key-scope"
+                value={scope}
+                onChange={(event) => setScope(event.target.value === "batch" ? "batch" : "render")}
+              >
+                <NativeSelectOption value="render">{scopes.render}</NativeSelectOption>
+                <NativeSelectOption value="batch">{scopes.batch}</NativeSelectOption>
+              </NativeSelect>
+            </Field>
             <div className="flex flex-wrap gap-2">
-              <code className="flex-[1_1_20rem] rounded-lg bg-background px-3 py-2 font-mono text-sm break-all ring-1 ring-warning/30">
-                {mode.secret}
-              </code>
-              <Button variant="outline" size="lg" onClick={() => void copy(mode.secret, "Schlüssel")}>
-                <Copy data-icon="inline-start" />
-                Kopieren
+              <Button type="submit" disabled={busy || !name.trim()}>
+                Erstellen
               </Button>
-              <Button size="lg" onClick={() => setMode("idle")}>
-                Fertig
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setForm(false)}>
+                Abbrechen
               </Button>
             </div>
-          </div>
+          </form>
+        ) : null}
+        {secret ? (
+          <Field>
+            <FieldLabel htmlFor="issued-key">Neuer API-Schlüssel. Er wird nur jetzt angezeigt.</FieldLabel>
+            <InputGroup>
+              <InputGroupInput id="issued-key" readOnly value={secret} className="font-mono" />
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton
+                  type="button"
+                  size="icon-sm"
+                  aria-label="Schlüssel kopieren"
+                  onClick={() => void copy(secret)}
+                >
+                  <Copy />
+                </InputGroupButton>
+              </InputGroupAddon>
+            </InputGroup>
+            <Button className="self-start" size="sm" variant="outline" onClick={() => setSecret(undefined)}>
+              Schließen
+            </Button>
+          </Field>
         ) : null}
         <Table aria-label="API-Schlüssel">
           <TableHeader>
             <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Darf</TableHead>
-              <TableHead>Zuletzt genutzt</TableHead>
-              <TableHead>Erstellt</TableHead>
-              <TableHead>
-                <span className="sr-only">Aktion</span>
-              </TableHead>
+              {["Name", "Berechtigung", "Erstellt", "Zuletzt verwendet", "Aktion"].map((label) => (
+                <TableHead key={label}>{label}</TableHead>
+              ))}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {keys.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={5} className="h-20 text-center text-muted-foreground">
-                  Keine aktiven Schlüssel.
-                </TableCell>
-              </TableRow>
-            ) : null}
             {keys.map((key) => (
               <TableRow key={key.id}>
                 <TableCell>
-                  <span className="flex flex-col gap-0.5">
-                    <span className="font-semibold">{key.name}</span>
-                    <span className="font-mono text-xs text-muted-foreground">nr_…{key.suffix}</span>
-                  </span>
+                  <span className="block font-semibold">{key.name}</span>
+                  {key.start ? <span className="font-mono text-xs text-muted-foreground">{key.start}…</span> : null}
                 </TableCell>
-                <TableCell>{key.scope}</TableCell>
-                <TableCell>{key.lastUsedAt ? formatRelative(key.lastUsedAt) : "noch nie"}</TableCell>
-                <TableCell>{formatDate(key.createdAt)}</TableCell>
-                <TableCell className="text-right">
+                <TableCell>{scopes[key.scope]}</TableCell>
+                <TableCell>{formatDateTime(key.createdAt)}</TableCell>
+                <TableCell>{key.lastUsedAt ? formatDateTime(key.lastUsedAt) : "–"}</TableCell>
+                <TableCell>
                   <ConfirmButton
                     label="Widerrufen"
-                    title={`Schlüssel „${key.name}“ widerrufen?`}
-                    description="Anfragen mit diesem Schlüssel werden sofort abgelehnt. Das lässt sich nicht rückgängig machen."
-                    onConfirm={() => {
-                      setKeys((previous) => previous.filter((entry) => entry.id !== key.id));
-                      toast.add({ type: "success", title: "Schlüssel widerrufen", description: key.name });
-                    }}
+                    title={"„" + key.name + "“ widerrufen?"}
+                    description="Das Fachverfahren kann diesen Schlüssel danach nicht mehr verwenden."
+                    onConfirm={() => void revoke(key.id)}
                   />
                 </TableCell>
               </TableRow>
             ))}
+            {keys.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={5}>Keine aktiven API-Schlüssel.</TableCell>
+              </TableRow>
+            ) : null}
           </TableBody>
         </Table>
       </CardContent>
@@ -207,109 +193,103 @@ function ApiKeysSection() {
   );
 }
 
-function AgentsSection() {
-  const [revoked, setRevoked] = useState<string[]>([]);
+function McpAccess({ grants }: { grants: Access["grants"] }) {
+  const router = useRouter();
+  const endpoint = new URL("api/mcp", document.baseURI).href;
+
+  async function revoke(grantId: string) {
+    try {
+      const response = await api.api.v1.admin["mcp-access"][":grantId"].$delete({ param: { grantId } });
+      if (!response.ok) throw new Error("MCP revocation failed");
+      toast.add({ type: "success", title: "MCP-Zugriff entzogen" });
+      await router.invalidate();
+    } catch {
+      toast.add({ type: "error", title: "MCP-Zugriff konnte nicht entzogen werden" });
+    }
+  }
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>
-          <h2 className="text-lg font-bold tracking-tight">KI-Agents</h2>
+          <h2 className="text-lg font-bold tracking-tight">MCP-Zugänge</h2>
         </CardTitle>
-        <CardDescription>
-          Agents wie Claude Code oder Cursor pflegen Vorlagen und Textbausteine über den MCP-Server, angemeldet mit dem
-          Konto der Person.
-        </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <Field>
-          <FieldLabel htmlFor="mcp-url">Adresse des MCP-Servers</FieldLabel>
+          <FieldLabel htmlFor="mcp-url">MCP-Adresse</FieldLabel>
           <InputGroup>
-            <InputGroupInput id="mcp-url" readOnly value={mcpUrl} className="font-mono" />
+            <InputGroupInput id="mcp-url" className="font-mono" value={endpoint} readOnly />
             <InputGroupAddon align="inline-end">
-              <InputGroupButton onClick={() => void copy(mcpUrl, "Adresse")}>
-                <Copy data-icon="inline-start" />
-                Kopieren
+              <InputGroupButton
+                type="button"
+                size="icon-sm"
+                aria-label="MCP-Adresse kopieren"
+                onClick={() => void copy(endpoint)}
+              >
+                <Copy />
               </InputGroupButton>
             </InputGroupAddon>
           </InputGroup>
         </Field>
-        <p className="rounded-lg bg-secondary p-3 text-sm">
-          Agents arbeiten nur auf eigenen Branches. Auf <span className="font-mono">main</span> kommt nichts ohne Merge
-          Request, bestandene PDF/A-Prüfung und Freigabe der Fachverantwortlichen.
-        </p>
-        <ItemGroup>
-          {agents.map((agent) => (
-            <Item key={agent.id} variant="outline">
-              <ItemMedia variant="icon">
-                <Bot />
-              </ItemMedia>
-              <ItemContent>
-                <ItemTitle>
-                  {agent.name} für {agent.person}
-                </ItemTitle>
-                <ItemDescription>
-                  {agent.scope}, aktiv {formatRelative(agent.lastSeenAt)}
-                </ItemDescription>
-              </ItemContent>
-              <ItemActions>
-                {revoked.includes(agent.id) ? (
-                  <Badge variant="secondary">Zugriff entzogen</Badge>
-                ) : (
+        <Table aria-label="MCP-Freigaben">
+          <TableHeader>
+            <TableRow>
+              {["Anwendung", "Konto", "Scopes", "Freigegeben", "Aktion"].map((label) => (
+                <TableHead key={label}>{label}</TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {grants.map((grant) => (
+              <TableRow key={grant.id}>
+                <TableCell className="whitespace-normal">{grant.clientName ?? grant.clientId}</TableCell>
+                <TableCell>{grant.userName}</TableCell>
+                <TableCell className="whitespace-normal">{grant.scopes.join(", ")}</TableCell>
+                <TableCell>{formatDateTime(grant.createdAt)}</TableCell>
+                <TableCell>
                   <ConfirmButton
                     label="Zugriff entziehen"
-                    title={`${agent.name} für ${agent.person} den Zugriff entziehen?`}
-                    description={`Der Agent kann danach keine Branches mehr anlegen. ${agent.person} kann ihn neu verbinden.`}
-                    onConfirm={() => {
-                      setRevoked((previous) => [...previous, agent.id]);
-                      toast.add({
-                        type: "success",
-                        title: "Zugriff entzogen",
-                        description: `${agent.name} für ${agent.person}`,
-                      });
-                    }}
+                    title={"MCP-Zugriff für " + grant.userName + " entziehen?"}
+                    description="Die Anwendung braucht für dieses Konto eine neue OAuth-Freigabe."
+                    onConfirm={() => void revoke(grant.id)}
                   />
-                )}
-              </ItemActions>
-            </Item>
-          ))}
-        </ItemGroup>
+                </TableCell>
+              </TableRow>
+            ))}
+            {grants.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={5}>Keine MCP-Freigaben vorhanden.</TableCell>
+              </TableRow>
+            ) : null}
+          </TableBody>
+        </Table>
       </CardContent>
     </Card>
   );
 }
 
 export function VerwaltungZugaengePage() {
+  const { keys, grants, dms } = useAccess();
+
   return (
     <>
-      <header className="flex max-w-2xl flex-col gap-1.5">
-        <h1 className="text-3xl font-bold tracking-tight">Zugänge</h1>
-        <p className="text-muted-foreground">Wie Menschen, Fachverfahren und KI-Agents auf diese Instanz zugreifen.</p>
-      </header>
+      <h1 className="text-3xl font-bold tracking-tight">Zugänge</h1>
       <Card>
         <CardHeader>
           <CardTitle>
-            <h2 className="text-lg font-bold tracking-tight">Anmeldung</h2>
+            <h2 className="text-lg font-bold tracking-tight">Anmeldewege</h2>
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <ItemGroup>
-            {loginProviders.map((provider) => (
-              <Item key={provider.name} variant="outline">
-                <ItemContent>
-                  <ItemTitle>{provider.name}</ItemTitle>
-                  <ItemDescription>{provider.description}</ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <Badge variant="success">Aktiv</Badge>
-                </ItemActions>
-              </Item>
-            ))}
-          </ItemGroup>
+          <ul className="flex flex-col gap-1">
+            <li>Single Sign-on (OIDC)</li>
+            {dms.adapter === "dvelop" ? <li>d.velop Silent SSO</li> : null}
+          </ul>
         </CardContent>
       </Card>
-      <ApiKeysSection />
-      <AgentsSection />
+      <ApiKeys keys={keys} />
+      <McpAccess grants={grants} />
     </>
   );
 }

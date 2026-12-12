@@ -1,98 +1,36 @@
-import { createColumnHelper } from "@tanstack/react-table";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
 import { Download } from "lucide-react";
-import { useMemo } from "react";
-import { DataTable, type DataTableFeatures } from "@/components/data-table";
-import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { toast } from "@/components/ui/toast";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { auditActionLabels, auditChannelLabels, auditPageSize, auditPeriods } from "@/lib/admin-filters";
+import { appBase } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
-import { actionKinds, channels, periods, periodStart, protocol, type ProtocolEntry } from "@/mock/verwaltung";
-
-const helper = createColumnHelper<DataTableFeatures, ProtocolEntry>();
-const columns = helper.columns([
-  helper.accessor("at", {
-    header: "Zeit",
-    cell: ({ getValue }) => (
-      <time dateTime={getValue()} className="font-mono whitespace-nowrap">
-        {formatDateTime(getValue())}
-      </time>
-    ),
-  }),
-  helper.accessor("who", { header: "Wer" }),
-  helper.accessor("action", { header: "Aktion" }),
-  helper.accessor("object", {
-    header: "Objekt",
-    cell: ({ row }) => (
-      <span className="flex flex-col gap-0.5">
-        <span>{row.original.object}</span>
-        {row.original.reference ? (
-          <span className="font-mono text-xs text-muted-foreground">{row.original.reference}</span>
-        ) : null}
-      </span>
-    ),
-  }),
-  helper.accessor("channel", { header: "Zugang" }),
-]);
-
-function quote(value: string): string {
-  return `"${value.replaceAll('"', '""')}"`;
-}
-
-function toCsv(entries: ProtocolEntry[]): string {
-  const header = ["Zeit", "Wer", "Aktion", "Objekt", "Referenz", "Zugang"];
-  const lines = entries.map((entry) =>
-    [entry.at, entry.who, entry.action, entry.object, entry.reference ?? "", entry.channel].map(quote).join(";"),
-  );
-  return [header.map(quote).join(";"), ...lines].join("\r\n");
-}
-
-function download(fileName: string, content: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  link.click();
-  URL.revokeObjectURL(url);
-}
 
 export function VerwaltungProtokollPage() {
-  const { zeitraum = "heute", q = "", aktion, zugang } = useSearch({ from: "/mock/verwaltung/protokoll" });
-  const navigate = useNavigate({ from: "/mock/verwaltung/protokoll" });
-  const entries = useMemo(() => {
-    const since = periodStart(zeitraum).toISOString();
-    const needle = q.trim().toLowerCase();
-    return protocol.filter(
-      (entry) =>
-        entry.at >= since &&
-        (!aktion || entry.kind === aktion) &&
-        (!zugang || entry.channel === zugang) &&
-        [entry.who, entry.action, entry.object, entry.reference].join(" ").toLowerCase().includes(needle),
-    );
-  }, [zeitraum, q, aktion, zugang]);
-
-  function exportCsv() {
-    download(`protokoll-${zeitraum}.csv`, toCsv(entries));
-    toast.add({ type: "success", title: "Export erstellt", description: `${entries.length} Einträge als CSV.` });
-  }
+  const { zeitraum = "heute", q = "", aktion, zugang, seite = 1 } = useSearch({ from: "/app/verwaltung/protokoll" });
+  const navigate = useNavigate({ from: "/verwaltung/protokoll" });
+  const { entries, total, filters } = useLoaderData({ from: "/app/verwaltung/protokoll" });
+  const offset = (seite - 1) * auditPageSize;
+  const exportQuery = new URLSearchParams(
+    Object.entries(filters).flatMap(([key, value]) => (value ? [[key, value]] : [])),
+  );
+  const exportUrl = appBase + "api/v1/admin/audit.csv?" + exportQuery.toString();
 
   return (
     <>
       <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex max-w-2xl flex-col gap-1.5">
-          <h1 className="text-3xl font-bold tracking-tight">Protokoll</h1>
-          <p className="text-muted-foreground">
-            Wer hat wann welches Dokument erzeugt, abgelegt oder geändert, egal ob im Browser, aus d.velop, per API oder
-            durch einen KI-Agent.
-          </p>
-        </div>
-        <Button variant="outline" size="lg" disabled={entries.length === 0} onClick={exportCsv}>
-          <Download data-icon="inline-start" />
-          Als CSV exportieren
-        </Button>
+        <h1 className="text-3xl font-bold tracking-tight">Protokoll</h1>
+        {total > 0 ? (
+          <a href={exportUrl} download className={buttonVariants({ variant: "outline", size: "lg" })}>
+            <Download data-icon="inline-start" />
+            Als CSV exportieren
+          </a>
+        ) : null}
       </header>
       <Card>
         <CardContent>
@@ -101,19 +39,16 @@ export function VerwaltungProtokollPage() {
               <FieldLabel htmlFor="protokoll-zeitraum">Zeitraum</FieldLabel>
               <NativeSelect
                 id="protokoll-zeitraum"
-                className="w-full"
                 value={zeitraum}
-                onChange={(event) =>
+                onChange={(event) => {
+                  const period = auditPeriods.find((item) => item.id === event.target.value);
                   void navigate({
-                    search: (previous) => ({
-                      ...previous,
-                      zeitraum: periods.find((period) => period.id === event.target.value)?.id,
-                    }),
+                    search: (previous) => ({ ...previous, zeitraum: period?.id, seite: undefined }),
                     replace: true,
-                  })
-                }
+                  });
+                }}
               >
-                {periods.map((period) => (
+                {auditPeriods.map((period) => (
                   <NativeSelectOption key={period.id} value={period.id}>
                     {period.label}
                   </NativeSelectOption>
@@ -125,10 +60,14 @@ export function VerwaltungProtokollPage() {
               <Input
                 id="protokoll-suche"
                 type="search"
-                placeholder="Person, Aktion oder Objekt"
+                placeholder="Akteur oder Objekt-ID"
                 value={q}
+                maxLength={200}
                 onChange={(event) =>
-                  void navigate({ search: (previous) => ({ ...previous, q: event.target.value }), replace: true })
+                  void navigate({
+                    search: (previous) => ({ ...previous, q: event.target.value, seite: undefined }),
+                    replace: true,
+                  })
                 }
               />
             </Field>
@@ -136,22 +75,21 @@ export function VerwaltungProtokollPage() {
               <FieldLabel htmlFor="protokoll-aktion">Aktion</FieldLabel>
               <NativeSelect
                 id="protokoll-aktion"
-                className="w-full"
                 value={aktion ?? ""}
-                onChange={(event) =>
+                onChange={(event) => {
+                  const action = (Object.keys(auditActionLabels) as (keyof typeof auditActionLabels)[]).find(
+                    (key) => key === event.target.value,
+                  );
                   void navigate({
-                    search: (previous) => ({
-                      ...previous,
-                      aktion: actionKinds.find((kind) => kind.id === event.target.value)?.id,
-                    }),
+                    search: (previous) => ({ ...previous, aktion: action, seite: undefined }),
                     replace: true,
-                  })
-                }
+                  });
+                }}
               >
                 <NativeSelectOption value="">Alle Aktionen</NativeSelectOption>
-                {actionKinds.map((kind) => (
-                  <NativeSelectOption key={kind.id} value={kind.id}>
-                    {kind.label}
+                {Object.entries(auditActionLabels).map(([id, label]) => (
+                  <NativeSelectOption key={id} value={id}>
+                    {label}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
@@ -160,22 +98,21 @@ export function VerwaltungProtokollPage() {
               <FieldLabel htmlFor="protokoll-zugang">Zugang</FieldLabel>
               <NativeSelect
                 id="protokoll-zugang"
-                className="w-full"
                 value={zugang ?? ""}
-                onChange={(event) =>
+                onChange={(event) => {
+                  const channel = (Object.keys(auditChannelLabels) as (keyof typeof auditChannelLabels)[]).find(
+                    (key) => key === event.target.value,
+                  );
                   void navigate({
-                    search: (previous) => ({
-                      ...previous,
-                      zugang: channels.find((channel) => channel === event.target.value),
-                    }),
+                    search: (previous) => ({ ...previous, zugang: channel, seite: undefined }),
                     replace: true,
-                  })
-                }
+                  });
+                }}
               >
-                <NativeSelectOption value="">Alle</NativeSelectOption>
-                {channels.map((channel) => (
-                  <NativeSelectOption key={channel} value={channel}>
-                    {channel}
+                <NativeSelectOption value="">Alle Zugänge</NativeSelectOption>
+                {Object.entries(auditChannelLabels).map(([id, label]) => (
+                  <NativeSelectOption key={id} value={id}>
+                    {label}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
@@ -185,13 +122,65 @@ export function VerwaltungProtokollPage() {
       </Card>
       <Card>
         <CardContent>
-          <DataTable
-            label="Protokolleinträge"
-            columns={columns}
-            data={entries}
-            getRowId={(entry) => entry.id}
-            emptyText="Keine Einträge für diese Filter."
-          />
+          <Table aria-label="Protokolleinträge">
+            <TableHeader>
+              <TableRow>
+                {["Zeit", "Akteur-ID", "Aktion", "Objekt-ID", "Zugang", "Ergebnis"].map((label) => (
+                  <TableHead key={label}>{label}</TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {entries.map((entry) => (
+                <TableRow key={entry.id}>
+                  <TableCell>
+                    <time dateTime={entry.createdAt}>{formatDateTime(entry.createdAt)}</time>
+                  </TableCell>
+                  <TableCell className="font-mono text-xs">{entry.actorId ?? "–"}</TableCell>
+                  <TableCell>{auditActionLabels[entry.action]}</TableCell>
+                  <TableCell className="font-mono text-xs">{entry.objectId ?? "–"}</TableCell>
+                  <TableCell>{auditChannelLabels[entry.channel]}</TableCell>
+                  <TableCell>
+                    <Badge variant={entry.outcome === "succeeded" ? "success" : "destructive"}>
+                      {entry.outcome === "succeeded" ? "Erfolgreich" : "Fehlgeschlagen"}
+                    </Badge>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {entries.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
+                    Keine Einträge für diese Filter.
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
+          {seite > 1 || total > auditPageSize ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-sm text-muted-foreground">
+              <span aria-live="polite">
+                {entries.length ? offset + 1 + "–" + (offset + entries.length) : "0"} von {total} Einträgen
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={seite === 1}
+                  onClick={() => void navigate({ search: (previous) => ({ ...previous, seite: seite - 1 }) })}
+                >
+                  Zurück
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={offset + auditPageSize >= total}
+                  onClick={() => void navigate({ search: (previous) => ({ ...previous, seite: seite + 1 }) })}
+                >
+                  Weiter
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </CardContent>
       </Card>
     </>

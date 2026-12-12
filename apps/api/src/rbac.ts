@@ -1,5 +1,6 @@
-import { member, organization } from "@neoreport/shared/db/schema";
-import { and, eq } from "drizzle-orm";
+import { member, organization, render as renders } from "@neoreport/shared/db/schema";
+import { and, eq, isNull } from "drizzle-orm";
+import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { auth } from "./auth";
 import { database } from "./db";
@@ -7,7 +8,13 @@ import { database } from "./db";
 export type Role = "admin" | "member" | "reader";
 type Membership = { role: Role; organization: { id: string; name: string; slug: string } };
 export type AppEnv = {
-  Variables: { user: typeof auth.$Infer.Session.user; membership: Membership; dvelopHeaders: Headers };
+  Variables: {
+    user: typeof auth.$Infer.Session.user;
+    membership: Membership;
+    dvelopHeaders: Headers;
+    apiKeyId?: string;
+    auditDmsVersion?: boolean;
+  };
 };
 
 const defaultOrganization = { name: "NeoReport", slug: "neoreport" };
@@ -18,6 +25,14 @@ export function canWrite(role: Role): boolean {
 
 export function isAdmin(role: Role): boolean {
   return role === "admin";
+}
+
+export function renderOwner(c: Context<AppEnv>) {
+  const apiKeyId = c.get("apiKeyId");
+  return and(
+    eq(renders.userId, c.get("user").id),
+    apiKeyId ? eq(renders.apiKeyId, apiKeyId) : isNull(renders.apiKeyId),
+  );
 }
 
 export function groupRole(
