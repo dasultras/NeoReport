@@ -1,4 +1,4 @@
-import { lstat, mkdir, stat } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rename, rm, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Environment } from "@neoreport/shared/env";
 import { $ } from "bun";
@@ -57,7 +57,9 @@ export async function createProjectBranch(
   branch: string,
 ): Promise<{ branch: string; baseCommitSha: string; resumed: boolean }> {
   const dir = branchPath(userId, branch);
-  if (await stat(dir).catch(() => undefined)) throw new Error(`Project branch ${branch} already exists`);
+  if (await stat(dir).catch(() => undefined)) {
+    return { branch, baseCommitSha: (await git(dir, ["rev-parse", "refs/neoreport/base"])).trim(), resumed: true };
+  }
   await mkdir(dirname(dir), { recursive: true });
   const gitOptions = await gitEnv(env, branchesDir());
   const pushRemote = env.GIT_MCP_PUSH_URL ?? env.GIT_REPO_URL;
@@ -66,16 +68,24 @@ export async function createProjectBranch(
     0;
   const cloneRemote = remoteExists ? pushRemote : env.GIT_REPO_URL;
   const cloneBranch = remoteExists ? branch : env.GIT_BRANCH;
-  await git(
-    dirname(dir),
-    ["clone", "--quiet", "--depth", "1", "--single-branch", "--branch", cloneBranch, cloneRemote, dir],
-    gitOptions,
-    cloneRemote,
-  );
-  // WHY: Typst can read /.git/config under --root, so drop the remote URL with any embedded token
-  await git(dir, ["remote", "remove", "origin"]);
-  await git(dir, ["update-ref", "refs/neoreport/base", "HEAD"]);
-  if (!remoteExists) await git(dir, ["switch", "--quiet", "--create", branch]);
+  // INVARIANT: "~" never occurs in branch names, and only a fully prepared clone is renamed to dir, so resume never sees a half-set-up branch
+  const staging = await mkdtemp(join(dirname(dir), "~"));
+  try {
+    await git(
+      dirname(dir),
+      ["clone", "--quiet", "--depth", "1", "--single-branch", "--branch", cloneBranch, cloneRemote, staging],
+      gitOptions,
+      cloneRemote,
+    );
+    // WHY: Typst can read /.git/config under --root, so drop the remote URL with any embedded token
+    await git(staging, ["remote", "remove", "origin"]);
+    await git(staging, ["update-ref", "refs/neoreport/base", "HEAD"]);
+    if (!remoteExists) await git(staging, ["switch", "--quiet", "--create", branch]);
+    await rename(staging, dir);
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    throw error;
+  }
   return { branch, baseCommitSha: (await git(dir, ["rev-parse", "HEAD"])).trim(), resumed: remoteExists };
 }
 
@@ -91,6 +101,50 @@ export async function writeProjectFile(userId: string, branch: string, path: str
   }
   await mkdir(dirname(file), { recursive: true });
   await Bun.write(file, content);
+}
+
+export async function editProjectFile(
+  userId: string,
+  branch: string,
+  path: string,
+  oldText: string,
+  newText: string,
+): Promise<void> {
+  const file = Bun.file(await repoPath(await projectBranchDir(userId, branch), path));
+  if (!(await file.exists())) throw new Error(`Not found: ${path}, see list_repo_files for existing files`);
+  const text = await file.text();
+  if (text.includes("\0")) throw new Error(`Not a text file: ${path}`);
+  const first = text.indexOf(oldText);
+  if (first === -1 || text.indexOf(oldText, first + 1) !== -1) {
+    const [matches, hint] =
+      first === -1 ? ["0 times", "copy old_text exactly"] : ["more than once", "extend old_text until it is unique"];
+    throw new Error(
+      `old_text matches ${matches} in ${path}, expected exactly once: read the file with read_repo_file and ${hint}`,
+    );
+  }
+  await writeProjectFile(userId, branch, path, text.slice(0, first) + newText + text.slice(first + oldText.length));
+}
+
+export async function deleteProjectFile(userId: string, branch: string, path: string): Promise<void> {
+  const file = await repoPath(await projectBranchDir(userId, branch), path);
+  const entry = await lstat(file).catch(() => undefined);
+  if (!entry) throw new Error(`Not found: ${path}, see list_repo_files for existing files`);
+  if (!entry.isFile()) throw new Error(`Not a file: ${path}`);
+  await unlink(file);
+}
+
+export async function listRepoFiles(dir: string, prefix = ""): Promise<string[]> {
+  const list = async (...flags: string[]) => (await git(dir, ["ls-files", "-z", ...flags])).split("\0").filter(Boolean);
+  const deleted = new Set(await list("--deleted"));
+  const directory = prefix.replace(/^\/+|\/+$/g, "");
+  return (await list("--cached", "--others", "--exclude-standard"))
+    .filter(
+      (path) =>
+        !deleted.has(path) &&
+        (!directory || path.startsWith(`${directory}/`)) &&
+        path.split("/").every((segment) => segmentPattern.test(segment)),
+    )
+    .toSorted();
 }
 
 export async function diffProjectBranch(userId: string, branch: string): Promise<{ status: string; diff: string }> {

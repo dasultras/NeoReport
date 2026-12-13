@@ -9,16 +9,36 @@ import { membership } from "./rbac";
 import {
   commitProjectBranch,
   createProjectBranch,
+  deleteProjectFile,
   diffProjectBranch,
+  editProjectFile,
+  listRepoFiles,
   projectBranchDir,
   repoPath,
   writeProjectFile,
 } from "./mcp-branch";
-import { preview, render, scanTemplateRepo, type TemplateRepo, templateRepo, validatePayload } from "./templates";
+import { preview, scanTemplateRepo, type TemplateRepo, templateRepo, validatePayload } from "./templates";
 
-const branch = z.string().optional().describe("Project branch such as mcp/kunde-a; omit for the published templates");
+const projectBranch = z
+  .string()
+  .describe("Project branch from create_project_branch, named mcp/<name> such as mcp/kunde-a");
+const branch = projectBranch
+  .optional()
+  .describe(
+    "Project branch from create_project_branch, named mcp/<name> such as mcp/kunde-a; omit for the published templates",
+  );
 const templateId = z.string().describe("Template id from list_templates");
 const payload = z.record(z.string(), z.unknown()).describe("Form data matching the template's schema.json");
+const filePath = z.string().describe("Path relative to the repository root, e.g. templates/rechnung/main.typ");
+const listLimit = 200;
+
+const instructions = `NeoReport renders documents from Typst templates kept in a git repository:
+- templates/<id>/main.typ: Typst source, reads the form data from sys.inputs.payload
+- templates/<id>/schema.json: JSON Schema of the form data
+- templates/<id>/example.json: sample form data for previews
+- packages/<namespace>/<name>/<version>/: shared Typst packages, imported as @<namespace>/<name>:<version>
+Without branch, tools read the published templates. Changes go through a project branch:
+create_project_branch → list_repo_files / get_template / read_repo_file → write_template_file / edit_template_file → preview_template → diff_project_branch → commit_project_branch.`;
 
 const actorSchema = z.object({ userId: z.string().min(1), name: z.string(), email: z.string() });
 
@@ -47,12 +67,14 @@ async function readText(repo: TemplateRepo, path: string): Promise<string> {
 export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
   return createMcpHandler(({ authInfo }) => {
     const actor = () => actorSchema.parse(authInfo?.extra);
-    const server = new McpServer({ name: "neoreport", version: "1.0.0" });
+    const server = new McpServer({ name: "neoreport", version: "1.0.0" }, { instructions });
 
     server.registerTool(
       "list_templates",
       {
-        description: "List the templates with the repository commit and the Typst version that renders them.",
+        title: "List templates",
+        description:
+          "List the templates with id, title and description, plus the repository commit and the Typst version that renders them. Fits when a templateId is needed for get_template, validate_payload or preview_template. Returns JSON { commitSha, typstVersion, templates }. For file paths outside the template catalog use list_repo_files.",
         inputSchema: z.object({ branch }),
         annotations: { readOnlyHint: true },
       },
@@ -71,18 +93,55 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
     server.registerTool(
       "get_template",
       {
-        description: "Read a template's schema.json, main.typ and example.json.",
+        title: "Get template files",
+        description:
+          "Read the three files of one template: schema.json, main.typ and example.json. Returns one plain text block per file, not JSON: the first line is the repository path, the rest the original file content; a missing example.json reads '(file does not exist)'. For any other single file, such as a package, use read_repo_file; list_repo_files lists paths and list_templates the template ids.",
         inputSchema: z.object({ templateId, branch }),
         annotations: { readOnlyHint: true },
       },
       async (args) => {
         const repo = await repoFor(actor().userId, args.branch);
-        const { id, schema } = templateOf(repo, args.templateId);
-        const exampleText = await readText(repo, `templates/${id}/example.json`).catch(() => undefined);
+        const { id } = templateOf(repo, args.templateId);
+        const block = (name: string, text: string) => ({
+          type: "text" as const,
+          text: `templates/${id}/${name}\n${text}`,
+        });
+        const example = await readText(repo, `templates/${id}/example.json`).catch(() => "(file does not exist)");
+        return {
+          content: [
+            block("schema.json", await readText(repo, `templates/${id}/schema.json`)),
+            block("main.typ", await readText(repo, `templates/${id}/main.typ`)),
+            block("example.json", example),
+          ],
+        };
+      },
+    );
+
+    server.registerTool(
+      "list_repo_files",
+      {
+        title: "List repository files",
+        description: `List the file paths of the template repository, sorted and relative to its root, e.g. to find paths for read_repo_file or delete_template_file. On a project branch the list reflects its uncommitted state: new files included, deleted ones left out. Returns JSON { files, total, note? } with at most ${listLimit} paths; note explains a truncated or empty listing. For template ids and titles use list_templates, for a template's own files get_template.`,
+        inputSchema: z.object({
+          branch,
+          path: z
+            .string()
+            .optional()
+            .describe("Directory to list, e.g. templates/rechnung; omit for the whole repository"),
+        }),
+        annotations: { readOnlyHint: true },
+      },
+      async (args) => {
+        const dir = args.branch ? await projectBranchDir(actor().userId, args.branch) : templateRepo().dir;
+        const files = await listRepoFiles(dir, args.path);
+        if (files.length === 0 && args.path) {
+          return json({ files, total: 0, note: `No files under ${args.path}, list the repository without path` });
+        }
+        if (files.length <= listLimit) return json({ files, total: files.length });
         return json({
-          schema,
-          main: await readText(repo, `templates/${id}/main.typ`),
-          example: exampleText ? JSON.parse(exampleText) : null,
+          files: files.slice(0, listLimit),
+          total: files.length,
+          note: `Showing ${listLimit} of ${files.length} files, pass path to narrow the listing`,
         });
       },
     );
@@ -90,8 +149,10 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
     server.registerTool(
       "read_repo_file",
       {
-        description: "Read a text file of the template repository, e.g. packages/corp/design/0.1.0/lib.typ.",
-        inputSchema: z.object({ path: z.string().describe("Path relative to the repository root"), branch }),
+        title: "Read repository file",
+        description:
+          "Read one text file of the template repository, e.g. a Typst package under packages/. Returns the raw file content as plain text, not JSON, so it can serve as old_text for edit_template_file. get_template returns a template's schema.json, main.typ and example.json in one call; list_repo_files lists the existing paths.",
+        inputSchema: z.object({ path: filePath, branch }),
         annotations: { readOnlyHint: true },
       },
       async (args) => ({
@@ -102,7 +163,9 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
     server.registerTool(
       "validate_payload",
       {
-        description: "Validate form data against a template's schema.json.",
+        title: "Validate payload",
+        description:
+          "Check form data against a template's schema.json without rendering. Returns JSON { valid, errors }; per error, property is the path of the field in the payload, e.g. .kunde.name, and message a human-readable text that may quote the schema title instead of the field key. preview_template runs the same validation before it renders.",
         inputSchema: z.object({ templateId, payload, branch }),
         annotations: { readOnlyHint: true },
       },
@@ -116,8 +179,9 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
     server.registerTool(
       "preview_template",
       {
+        title: "Preview template",
         description:
-          "Compile a template with the Typst CLI and return one PNG image per page. Uses example.json without payload; pdfStandardCheck also renders the PDF/A-3b.",
+          "Render a template with the Typst CLI to check layout and content, using payload or, without it, the template's example.json. Returns a plain text summary with the page count, then per page a text block starting with the marker '[page i/n]' and the page text (pdftotext -layout) followed by its PNG image. pdfStandardCheck renders the PDF/A-3b and extracts the text from it. Invalid data returns the JSON { valid, errors } of validate_payload; compile errors cite repository-relative paths.",
         inputSchema: z.object({
           templateId,
           payload: payload.optional(),
@@ -132,20 +196,16 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
         const data = args.payload ?? JSON.parse(await readText(repo, `templates/${template.id}/example.json`));
         const errors = validatePayload(template, data, repo.validator);
         if (errors.length > 0) return { ...json({ valid: false, errors }), isError: true };
-        const pages = await preview(repo, template, data);
+        const pages = await preview(repo, template, data, args.pdfStandardCheck ?? false);
         const summary = [`${pages.length} page(s)`];
-        if (args.pdfStandardCheck) {
-          await render(repo, template, data);
-          summary.push("PDF/A-3b: ok");
-        }
+        if (args.pdfStandardCheck) summary.push("PDF/A-3b: ok");
         return {
           content: [
             { type: "text", text: summary.join("\n") },
-            ...pages.map((png) => ({
-              type: "image" as const,
-              data: png,
-              mimeType: "image/png",
-            })),
+            ...pages.flatMap(({ text, png }, index) => [
+              { type: "text" as const, text: `[page ${index + 1}/${pages.length}]\n${text}` },
+              { type: "image" as const, data: png, mimeType: "image/png" },
+            ]),
           ],
         };
       },
@@ -154,8 +214,10 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
     server.registerTool(
       "create_project_branch",
       {
-        description: `Create or resume an isolated working copy of a project branch from ${env.GIT_BRANCH}. Names start with mcp/.`,
-        inputSchema: z.object({ branch: z.string().describe("Branch name, e.g. mcp/kunde-a") }),
+        title: "Create or resume project branch",
+        description: `Create or resume the signed-in user's isolated working copy of a project branch. A new name branches from ${env.GIT_BRANCH}; a branch that exists on the remote is cloned from there (resumed: true). An existing local working copy is returned unchanged, uncommitted files included (resumed: true). Returns JSON { branch, baseCommitSha, resumed }; baseCommitSha is the commit diff_project_branch compares against.`,
+        inputSchema: z.object({ branch: z.string().describe("Branch name mcp/<name>, e.g. mcp/kunde-a") }),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       },
       async (args) => {
         const result = await createProjectBranch(env, actor().userId, args.branch);
@@ -173,12 +235,11 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
     server.registerTool(
       "write_template_file",
       {
-        description: "Write a UTF-8 text file into a project branch, e.g. templates/angebot/main.typ.",
-        inputSchema: z.object({
-          branch: z.string(),
-          path: z.string().describe("Path relative to the repository root"),
-          content: z.string(),
-        }),
+        title: "Write file",
+        description:
+          "Write a UTF-8 text file into a project branch, e.g. templates/angebot/main.typ, creating directories as needed and replacing any existing content; JSON files must parse. Returns JSON { branch, path }. Fits new files and complete rewrites; edit_template_file changes one passage, delete_template_file removes a file. Changes stay in the working copy until commit_project_branch.",
+        inputSchema: z.object({ branch: projectBranch, path: filePath, content: z.string() }),
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       },
       async (args) => {
         await writeProjectFile(actor().userId, args.branch, args.path, args.content);
@@ -188,10 +249,49 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
     );
 
     server.registerTool(
+      "edit_template_file",
+      {
+        title: "Edit file",
+        description:
+          "Replace one exact text passage in an existing file of a project branch. old_text must occur exactly once; otherwise the file stays unchanged and the error names the match count. JSON files must still parse afterwards. Returns JSON { branch, path }. Fits small changes; write_template_file fits new files and complete rewrites, read_repo_file shows the current text to copy old_text from. Changes stay in the working copy until commit_project_branch.",
+        inputSchema: z.object({
+          branch: projectBranch,
+          path: filePath,
+          old_text: z.string().min(1).describe("Exact text to replace, unique within the file"),
+          new_text: z.string().describe("Replacement text, empty to remove old_text"),
+        }),
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+      },
+      async (args) => {
+        await editProjectFile(actor().userId, args.branch, args.path, args.old_text, args.new_text);
+        await audit?.({ actorId: actor().userId, channel: "mcp", action: "mcp.branch", outcome: "succeeded" });
+        return json({ branch: args.branch, path: args.path });
+      },
+    );
+
+    server.registerTool(
+      "delete_template_file",
+      {
+        title: "Delete file",
+        description:
+          "Delete a file from a project branch, e.g. a test file that must not be committed. Files only, no directories; the published templates stay untouched until commit_project_branch. Returns JSON { branch, path }. list_repo_files shows the existing paths; to replace a file's content use write_template_file.",
+        inputSchema: z.object({ branch: projectBranch, path: filePath }),
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+      },
+      async (args) => {
+        await deleteProjectFile(actor().userId, args.branch, args.path);
+        await audit?.({ actorId: actor().userId, channel: "mcp", action: "mcp.branch", outcome: "succeeded" });
+        return json({ branch: args.branch, path: args.path });
+      },
+    );
+
+    server.registerTool(
       "diff_project_branch",
       {
-        description: `Show git status and the diff of a project branch against its base commit.`,
-        inputSchema: z.object({ branch: z.string() }),
+        title: "Show branch diff",
+        description:
+          "Show every change of a project branch since its base commit from create_project_branch, committed or not. Returns JSON { status, diff } with git status --short and the unified diff. commit_project_branch records the uncommitted part.",
+        inputSchema: z.object({ branch: projectBranch }),
         annotations: { readOnlyHint: true },
       },
       async (args) => json(await diffProjectBranch(actor().userId, args.branch)),
@@ -200,8 +300,11 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
     server.registerTool(
       "commit_project_branch",
       {
-        description: "Commit all changes of a project branch as the signed-in user and optionally push that branch.",
-        inputSchema: z.object({ branch: z.string(), message: z.string().min(1), push: z.boolean().optional() }),
+        title: "Commit project branch",
+        description:
+          "Commit all uncommitted changes of a project branch as the signed-in user. With push, only this branch goes to the remote, never forced; existing commits are pushed even when nothing new is left to commit. Returns JSON { branch, commitSha, pushed }. diff_project_branch shows the changes beforehand; write_template_file, edit_template_file and delete_template_file make them.",
+        inputSchema: z.object({ branch: projectBranch, message: z.string().min(1), push: z.boolean().optional() }),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
       },
       async (args) => {
         const { userId, name, email } = actor();
