@@ -71,13 +71,17 @@ const anmeldenRoute = createRoute({
 const zugriffRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "zugriff",
-  loader: async () => {
-    const clientId = new URLSearchParams(window.location.search).get("client_id") ?? "";
-    const response = await fetch(
+  loader: async ({ location }) => {
+    const clientId = new URLSearchParams(location.searchStr).get("client_id") ?? "";
+    if (!clientId) return { clientId };
+    const client: unknown = await fetch(
       `${appBase}api/auth/oauth2/public-client?${new URLSearchParams({ client_id: clientId })}`,
-    );
-    const client = response.ok ? ((await response.json()) as { client_name?: string }) : {};
-    return { clientId, clientName: client.client_name ?? clientId };
+    )
+      .then((response) => (response.ok ? response.json() : undefined))
+      .catch(() => undefined);
+    const clientName =
+      client && typeof client === "object" && "client_name" in client ? text(client.client_name) : undefined;
+    return { clientId, clientName: clientName ?? clientId };
   },
   component: lazyRouteComponent(() => import("@/routes/zugriff"), "ZugriffPage"),
 });
