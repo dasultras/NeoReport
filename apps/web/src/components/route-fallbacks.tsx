@@ -166,3 +166,17 @@ export function DvelopPending() {
     </main>
   );
 }
+
+export function SerienbriefPending() {
+  return (
+    <main aria-busy="true" className={`${page} flex flex-col gap-6`}>
+      <p role="status" className="sr-only">
+        Serienbriefe werden geladen…
+      </p>
+      <Skeleton className="h-8.5 w-55" />
+      <Skeleton className="h-5 w-1/2" />
+      <Skeleton className="h-105 rounded-lg" />
+      <Skeleton className="h-50 rounded-lg" />
+    </main>
+  );
+}

@@ -46,6 +46,10 @@ export const actionErrors = {
     404: "Die Vorlage gibt es nicht mehr, oder für das Ziel DMS ist kein DMS eingerichtet.",
     413: "Die Empfängerdaten sind größer als 5 MiB. Teile sie auf mehrere Serienbriefe auf.",
   },
+  example: {
+    title: "Die Beispieldaten konnten nicht geladen werden.",
+    404: "Diese Vorlage hat keine Beispieldaten.",
+  },
   batchRetry: {
     title: "Die Wiederholung konnte nicht gestartet werden.",
     403: readOnly,

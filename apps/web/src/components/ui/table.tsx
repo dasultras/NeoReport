@@ -1,13 +1,16 @@
 import * as React from "react";
 import { cn } from "cn";
 
-// INVARIANT: with `stacked`, every body cell carries `data-label`, shown as its label below 640px
+// INVARIANT: with `stacked`, every body cell except an empty-state cell carries `data-label`, shown as its label below 640px
 const stackedClasses =
-  "max-sm:[&_thead]:hidden max-sm:[&_tr]:grid max-sm:[&_tr]:gap-1 max-sm:[&_tr]:py-2.5 max-sm:[&_[data-label]]:grid max-sm:[&_[data-label]]:grid-cols-[6.5rem_minmax(0,1fr)] max-sm:[&_[data-label]]:items-start max-sm:[&_[data-label]]:gap-2 max-sm:[&_[data-label]]:p-0 max-sm:[&_[data-label]>*]:justify-self-start max-sm:[&_[data-label]]:before:text-[11px] max-sm:[&_[data-label]]:before:leading-[1.8] max-sm:[&_[data-label]]:before:font-semibold max-sm:[&_[data-label]]:before:text-muted-foreground max-sm:[&_[data-label]]:before:content-[attr(data-label)]";
+  "max-sm:[&_thead]:hidden max-sm:[&_tr]:relative max-sm:[&_tr]:grid max-sm:[&_tr]:gap-1 max-sm:[&_tr]:py-2.5 max-sm:[&_[data-label]]:grid max-sm:[&_[data-label]]:grid-cols-[6.5rem_minmax(0,1fr)] max-sm:[&_[data-label]]:items-start max-sm:[&_[data-label]]:gap-2 max-sm:[&_[data-label]]:p-0 max-sm:[&_[data-label]>*]:justify-self-start max-sm:[&_[data-label]]:before:text-[11px] max-sm:[&_[data-label]]:before:leading-[1.8] max-sm:[&_[data-label]]:before:font-semibold max-sm:[&_[data-label]]:before:text-muted-foreground max-sm:[&_[data-label]]:before:content-[attr(data-label)] max-sm:[&_[data-row-link]]:after:absolute max-sm:[&_[data-row-link]]:after:inset-0 max-sm:[&_tr:has([data-row-link]:active)]:bg-muted max-sm:[&_[data-row-link]:focus-visible]:outline-none max-sm:[&_[data-row-link]:focus-visible]:after:outline-2 max-sm:[&_[data-row-link]:focus-visible]:after:outline-offset-2 max-sm:[&_[data-row-link]:focus-visible]:after:outline-ring max-sm:[&_[data-row-link]:focus-visible]:after:outline-solid";
 
 function Table({ className, stacked, ...props }: React.ComponentProps<"table"> & { stacked?: boolean }) {
   return (
-    <div data-slot="table-container" className="relative w-full overflow-x-auto">
+    <div
+      data-slot="table-container"
+      className={cn("relative w-full overflow-x-auto", stacked && "max-sm:overflow-x-visible")}
+    >
       <table
         data-slot="table"
         className={cn("w-full caption-bottom text-sm", stacked && stackedClasses, className)}

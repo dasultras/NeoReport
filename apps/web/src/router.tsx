@@ -14,6 +14,7 @@ import {
   FormularPending,
   NotFound,
   RouteError,
+  SerienbriefPending,
   StartPending,
 } from "@/components/route-fallbacks";
 import {
@@ -225,13 +226,14 @@ const serienbriefRoute = createRoute({
   path: "serienbrief",
   loader: async () => {
     const [templates, dms, batches] = await Promise.all([
-      api.api.v1.templates.$get(),
-      api.api.v1.dms.status.$get(),
-      api.api.v1.batches.$get(),
+      api.api.v1.templates.$get().catch(() => undefined),
+      api.api.v1.dms.status.$get().catch(() => undefined),
+      api.api.v1.batches.$get().catch(() => undefined),
     ]);
-    if (!templates.ok || !dms.ok || !batches.ok) throw new Error("Die Serienbriefe konnten nicht geladen werden.");
+    if (!templates?.ok || !dms?.ok || !batches?.ok) throw new Error("Die Serienbriefe konnten nicht geladen werden.");
     return { templates: await templates.json(), dms: await dms.json(), batches: await batches.json() };
   },
+  pendingComponent: SerienbriefPending,
   component: lazyRouteComponent(() => import("@/routes/serienbrief"), "SerienbriefPage"),
 });
 
