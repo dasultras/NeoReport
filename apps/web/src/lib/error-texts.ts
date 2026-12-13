@@ -5,7 +5,7 @@ const checkFields = "Prüf die markierten Felder.";
 export const dvelopUnreachable = "d.velop hat nicht geantwortet. Versuch es gleich noch einmal.";
 export const dvelopExpired = "Deine d.velop-Sitzung ist abgelaufen. Melde dich in d.velop neu an.";
 
-type ActionTexts = { title: string; invalidTitle?: string } & Partial<Record<number, string>>;
+type ActionTexts = { title: string; invalidTitle?: string; clientError?: string } & Partial<Record<number, string>>;
 
 export const actionErrors = {
   render: {
@@ -68,6 +68,18 @@ export const actionErrors = {
     404: "Das Repository gibt es nicht, oder d.velop ist nicht eingerichtet. Prüfe die Repository-ID.",
     502: "d.velop hat nicht geantwortet. Prüfe deine d.velop-Sitzung und versuch es noch einmal.",
   },
+  apiKeyCreate: {
+    title: "API-Schlüssel konnte nicht erstellt werden",
+    clientError: "Versuch es gleich noch einmal.",
+  },
+  apiKeyRevoke: {
+    title: "API-Schlüssel konnte nicht widerrufen werden",
+    404: "Den Schlüssel gibt es nicht mehr. Die Liste wird neu geladen.",
+  },
+  mcpRevoke: {
+    title: "MCP-Zugriff konnte nicht entzogen werden",
+    404: "Die Freigabe gibt es nicht mehr. Die Liste wird neu geladen.",
+  },
 } satisfies Record<string, ActionTexts>;
 
 // WHY: the API's English `error` strings and status codes never reach the UI
@@ -76,6 +88,6 @@ export function errorToast(action: keyof typeof actionErrors, status?: number) {
   return {
     type: "error",
     title: (status === 422 && texts.invalidTitle) || texts.title,
-    description: (status && texts[status]) || unreachable,
+    description: texts[status ?? 0] ?? (status && status < 500 ? texts.clientError : undefined) ?? unreachable,
   };
 }

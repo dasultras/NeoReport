@@ -241,3 +241,16 @@ export function VerwaltungProtokollPending() {
     </div>
   );
 }
+
+export function VerwaltungZugaengePending() {
+  return (
+    <div aria-busy="true" className="flex flex-col gap-6">
+      <p role="status" className="sr-only">
+        Zugänge werden geladen…
+      </p>
+      <Skeleton className="h-8.5 w-40" />
+      <Skeleton className="h-65 rounded-lg" />
+      <Skeleton className="h-65 rounded-lg" />
+    </div>
+  );
+}

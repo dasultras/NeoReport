@@ -215,6 +215,33 @@ test("shows loading and loader errors next to the administration navigation", as
 test.describe("mobile", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
+  test("keeps the access administration usable on a touch viewport", async ({ context, page }) => {
+    await openAccessAdmin(page, context);
+    const copy = page.getByRole("button", { name: "MCP-Adresse kopieren" });
+    await expect(copy).toHaveCSS("width", "44px");
+    await expect(copy).toHaveCSS("height", "44px");
+    await expect(copy).toHaveCSS("transition-duration", "0s");
+    const nav = page.getByRole("navigation", { name: "Verwaltung" });
+    await expect(nav.getByRole("link", { name: "Zugänge" })).toHaveAttribute("aria-current", "page");
+    async function openAndCancel(label: string, action: string) {
+      const table = page.getByRole("table", { name: label });
+      expect(
+        await table.evaluate((element) => element.parentElement!.scrollWidth > element.parentElement!.clientWidth),
+      ).toBe(true);
+      await table.getByRole("button", { name: action }).first().tap();
+      const dialog = page.getByRole("alertdialog");
+      const cancel = dialog.getByRole("button", { name: "Zurück" });
+      await expect(cancel).toHaveCSS("height", "44px");
+      await cancel.tap();
+      await expect(dialog).toHaveCount(0);
+    }
+    await openAndCancel("API-Schlüssel", "Widerrufen");
+    await openAndCancel("MCP-Freigaben", "Zugriff entziehen");
+    await page.getByRole("button", { name: "Schlüssel erstellen" }).tap();
+    await expect(page.getByLabel("Wofür ist der Schlüssel?")).toBeFocused();
+    expect(await page.locator("html").evaluate((root) => root.scrollWidth <= root.clientWidth)).toBe(true);
+  });
+
   test("keeps the template administration inside the viewport", async ({ context, page }) => {
     let fail = false;
     await openTemplateAdmin(page, context, (route) =>
@@ -701,6 +728,226 @@ test("shows audit loading and recoverable loader errors next to the navigation",
   await expect(page.getByText("Keine Einträge für diese Filter.")).toBeVisible();
 });
 
+const keyFixtures = [
+  {
+    id: "batch-key",
+    name: "Massendruck",
+    start: "Zr81x",
+    scope: "batch",
+    createdAt: "2026-12-03T14:22:10Z",
+    lastUsedAt: null,
+  },
+  {
+    id: "render-key",
+    name: "Fachverfahren Rechnung",
+    start: "k7Qm2",
+    scope: "render",
+    createdAt: "2026-12-01T10:00:00Z",
+    lastUsedAt: "2026-12-12T09:05:19Z",
+  },
+];
+
+const grantFixture = {
+  id: "test-grant",
+  clientId: "test-client",
+  clientName: "Test-Agent",
+  userId: "fixture-user-id",
+  userName: "Alice Example",
+  scopes: ["openid", "profile", "email"],
+  createdAt: "2026-12-11T15:40:12Z",
+};
+
+async function openAccessAdmin(page: Page, context: BrowserContext) {
+  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await page.route(adminApi + "/api-keys", (route) => route.fulfill({ json: keyFixtures }));
+  await page.route(adminApi + "/mcp-access", (route) => route.fulfill({ json: [grantFixture] }));
+  await page.goto(adminBase + "/verwaltung/zugaenge");
+}
+
+test("lays out, searches and sorts the access tables", async ({ context, page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAccessAdmin(page, context);
+
+  const heading = page.getByRole("heading", { name: "Zugänge", level: 1 });
+  await expect(heading).toBeFocused();
+  await expect(page).toHaveTitle("Zugänge · NeoReport");
+  await expect(page.getByText("Anmeldewege")).toHaveCount(0);
+  await expect(page.getByText(grantFixture.userId)).toHaveCount(0);
+  const docs = page.getByRole("link", { name: "API-Dokumentation" });
+  await expect(docs).toHaveAttribute("href", adminBase + "/api/docs");
+  await page.keyboard.press("Tab");
+  await expect(docs).toBeFocused();
+  await expect(docs).toHaveCSS("outline-width", "2px");
+  await expect(docs).toHaveCSS("outline-offset", "2px");
+
+  const keys = page.getByRole("table", { name: "API-Schlüssel" });
+  const firstKey = keys.locator("tbody tr").first();
+  await expect(firstKey).toContainText(keyFixtures[1]!.name);
+  await expect(keys.getByRole("columnheader", { name: "Name" })).toHaveAttribute("aria-sort", "ascending");
+  await keys.getByRole("button", { name: "Erstellt" }).click();
+  await expect(firstKey).toContainText(keyFixtures[0]!.name);
+  await expect(firstKey.locator("time")).toHaveAttribute("datetime", keyFixtures[0]!.createdAt);
+  await expect(firstKey.locator("time")).toHaveAttribute("title", /2026/);
+  await keys.getByRole("button", { name: "Zuletzt verwendet" }).click();
+  await expect(firstKey).toContainText(keyFixtures[1]!.name);
+  await page.getByRole("searchbox", { name: "API-Schlüssel durchsuchen" }).fill("MASSENDRUCK");
+  await expect(keys.locator("tbody tr")).toHaveCount(1);
+  await expect(firstKey).toContainText(keyFixtures[0]!.name);
+
+  const grants = page.getByRole("table", { name: "MCP-Freigaben" });
+  await expect(grants.getByRole("columnheader", { name: "Scopes" }).getByRole("button")).toHaveCount(0);
+  await grants.getByRole("button", { name: "Konto" }).click();
+  await expect(grants.getByRole("columnheader", { name: "Konto" })).toHaveAttribute("aria-sort", "ascending");
+  const searchGrants = page.getByRole("searchbox", { name: "MCP-Freigaben durchsuchen" });
+  await searchGrants.fill("nicht vorhanden");
+  await expect(grants).toContainText("Keine passenden MCP-Freigaben.");
+  await searchGrants.fill("Alice");
+  await expect(grants).toContainText(grantFixture.clientName);
+  await searchGrants.fill("Test-Agent");
+  await expect(grants).toContainText(grantFixture.userName);
+
+  const copy = page.getByRole("button", { name: "MCP-Adresse kopieren" });
+  await copy.click();
+  await expect(page.getByText("In Zwischenablage kopiert")).toBeVisible();
+  expect(await page.evaluate("navigator.clipboard.readText()")).toBe(adminBase + "/api/mcp");
+  await expect(copy).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test("shows recoverable access loader failures next to the administration navigation", async ({ context, page }) => {
+  const held = Promise.withResolvers<void>();
+  let state: "server-error" | "abort" | "empty" = "server-error";
+  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await page.route(adminApi + "/api-keys", (route) => route.fulfill({ json: [] }));
+  await page.route(adminApi + "/mcp-access", async (route) => {
+    await held.promise;
+    if (state === "abort") return route.abort();
+    if (state === "server-error") return route.fulfill({ status: 503 });
+    return route.fulfill({ json: [] });
+  });
+  await page.goto(adminBase + "/verwaltung/zugaenge");
+  const nav = page.getByRole("navigation", { name: "Verwaltung" });
+  await expect(nav.getByRole("link", { name: "Zugänge" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("status").filter({ hasText: "Zugänge werden geladen…" })).toBeAttached();
+  held.resolve();
+
+  const errorTitle = page.getByRole("heading", { name: "Das hat nicht geklappt", level: 1 });
+  const errorText = page.getByText(
+    "Die Zugänge konnten nicht geladen werden. Prüfe deine Verbindung und versuch es noch einmal.",
+  );
+  await expect(errorTitle).toBeFocused();
+  await expect(errorText).toBeVisible();
+  await expect(nav).toBeVisible();
+  const retry = page.getByRole("button", { name: "Erneut versuchen" });
+  state = "abort";
+  await Promise.all([
+    page.waitForEvent("requestfailed", (request) => request.url() === adminApi + "/mcp-access"),
+    retry.click(),
+  ]);
+  await expect(errorText).toBeVisible();
+  state = "empty";
+  await retry.click();
+  await expect(page.getByText("Keine aktiven API-Schlüssel.")).toBeVisible();
+  await expect(page.getByText("Keine MCP-Freigaben vorhanden.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Zugänge", level: 1 })).toBeFocused();
+});
+
+test("keeps focus through key creation and explains failures", async ({ context, page }) => {
+  await openAccessAdmin(page, context);
+  const held = Promise.withResolvers<void>();
+  let status = 400;
+  const fakeSecret = "nr_fixture_" + "abcdefgh".repeat(12);
+  await page.route(adminApi + "/api-keys", async (route) => {
+    if (route.request().method() === "GET") return route.fallback();
+    await held.promise;
+    return route.fulfill({ status, json: status === 201 ? { key: keyFixtures[0], secret: fakeSecret } : {} });
+  });
+  const open = page.getByRole("button", { name: "Schlüssel erstellen" });
+  const name = page.getByLabel("Wofür ist der Schlüssel?");
+  await open.click();
+  await expect(name).toBeFocused();
+  await page.getByRole("button", { name: "Abbrechen" }).click();
+  await expect(open).toBeFocused();
+  await open.click();
+  await name.fill("Testschlüssel");
+  const submit = page.getByRole("button", { name: "Erstellen", exact: true });
+  await submit.click();
+  const pending = page.getByRole("button", { name: "Wird erstellt…" });
+  await expect(pending).toBeDisabled();
+  await expect(pending).toBeFocused();
+  await expect(pending).toHaveCSS("transition-duration", "0s");
+  held.resolve();
+  await expect(page.getByText("API-Schlüssel konnte nicht erstellt werden")).toBeVisible();
+  await expect(page.getByText("Versuch es gleich noch einmal.", { exact: true })).toBeVisible();
+  await expect(submit).toBeFocused();
+  await expect(name).toHaveValue("Testschlüssel");
+
+  status = 201;
+  await submit.press("Enter");
+  const issued = page.getByRole("group", { name: "Neuer API-Schlüssel. Er wird nur jetzt angezeigt." });
+  await expect(issued.locator("code")).toHaveText(fakeSecret);
+  await expect(issued.getByRole("button", { name: "Kopieren" })).toBeFocused();
+  await expect(page.getByText("API-Schlüssel erstellt", { exact: true })).toBeVisible();
+  await issued.getByRole("button", { name: "Fertig" }).click();
+  await expect(issued).toHaveCount(0);
+  await expect(open).toBeFocused();
+});
+
+test("keeps focus when revoking MCP access and refreshes missing grants", async ({ context, page }) => {
+  await openAccessAdmin(page, context);
+  const held = Promise.withResolvers<void>();
+  let revoked = false;
+  let state: "abort" | "missing" | "revoke" = "abort";
+  await page.route(adminApi + "/mcp-access", (route) => route.fulfill({ json: revoked ? [] : [grantFixture] }));
+  await page.route(adminApi + "/mcp-access/" + grantFixture.id, async (route) => {
+    if (state === "abort") return route.abort();
+    await held.promise;
+    revoked = true;
+    return route.fulfill({ status: state === "missing" ? 404 : 204 });
+  });
+  const revoke = page.getByRole("button", { name: "Zugriff entziehen", exact: true });
+  const dialog = page.getByRole("alertdialog", { name: "MCP-Zugriff für Alice Example entziehen?" });
+  await revoke.click();
+  const cancel = dialog.getByRole("button", { name: "Zurück" });
+  await expect(cancel).toBeFocused();
+  await cancel.press("Escape");
+  await expect(revoke).toBeFocused();
+
+  await revoke.click();
+  await dialog.getByRole("button", { name: "Zugriff entziehen" }).click();
+  const failure = page.getByRole("dialog", { name: "MCP-Zugriff konnte nicht entzogen werden" });
+  await expect(failure).toContainText("NeoReport ist gerade nicht erreichbar. Versuch es gleich noch einmal.");
+  await expect(revoke).toBeFocused();
+  await failure.getByRole("button", { name: "Schließen" }).click();
+  await expect(revoke).toBeFocused();
+
+  state = "missing";
+  await revoke.click();
+  await dialog.getByRole("button", { name: "Zugriff entziehen" }).click();
+  const pending = page.getByRole("button", { name: "Wird entzogen…" });
+  await expect(pending).toBeDisabled();
+  await expect(pending).toBeFocused();
+  held.resolve();
+  await expect(page.getByText("Die Freigabe gibt es nicht mehr. Die Liste wird neu geladen.")).toBeVisible();
+  await expect(page.getByText("Keine MCP-Freigaben vorhanden.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "MCP-Zugänge" })).toBeFocused();
+
+  state = "revoke";
+  revoked = false;
+  await page.reload();
+  await revoke.click();
+  await dialog.getByRole("button", { name: "Zugriff entziehen" }).click();
+  await expect(page.getByText("MCP-Zugriff entzogen", { exact: true })).toBeVisible();
+  await expect(revoke).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "MCP-Zugänge" })).toBeFocused();
+});
+
 test("issues a once-visible scoped API key and revokes its real access", async ({ browser }) => {
   const context = await browser.newContext();
   try {
@@ -713,9 +960,9 @@ test("issues a once-visible scoped API key and revokes its real access", async (
     const name = "Fachverfahren Test " + Date.now();
     await page.getByLabel("Wofür ist der Schlüssel?").fill(name);
     await page.getByRole("button", { name: "Erstellen", exact: true }).click();
-    const issued = page.getByLabel(/Neuer API-Schlüssel/);
+    const issued = page.getByRole("group", { name: "Neuer API-Schlüssel. Er wird nur jetzt angezeigt." });
     await expect(issued).toBeVisible();
-    const secret = await issued.inputValue();
+    const secret = await issued.locator("code").innerText();
     const headers = { "x-api-key": secret };
     const generated = await page.request.post(adminBase + "/api/v1/render", {
       headers,
@@ -730,6 +977,8 @@ test("issues a once-visible scoped API key and revokes its real access", async (
     await key.getByRole("button", { name: "Widerrufen" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Widerrufen" }).click();
     await expect(key).toHaveCount(0);
+    await expect(page.getByText("API-Schlüssel widerrufen", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "API-Schlüssel für Fachverfahren" })).toBeFocused();
     expect(
       (
         await page.request.get(adminBase + "/api/v1/renders/" + generated.headers()["x-render-id"], { headers })

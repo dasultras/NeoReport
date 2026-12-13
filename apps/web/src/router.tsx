@@ -21,6 +21,7 @@ import {
   VerwaltungAuftraegePending,
   VerwaltungProtokollPending,
   VerwaltungVorlagenPending,
+  VerwaltungZugaengePending,
 } from "@/components/route-fallbacks";
 import {
   adminBatchStatuses,
@@ -380,15 +381,19 @@ const verwaltungProtokollRoute = createRoute({
 const verwaltungZugaengeRoute = createRoute({
   getParentRoute: () => verwaltungRoute,
   path: "zugaenge",
-  loader: async () => {
-    const [keys, grants, dms] = await Promise.all([
-      api.api.v1.admin["api-keys"].$get(),
-      api.api.v1.admin["mcp-access"].$get(),
-      api.api.v1.dms.status.$get(),
-    ]);
-    if (!keys.ok || !grants.ok || !dms.ok) throw new Error("Die Zugänge konnten nicht geladen werden.");
-    return { keys: await keys.json(), grants: await grants.json(), dms: await dms.json() };
-  },
+  loader: ({ abortController }) =>
+    Promise.all([
+      api.api.v1.admin["api-keys"].$get({}, { init: { signal: abortController.signal } }),
+      api.api.v1.admin["mcp-access"].$get({}, { init: { signal: abortController.signal } }),
+    ])
+      .then(async ([keys, grants]) => {
+        if (!keys.ok || !grants.ok) throw new Error();
+        return { keys: await keys.json(), grants: await grants.json() };
+      })
+      .catch(() => {
+        throw new Error("Die Zugänge konnten nicht geladen werden.");
+      }),
+  pendingComponent: VerwaltungZugaengePending,
   component: lazyRouteComponent(() => import("@/routes/verwaltung/zugaenge"), "VerwaltungZugaengePage"),
   errorComponent: ErrorState,
 });
