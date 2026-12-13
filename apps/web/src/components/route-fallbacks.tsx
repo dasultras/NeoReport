@@ -215,3 +215,16 @@ export function VerwaltungVorlagenPending() {
     </div>
   );
 }
+
+export function VerwaltungAuftraegePending() {
+  return (
+    <div aria-busy="true" className="flex flex-col gap-6">
+      <p role="status" className="sr-only">
+        Aufträge werden geladen…
+      </p>
+      <Skeleton className="h-8.5 w-50" />
+      <Skeleton className="h-11 rounded-lg" />
+      <Skeleton className="h-75 rounded-lg" />
+    </div>
+  );
+}

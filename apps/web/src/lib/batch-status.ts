@@ -14,6 +14,8 @@ export function batchStatus(batch: { pending: number; failed: number; cancelled:
   return "abgeschlossen";
 }
 
+export const targetLabels = { download: "PDF-Dateien", create: "DMS" } as const;
+
 export const itemStatuses = {
   pending: { label: "Ausstehend", variant: "secondary" },
   retrying: { label: "Wird wiederholt", variant: "warning" },

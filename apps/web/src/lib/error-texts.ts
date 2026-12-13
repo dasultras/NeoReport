@@ -55,6 +55,10 @@ export const actionErrors = {
     403: readOnly,
     404: "Diesen Serienbrief gibt es nicht mehr.",
   },
+  batchAdmin: {
+    title: "Der Auftrag konnte nicht geändert werden",
+    404: "Diesen Auftrag gibt es nicht mehr.",
+  },
   templateSync: {
     title: "Vorlagen konnten nicht synchronisiert werden",
     502: "Der Git-Host hat nicht geantwortet oder das Repository ist nicht lesbar. Versuch es gleich noch einmal.",

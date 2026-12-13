@@ -231,6 +231,35 @@ test.describe("mobile", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Das hat nicht geklappt" })).toBeVisible();
     expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
   });
+
+  test("keeps the batch list and its sheet inside the viewport", async ({ context, page }) => {
+    await openBatchAdmin(page, context, (route) => route.fulfill({ json: batchDetail() }));
+    const table = page.getByRole("table", { name: "Aufträge" });
+    await expect(table.locator("tbody tr")).toHaveCount(10);
+    expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
+    expect(await table.evaluate((element) => element.parentElement!.scrollWidth > 390)).toBe(true);
+
+    const link = table.getByRole("link").first();
+    const linkBounds = await link.boundingBox();
+    expect(linkBounds?.width).toBeGreaterThanOrEqual(44);
+    expect(linkBounds?.height).toBeGreaterThanOrEqual(44);
+    await link.click();
+    const sheet = page.getByRole("dialog", { name: "Auftrag Rechnung" });
+    await expect(sheet.getByRole("table", { name: "Auftragsvorgänge" })).toBeVisible();
+    expect((await sheet.boundingBox())?.width).toBe(390);
+    expect(await sheet.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await Promise.all(
+      ["Auftrag abbrechen", "Jetzt erneut versuchen", "Schließen"].map(async (name) => {
+        const action = sheet.getByRole("button", { name });
+        await expect(action).toBeInViewport();
+        const bounds = await action.boundingBox();
+        expect(bounds?.width).toBeGreaterThanOrEqual(44);
+        expect(bounds?.height).toBeGreaterThanOrEqual(44);
+        await expect(action).toHaveCSS("transition-duration", "0s");
+      }),
+    );
+    expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
+  });
 });
 
 test("manages a writer's real batch without exposing recipient documents", async ({ context, page, playwright }) => {
@@ -262,6 +291,8 @@ test("manages a writer's real batch without exposing recipient documents", async
   await expect(confirm.getByText(/bereits übernommene vorgänge/i)).toBeVisible();
   await confirm.getByRole("button", { name: "Auftrag abbrechen" }).click();
   await expect(page.getByText("Wartende Vorgänge abgebrochen")).toBeVisible();
+  await expect(page.getByText(/^(?:1 Vorgang wurde|\d+ Vorgänge wurden) abgebrochen\.$/)).toBeInViewport();
+  await expectToastOnTop(page);
   const batch = await (await page.request.get(adminApi + "/batches/" + batchId)).json();
   expect(batch.cancelled).toBeGreaterThan(0);
   expect(batch.items[0]).not.toHaveProperty("fileName");
@@ -286,12 +317,287 @@ test("keeps status filter matches visible after paging to the end of the batch l
   const next = page.getByRole("button", { name: "Weiter" });
   await next.click();
   await next.click();
-  await expect(page.getByText("21–23 von 23 Einträgen")).toBeVisible();
+  await expect(page.getByText("21–23 von 23 Aufträgen")).toBeVisible();
 
-  await page.getByLabel("Nach Status filtern").selectOption("fehlgeschlagen");
+  const filter = page.getByLabel("Nach Status filtern");
+  await filter.selectOption("fehlgeschlagen");
   const rows = page.getByRole("table", { name: "Aufträge" }).locator("tbody tr");
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText("Fehlgeschlagen");
+
+  await filter.selectOption("");
+  await next.click();
+  await next.click();
+  await expect(page.getByText("21–23 von 23 Aufträgen")).toBeVisible();
+  await filter.selectOption("abgeschlossen");
+  await expect(page.getByText("1–10 von 21 Aufträgen")).toBeVisible();
+  await expect(page).toHaveURL(/status=abgeschlossen/);
+});
+
+const batchIds = Array.from({ length: 12 }, (_, index) => `3f2a9c1e-4c1e-4d1e-9c2b-${String(index).padStart(12, "0")}`);
+const runningId = batchIds[0]!;
+const adminBatches = batchIds.map((batchId, index) => ({
+  batchId,
+  templateId: index % 3 === 2 ? "arbeitszeugnis" : "rechnung",
+  target: index % 4 === 1 ? "create" : "download",
+  dms: index % 4 === 1 ? "paperless" : null,
+  total: 40,
+  pending: index === 0 ? 28 : 0,
+  succeeded: index === 0 ? 11 : index === 3 ? 38 : 40,
+  failed: index === 0 || index === 3 ? 1 : 0,
+  cancelled: index === 3 ? 1 : 0,
+  createdAt: new Date(Date.UTC(2026, 11, 12 - index, 9)).toISOString(),
+  updatedAt: new Date(Date.UTC(2026, 11, 12 - index, 10)).toISOString(),
+}));
+
+function batchDetail(changes: Partial<(typeof adminBatches)[number]> = {}) {
+  return {
+    ...adminBatches[0],
+    ...changes,
+    items: Array.from({ length: 40 }, (_, index) => ({
+      id: `7a9c1e3d-5f6a-4b0c-8e4f-${String(index).padStart(12, "0")}`,
+      status: index < 11 ? "succeeded" : index === 11 ? "failed" : changes.pending === 0 ? "cancelled" : "pending",
+      createdAt: "2026-12-12T08:12:40.000Z",
+      updatedAt: new Date(Date.UTC(2026, 11, 12, 8, 13, index)).toISOString(),
+    })),
+  };
+}
+
+async function openBatchAdmin(
+  page: Page,
+  context: BrowserContext,
+  detail: (route: Route) => unknown,
+  search = "",
+  list: (route: Route) => unknown = (route) => route.fulfill({ json: adminBatches }),
+) {
+  await page.route(adminApi + "/batches", list);
+  await page.route(adminApi + "/batches/*", detail);
+  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await page.goto(adminBase + "/verwaltung/auftraege" + search);
+}
+
+// WHY: a trial click fails when another layer such as the sheet covers the toast
+async function expectToastOnTop(page: Page) {
+  await page.locator("[data-slot=toast]").first().click({ trial: true, timeout: 2000 });
+}
+
+test("lays out, searches and sorts the batch list", async ({ context, page }) => {
+  await openBatchAdmin(page, context, (route) => route.fulfill({ json: batchDetail() }));
+
+  await expect(page).toHaveTitle("Aufträge · NeoReport");
+  await expect(page.getByRole("heading", { level: 1, name: "Aufträge" })).toBeFocused();
+  await expect(page.getByText("Serienbriefe aller Konten.", { exact: false })).toBeVisible();
+  const table = page.getByRole("table", { name: "Aufträge" });
+  const rows = table.locator("tbody tr");
+  await expect(table.getByRole("columnheader", { name: "Erstellt" })).toHaveAttribute("aria-sort", "descending");
+  await expect(table.getByRole("columnheader", { name: "Ziel" })).toBeVisible();
+  await expect(rows.first()).toContainText("PDF-Dateien");
+  await expect(rows.nth(1)).toContainText("DMS");
+  await expect(rows.first()).toContainText("12 von 40 · 1 fehlgeschlagen");
+  await expect(table.getByRole("link", { name: "Rechnung", exact: true }).first()).toBeVisible();
+  await expect(table.getByRole("link", { name: "Arbeitszeugnis", exact: true }).first()).toBeVisible();
+  await expect(table.getByRole("link", { name: /rechnung$/ })).toHaveCount(0);
+  await expect(page.getByText("1–10 von 12 Aufträgen")).toBeVisible();
+  await capturePrMedia(page, "verwaltung-auftraege-liste");
+
+  await table.getByRole("button", { name: "Status" }).click();
+  await expect(rows.first()).toContainText("Läuft");
+  await expect(rows.nth(1)).toContainText("Fehlgeschlagen");
+
+  await page.getByRole("searchbox", { name: "Aufträge durchsuchen" }).fill(batchIds[3]!);
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText(batchIds[3]!);
+  await page.getByRole("searchbox", { name: "Aufträge durchsuchen" }).fill("gibt es nicht");
+  await expect(rows.first()).toHaveText("Kein Auftrag passt zur Suche.");
+});
+
+test("opens batch details in a sheet without reloading the list", async ({ context, page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const held = Promise.withResolvers<void>();
+  const refreshedList = Promise.withResolvers<void>();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") pageErrors.push(message.text());
+  });
+  let listRequests = 0;
+  await openBatchAdmin(
+    page,
+    context,
+    async (route) => {
+      await held.promise;
+      await route.fulfill({ json: batchDetail() });
+    },
+    "",
+    async (route) => {
+      listRequests += 1;
+      if (listRequests > 1) await refreshedList.promise;
+      return route.fulfill({ json: adminBatches });
+    },
+  );
+  // WHY: the modal sheet hides the list from the accessibility tree
+  const list = page.getByRole("table", { name: "Aufträge", includeHidden: true });
+  const link = list.getByRole("link").first();
+  await link.click();
+  const sheet = page.getByRole("dialog", { name: "Auftrag Rechnung" });
+  await expect(sheet).toBeVisible({ timeout: 5000 });
+  await expect(sheet).toHaveCSS("transition-duration", "0s");
+  expect(await sheet.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await expect(sheet.getByRole("heading", { name: "Auftrag Rechnung" })).toBeFocused();
+  await expect(sheet.getByRole("status")).toHaveText("Auftrag wird geladen…");
+  await expect(sheet.getByText(runningId, { exact: true })).toBeVisible();
+  await expect(list.locator("tbody tr").first()).toHaveAttribute("data-state", "selected");
+
+  held.resolve();
+  refreshedList.resolve();
+  const items = sheet.getByRole("table", { name: "Auftragsvorgänge" });
+  await expect(items.getByRole("columnheader", { name: "Letzte Änderung" })).toHaveAttribute("aria-sort", "descending");
+  await expect(items.getByRole("columnheader", { name: "Vorgang" }).getByRole("button")).toHaveCount(0);
+  await expect(sheet.getByText("11 fertig · 28 ausstehend · 1 fehlgeschlagen · 0 abgebrochen")).toBeVisible();
+  await expect(items.locator("tbody tr").first().locator("[data-slot=badge]")).toHaveText("Ausstehend");
+  await expect(sheet.getByText("1–10 von 40 Vorgängen")).toBeVisible();
+
+  await page.evaluate(`new MutationObserver(() => {
+    if (document.querySelector("[data-slot=sheet-content] [data-slot=skeleton]")) document.body.dataset.flicker = "true";
+  }).observe(document.body, { childList: true, subtree: true })`);
+  const polled = listRequests;
+  await expect.poll(() => listRequests, { timeout: 10_000 }).toBeGreaterThan(polled + 1);
+  await expect(page.locator("body")).not.toHaveAttribute("data-flicker");
+
+  const search = sheet.getByRole("searchbox", { name: "Auftragsvorgänge durchsuchen" });
+  await search.fill("000000000011");
+  await expect(items.locator("tbody tr")).toHaveCount(1);
+  await expect(items.locator("tbody tr").first()).toContainText("Fehlgeschlagen");
+
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(page).not.toHaveURL(/auftrag=/);
+  await expect(link).toBeFocused();
+  await expect(link).toHaveCSS("outline-width", "2px");
+  await expect(link).toHaveCSS("outline-offset", "2px");
+  expect(pageErrors).toEqual([]);
+});
+
+test("shows failed batch details inside the sheet", async ({ context, page }) => {
+  let response: "404" | "503" | "abort" = "404";
+  await openBatchAdmin(
+    page,
+    context,
+    (route) =>
+      response === "abort" ? route.abort() : route.fulfill({ status: Number(response), json: { error: "failed" } }),
+    "?auftrag=" + runningId,
+  );
+  const sheet = page.getByRole("dialog", { name: "Auftrag Rechnung" });
+  await expect(sheet.getByText("Auftrag nicht gefunden")).toBeVisible();
+  await expect(sheet.getByText("Diesen Auftrag gibt es nicht mehr.")).toBeVisible();
+
+  const expectError = async () => {
+    await expect(sheet.getByText("Der Auftrag konnte nicht geladen werden.", { exact: false })).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Erneut versuchen" })).toBeVisible();
+    await expect(page.getByRole("table", { name: "Aufträge", includeHidden: true }).locator("tbody tr")).toHaveCount(
+      10,
+    );
+  };
+  response = "503";
+  await page.reload();
+  await expectError();
+  response = "abort";
+  await page.reload();
+  await expectError();
+});
+
+test("keeps focus while changing a batch and explains failures", async ({ context, page }) => {
+  let cancelled = false;
+  await openBatchAdmin(
+    page,
+    context,
+    (route) => route.fulfill({ json: cancelled ? batchDetail({ pending: 0, cancelled: 28 }) : batchDetail() }),
+    "?auftrag=" + runningId,
+  );
+  const held = Promise.withResolvers<void>();
+  let cancel: "hold" | "404" | "abort" = "hold";
+  await page.route(adminApi + "/batches/*/cancel", async (route) => {
+    if (cancel === "abort") return route.abort();
+    if (cancel === "404") return route.fulfill({ status: 404, json: { error: "Unknown batch" } });
+    await held.promise;
+    cancelled = true;
+    await route.fulfill({ status: 202, json: { batchId: runningId, cancelled: 28 } });
+  });
+  const retryResponse = Promise.withResolvers<void>();
+  await page.route(adminApi + "/batches/*/retry", async (route) => {
+    await retryResponse.promise;
+    await route.fulfill({ status: 202, json: { batchId: runningId, retried: 29 } });
+  });
+  const sheet = page.getByRole("dialog", { name: "Auftrag Rechnung" });
+  const confirmCancel = async () => {
+    await sheet.getByRole("button", { name: "Auftrag abbrechen" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Auftrag abbrechen" }).click();
+  };
+
+  cancel = "404";
+  await confirmCancel();
+  await expect(page.getByText("Der Auftrag konnte nicht geändert werden")).toBeVisible();
+  await expect(page.getByText("Diesen Auftrag gibt es nicht mehr.")).toBeVisible();
+  await expectToastOnTop(page);
+  await page.getByRole("button", { name: "Schließen" }).first().click();
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "Auftrag abbrechen" })).toBeFocused();
+
+  cancel = "abort";
+  await confirmCancel();
+  await expect(page.getByText("NeoReport ist gerade nicht erreichbar. Versuch es gleich noch einmal.")).toBeVisible();
+
+  const retry = sheet.getByRole("button", { name: "Jetzt erneut versuchen" });
+  const cancelTrigger = sheet.getByRole("button", { name: "Auftrag abbrechen" });
+  await retry.click();
+  await expect(sheet.getByRole("button", { name: "Wird eingereiht…" })).toBeFocused();
+  await expect(cancelTrigger).toBeDisabled({ timeout: 5000 });
+  retryResponse.resolve();
+  await expect(page.getByText("29 Vorgänge wurden erneut eingereiht.")).toBeVisible();
+  await expect(retry).toBeFocused();
+
+  cancel = "hold";
+  await sheet.getByRole("button", { name: "Auftrag abbrechen" }).click();
+  await capturePrMedia(page, "verwaltung-auftraege-confirm");
+  const back = page.getByRole("alertdialog").getByRole("button", { name: "Zurück" });
+  await page.mouse.click(10, 450);
+  await expect(back).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: "Auftrag abbrechen" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(back).toBeFocused();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Auftrag abbrechen" }).click();
+  await expect(sheet.getByRole("button", { name: "Wird abgebrochen…" })).toBeFocused();
+  held.resolve();
+  await expect(page.getByText("28 Vorgänge wurden abgebrochen.")).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "Auftrag abbrechen" })).toHaveCount(0);
+  await expect(sheet.getByRole("heading", { name: "Auftrag Rechnung" })).toBeFocused();
+});
+
+test("shows batch list loading and loader errors next to the navigation", async ({ context, page }) => {
+  const held = Promise.withResolvers<void>();
+  await openBatchAdmin(
+    page,
+    context,
+    (route) => route.fulfill({ json: batchDetail() }),
+    "",
+    async (route) => {
+      await held.promise;
+      await route.abort();
+    },
+  );
+  await expect(page.getByRole("status").filter({ hasText: "Aufträge werden geladen…" })).toBeAttached();
+  await expect(
+    page.getByRole("navigation", { name: "Verwaltung" }).getByRole("link", { name: "Aufträge" }),
+  ).toHaveAttribute("aria-current", "page");
+
+  held.resolve();
+  await expect(page.getByRole("heading", { level: 1, name: "Das hat nicht geklappt" })).toBeFocused();
+  await expect(page.getByText("Die Aufträge konnten nicht geladen werden.", { exact: false })).toBeVisible();
 });
 
 test("shows persisted events and exports the active audit filters", async ({ context, page }) => {

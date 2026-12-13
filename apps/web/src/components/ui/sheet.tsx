@@ -27,6 +27,8 @@ function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
   return (
     <SheetPrimitive.Backdrop
       data-slot="sheet-overlay"
+      // WHY: under a nested dialog this backdrop takes the click, which would blur focus to body
+      onMouseDown={(event) => event.preventDefault()}
       className={cn("fixed inset-0 z-50 bg-black/10", className)}
       {...props}
     />
@@ -50,7 +52,7 @@ function SheetContent({
         data-slot="sheet-content"
         data-side={side}
         className={cn(
-          "fixed z-50 flex flex-col gap-4 overflow-y-auto bg-card bg-clip-padding p-4 pb-[calc(--spacing(4)+env(safe-area-inset-bottom))] text-sm text-card-foreground shadow-lg md:p-6 data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-full data-[side=left]:md:w-140 data-[side=left]:md:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-full data-[side=right]:md:w-140 data-[side=right]:md:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b",
+          "fixed z-50 flex scroll-py-4 flex-col gap-4 overflow-y-auto bg-card bg-clip-padding p-4 pb-[calc(--spacing(4)+env(safe-area-inset-bottom))] text-sm text-card-foreground shadow-lg md:p-6 data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-full data-[side=left]:md:w-140 data-[side=left]:md:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-full data-[side=right]:md:w-140 data-[side=right]:md:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b",
           className,
         )}
         {...props}
@@ -59,7 +61,7 @@ function SheetContent({
         {showCloseButton && (
           <SheetPrimitive.Close
             data-slot="sheet-close"
-            render={<Button variant="ghost" className="absolute top-4 right-4" size="icon" />}
+            render={<Button variant="ghost" className="absolute top-4 right-4 md:top-6 md:right-6" size="icon" />}
           >
             <XIcon />
             <span className="sr-only">Schließen</span>

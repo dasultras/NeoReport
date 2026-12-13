@@ -11,6 +11,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 
 type ConfirmButtonProps = {
   label: string;
@@ -18,14 +19,30 @@ type ConfirmButtonProps = {
   description: string;
   onConfirm: () => void;
   size?: "sm" | "lg";
+  disabled?: boolean;
+  pending?: string;
 };
 
-export function ConfirmButton({ label, title, description, onConfirm, size = "sm" }: ConfirmButtonProps) {
+export function ConfirmButton({
+  label,
+  title,
+  description,
+  onConfirm,
+  size = "sm",
+  disabled,
+  pending,
+}: ConfirmButtonProps) {
   const [open, setOpen] = useState(false);
 
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger render={<Button variant="destructive" size={size} />}>{label}</AlertDialogTrigger>
+      <AlertDialogTrigger
+        disabled={disabled || Boolean(pending)}
+        render={<Button variant="destructive" size={size} focusableWhenDisabled={Boolean(pending)} />}
+      >
+        {pending ? <Spinner data-icon="inline-start" /> : null}
+        {pending ?? label}
+      </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>

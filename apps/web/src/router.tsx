@@ -18,6 +18,7 @@ import {
   SerienbriefBatchPending,
   SerienbriefPending,
   StartPending,
+  VerwaltungAuftraegePending,
   VerwaltungVorlagenPending,
 } from "@/components/route-fallbacks";
 import {
@@ -291,8 +292,30 @@ const verwaltungVorlagenRoute = createRoute({
   errorComponent: ErrorState,
 });
 
-const verwaltungAuftraegeRoute = createRoute({
+const verwaltungAuftraegeListRoute = createRoute({
   getParentRoute: () => verwaltungRoute,
+  id: "auftraege-list",
+  loader: async () => {
+    const [list, templates] = await Promise.all([
+      api.api.v1.admin.batches.$get().catch(() => undefined),
+      api.api.v1.templates
+        .$get()
+        .then(async (response) => (response.ok ? response.json() : []))
+        .catch(() => []),
+    ]);
+    if (!list?.ok) throw new Error("Die Aufträge konnten nicht geladen werden.");
+    const titles = new Map(templates.map((entry) => [entry.id, entry.title]));
+    return (await list.json()).map((batch) => ({
+      ...batch,
+      title: titles.get(batch.templateId) ?? batch.templateId,
+    }));
+  },
+  pendingComponent: VerwaltungAuftraegePending,
+  errorComponent: ErrorState,
+});
+
+const verwaltungAuftraegeRoute = createRoute({
+  getParentRoute: () => verwaltungAuftraegeListRoute,
   path: "auftraege",
   validateSearch: (
     search: Record<string, unknown>,
@@ -301,18 +324,16 @@ const verwaltungAuftraegeRoute = createRoute({
     auftrag: text(search.auftrag),
   }),
   loaderDeps: ({ search: { auftrag } }) => ({ auftrag }),
-  loader: async ({ deps: { auftrag } }) => {
-    const [list, detail] = await Promise.all([
-      api.api.v1.admin.batches.$get(),
-      auftrag ? api.api.v1.admin.batches[":batchId"].$get({ param: { batchId: auftrag } }) : undefined,
-    ]);
-    if (!list.ok || (detail && !detail.ok && detail.status >= 500)) {
-      throw new Error("Die Aufträge konnten nicht geladen werden.");
-    }
-    return { batches: await list.json(), batch: detail?.ok ? await detail.json() : undefined };
-  },
+  loader: ({ deps: { auftrag } }) => ({
+    // WHY: the sheet needs to own the detail's loading and error states
+    detail: auftrag
+      ? api.api.v1.admin.batches[":batchId"]
+          .$get({ param: { batchId: auftrag } })
+          .then(async (response) => (response.ok ? { batch: await response.json() } : { status: response.status }))
+          .catch(() => ({ status: undefined }))
+      : undefined,
+  }),
   component: lazyRouteComponent(() => import("@/routes/verwaltung/auftraege"), "VerwaltungAuftraegePage"),
-  errorComponent: ErrorState,
 });
 
 const verwaltungProtokollRoute = createRoute({
@@ -378,7 +399,7 @@ const routeTree = rootRoute.addChildren([
     verwaltungRoute.addChildren([
       verwaltungIndexRoute,
       verwaltungVorlagenRoute,
-      verwaltungAuftraegeRoute,
+      verwaltungAuftraegeListRoute.addChildren([verwaltungAuftraegeRoute]),
       verwaltungProtokollRoute,
       verwaltungZugaengeRoute,
     ]),

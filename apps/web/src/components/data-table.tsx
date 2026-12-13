@@ -42,6 +42,12 @@ type DataTableProps<TData extends RowData> = {
   selectedRowId?: string;
   unit?: [singular: string, plural: string];
   search?: { placeholder: string; emptyText: string; text: (row: TData) => string };
+  filter?: {
+    label: string;
+    value: string;
+    options: { value: string; label: string }[];
+    onChange: (value: string) => void;
+  };
   initialSorting?: Sort;
   sortOptions?: (Sort & { label: string })[];
   stacked?: boolean;
@@ -59,6 +65,7 @@ export function DataTable<TData extends RowData>({
   selectedRowId,
   unit = entries,
   search,
+  filter,
   initialSorting,
   sortOptions,
   stacked,
@@ -91,7 +98,7 @@ export function DataTable<TData extends RowData>({
 
   return (
     <div className="flex flex-col">
-      {search || sortOptions ? (
+      {search || filter || sortOptions ? (
         <div className="mb-4 flex flex-wrap items-center gap-2">
           {search ? (
             <InputGroup className="grow basis-40">
@@ -107,8 +114,28 @@ export function DataTable<TData extends RowData>({
                   setQuery(event.target.value);
                   table.setPageIndex(0);
                 }}
+                // WHY: inside a sheet, Escape should clear the search before it closes the sheet
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && query) event.stopPropagation();
+                }}
               />
             </InputGroup>
+          ) : null}
+          {filter ? (
+            <NativeSelect
+              aria-label={filter.label}
+              value={filter.value}
+              onChange={(event) => {
+                filter.onChange(event.target.value);
+                table.setPageIndex(0);
+              }}
+            >
+              {filter.options.map((option) => (
+                <NativeSelectOption key={option.value} value={option.value}>
+                  {option.label}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
           ) : null}
           {sortOptions ? (
             <NativeSelect

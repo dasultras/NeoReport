@@ -22,6 +22,8 @@ function AlertDialogOverlay({ className, ...props }: AlertDialogPrimitive.Backdr
   return (
     <AlertDialogPrimitive.Backdrop
       data-slot="alert-dialog-overlay"
+      // WHY: a click on the backdrop keeps the dialog open but would blur focus to body, outside the trap
+      onMouseDown={(event) => event.preventDefault()}
       className={cn("fixed inset-0 isolate z-50 bg-black/10", className)}
       {...props}
     />

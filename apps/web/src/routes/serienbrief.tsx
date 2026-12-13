@@ -28,7 +28,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { api, appBase, me } from "@/lib/api";
-import { batchStatus, batchStatuses, itemStatus, itemStatuses } from "@/lib/batch-status";
+import { batchStatus, batchStatuses, itemStatus, itemStatuses, targetLabels } from "@/lib/batch-status";
 import { adminBatchStatuses } from "@/lib/admin-filters";
 import { useDocumentTitle } from "@/lib/document-title";
 import { actionErrors, errorToast } from "@/lib/error-texts";
@@ -80,8 +80,6 @@ function BatchProgress({ batch }: { batch: Batch }) {
     </Progress>
   );
 }
-
-const targetLabels: Record<Target, string> = { download: "PDF-Dateien", create: "DMS" };
 
 type BatchRow = Batch & { title: string };
 
