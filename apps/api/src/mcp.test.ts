@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { parseEnv } from "@neoreport/shared/env";
 import { $ } from "bun";
 import { app } from "./app";
 import { mcpResource } from "./auth";
 import { mcpHandler } from "./mcp";
+import { projectBranchDir } from "./mcp-branch";
 import { type TemplateRepo, loadTemplateRepo } from "./templates";
 
 type ToolResult = {
@@ -121,15 +122,108 @@ describe("MCP tools", () => {
     expect(tools.map(({ name }: { name: string }) => name).toSorted()).toEqual([
       "commit_project_branch",
       "create_project_branch",
+      "delete_template_file",
       "diff_project_branch",
+      "edit_template_file",
       "get_template",
+      "list_repo_files",
       "list_templates",
       "preview_template",
       "read_repo_file",
       "validate_payload",
       "write_template_file",
     ]);
+    expect(initialized.instructions).toContain("templates/<id>/main.typ");
+    expect(tools.filter((tool: { title?: string }) => !tool.title)).toEqual([]);
+    const readOnly = { readOnlyHint: true };
+    expect(
+      Object.fromEntries(
+        tools.map(({ name, annotations }: { name: string; annotations: unknown }) => [name, annotations]),
+      ),
+    ).toEqual({
+      list_templates: readOnly,
+      get_template: readOnly,
+      list_repo_files: readOnly,
+      read_repo_file: readOnly,
+      validate_payload: readOnly,
+      preview_template: readOnly,
+      diff_project_branch: readOnly,
+      create_project_branch: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      write_template_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+      edit_template_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+      delete_template_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+      commit_project_branch: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    });
   });
+
+  test("list_repo_files lists the published files, filters by directory and truncates", async () => {
+    const all = await callJson("list_repo_files", {});
+    expect(all.files).toContain("templates/rechnung/main.typ");
+    expect(all.total).toBe(all.files.length);
+    expect(all.note).toBeUndefined();
+
+    expect(await callJson("list_repo_files", { path: "templates/rechnung" })).toEqual({
+      files: all.files.filter((path: string) => path.startsWith("templates/rechnung/")),
+      total: all.files.filter((path: string) => path.startsWith("templates/rechnung/")).length,
+    });
+    expect(await callJson("list_repo_files", { path: "templates/gibt-es-nicht" })).toEqual({
+      files: [],
+      total: 0,
+      note: "No files under templates/gibt-es-nicht, list the repository without path",
+    });
+
+    const branch = "mcp/viele";
+    await callJson("create_project_branch", { branch });
+    const dir = await projectBranchDir(alice.userId, branch);
+    await Promise.all(Array.from({ length: 200 }, (_, index) => Bun.write(join(dir, `viele/${index}.md`), "x")));
+    const truncated = await callJson("list_repo_files", { branch });
+    expect(truncated.files).toHaveLength(200);
+    expect(truncated.total).toBe(all.total + 200);
+    expect(truncated.note).toBe(`Showing 200 of ${all.total + 200} files, pass path to narrow the listing`);
+  }, 60_000);
+
+  test("edit_template_file and delete_template_file change a project branch", async () => {
+    const branch = "mcp/bearbeiten";
+    await callJson("create_project_branch", { branch });
+    const path = "templates/rechnung/main.typ";
+    const original = (await call("read_repo_file", { branch, path })).content[0]!.text!;
+    const line = original.split("\n").find((text) => text.trim() && original.split(text).length === 2)!;
+
+    expect(await callJson("edit_template_file", { branch, path, old_text: line, new_text: "// geändert" })).toEqual({
+      branch,
+      path,
+    });
+    const edited = (await call("read_repo_file", { branch, path })).content[0]!.text!;
+    expect(edited).toBe(original.replace(line, "// geändert"));
+
+    expect(await callError("edit_template_file", { branch, path, old_text: "gibt-es-nicht", new_text: "" })).toContain(
+      "old_text matches 0 times",
+    );
+    expect(await callError("edit_template_file", { branch, path, old_text: "\n", new_text: "" })).toContain(
+      "read_repo_file",
+    );
+    const schemaPath = "templates/rechnung/schema.json";
+    const schema = (await call("read_repo_file", { branch, path: schemaPath })).content[0]!.text!;
+    expect(
+      await callError("edit_template_file", { branch, path: schemaPath, old_text: schema, new_text: "{" }),
+    ).toContain("Invalid JSON");
+    expect((await call("read_repo_file", { branch, path: schemaPath })).content[0]!.text).toBe(schema);
+    expect((await call("read_repo_file", { branch, path })).content[0]!.text).toBe(edited);
+
+    expect(await callJson("delete_template_file", { branch, path: "templates/rechnung/example.json" })).toEqual({
+      branch,
+      path: "templates/rechnung/example.json",
+    });
+    expect((await callJson("diff_project_branch", { branch })).status).toContain("D  templates/rechnung/example.json");
+    expect((await callJson("list_repo_files", { branch, path: "templates/rechnung" })).files).not.toContain(
+      "templates/rechnung/example.json",
+    );
+    expect(await callError("delete_template_file", { branch, path: "templates/rechnung/example.json" })).toBe(
+      "Not found: templates/rechnung/example.json, see list_repo_files for existing files",
+    );
+    expect(await callError("delete_template_file", { branch, path: "../remote.git/config" })).toContain("Invalid path");
+    expect(await callError("list_repo_files", { branch }, bob)).toContain("Unknown project branch");
+  }, 60_000);
 
   test("list_templates returns the catalog with commit and Typst version", async () => {
     expect(await callJson("list_templates", {})).toMatchObject({
@@ -139,14 +233,42 @@ describe("MCP tools", () => {
     });
   });
 
-  test("get_template returns schema, source and example", async () => {
-    const template = await callJson("get_template", { templateId: "rechnung" });
+  test("get_template returns schema, source and example as one text block per file", async () => {
+    const result = await call("get_template", { templateId: "rechnung" });
+    const files = ["schema.json", "main.typ", "example.json"].map((name) => `templates/rechnung/${name}`);
 
-    expect(template.schema).toMatchObject({ title: "Rechnung", type: "object" });
-    expect(template.main).toContain("sys.inputs");
-    expect(template.example).toMatchObject({ kunde: expect.any(Object) });
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toEqual(
+      await Promise.all(
+        files.map(async (path) => ({ type: "text", text: `${path}\n${await Bun.file(join(repo.dir, path)).text()}` })),
+      ),
+    );
     expect(await callError("get_template", { templateId: "gibt-es-nicht" })).toContain("Unknown template");
   });
+
+  test("get_template marks a missing example.json", async () => {
+    const branch = "mcp/ohne-beispiel";
+    await callJson("create_project_branch", { branch });
+    await callJson("delete_template_file", { branch, path: "templates/rechnung/example.json" });
+
+    const result = await call("get_template", { branch, templateId: "rechnung" });
+
+    expect(result.content.map(({ text }) => text!.split("\n")[0])).toEqual([
+      "templates/rechnung/schema.json",
+      "templates/rechnung/main.typ",
+      "templates/rechnung/example.json",
+    ]);
+    expect(result.content[2]!.text).toBe("templates/rechnung/example.json\n(file does not exist)");
+  }, 60_000);
+
+  test("create_project_branch resumes an existing working copy unchanged", async () => {
+    const branch = "mcp/fortsetzen";
+    const created = await callJson("create_project_branch", { branch });
+    await callJson("write_template_file", { branch, path: "templates/rechnung/notiz.md", content: "Offen\n" });
+
+    expect(await callJson("create_project_branch", { branch })).toEqual({ ...created, resumed: true });
+    expect((await callJson("diff_project_branch", { branch })).status).toBe("A  templates/rechnung/notiz.md\n");
+  }, 60_000);
 
   test("read_repo_file reads tracked text files only", async () => {
     expect((await call("read_repo_file", { path: "templates/rechnung/main.typ" })).content[0]!.text).toContain(
@@ -189,13 +311,63 @@ describe("MCP tools", () => {
     });
   });
 
-  test("preview_template compiles the example as PNG image blocks and checks PDF/A-3b", async () => {
+  test("preview_template compiles the example as page text and PNG blocks and checks PDF/A-3b", async () => {
     const result = await call("preview_template", { templateId: "rechnung", pdfStandardCheck: true });
 
     expect(result.isError).toBeFalsy();
+    expect(result.content.map(({ type }) => type)).toEqual(["text", "text", "image"]);
     expect(result.content[0]!.text).toContain("PDF/A-3b: ok");
-    expect(result.content[1]).toMatchObject({ type: "image", mimeType: "image/png" });
-    expect(Buffer.from(result.content[1]!.data!, "base64").subarray(0, 8)).toEqual(pngMagic);
+    expect(result.content[1]!.text).toStartWith("[page 1/1]\n");
+    expect(result.content[1]!.text).toContain("Gesamtbetrag");
+    expect(result.content[2]).toMatchObject({ type: "image", mimeType: "image/png" });
+    expect(Buffer.from(result.content[2]!.data!, "base64").subarray(0, 8)).toEqual(pngMagic);
+  }, 60_000);
+
+  test("preview_template returns text before the image of each page", async () => {
+    const branch = "mcp/seiten";
+    await callJson("create_project_branch", { branch });
+    await callJson("write_template_file", {
+      branch,
+      path: "templates/rechnung/main.typ",
+      content: "Erste Seite\n#pagebreak()\nZweite Seite\n",
+    });
+
+    const result = await call("preview_template", { branch, templateId: "rechnung" });
+
+    expect(result.content.map(({ type }) => type)).toEqual(["text", "text", "image", "text", "image"]);
+    expect(result.content[0]!.text).toBe("2 page(s)");
+    expect(result.content[1]!.text).toStartWith("[page 1/2]\n");
+    expect(result.content[1]!.text).toContain("Erste Seite");
+    expect(result.content[3]!.text).toStartWith("[page 2/2]\n");
+    expect(result.content[3]!.text).toContain("Zweite Seite");
+  }, 60_000);
+
+  test("preview_template reports compile errors with repository-relative paths", async () => {
+    const branch = "mcp/kaputt";
+    await callJson("create_project_branch", { branch });
+    await callJson("write_template_file", {
+      branch,
+      path: "templates/rechnung/main.typ",
+      content: "#text(gibt-es-nicht: 1)[x]\n",
+    });
+
+    const error = await callError("preview_template", { branch, templateId: "rechnung" });
+
+    expect(error).toContain("unexpected argument");
+    expect(error).toContain(" templates/rechnung/main.typ:1:");
+    expect(error).not.toContain(basename(workDir));
+    expect(error).not.toContain(alice.userId);
+
+    await callJson("write_template_file", {
+      branch,
+      path: "templates/rechnung/main.typ",
+      content: '#image("/fehlt.png")\n',
+    });
+    const missing = await callError("preview_template", { branch, templateId: "rechnung" });
+
+    expect(missing).toContain("file not found (searched at /fehlt.png)");
+    expect(missing).not.toContain(basename(workDir));
+    expect(missing).not.toContain(alice.userId);
   }, 60_000);
 
   test("preview_template rejects payloads larger than the 100 KiB CLI limit", async () => {
@@ -229,8 +401,8 @@ describe("MCP tools", () => {
       valid: false,
     });
     const preview = await call("preview_template", { branch, templateId: "notiz", payload: { titel: "Vorschau" } });
-    expect(preview.content[1]).toMatchObject({ type: "image", mimeType: "image/png" });
-    expect(Buffer.from(preview.content[1]!.data!, "base64").subarray(0, 8)).toEqual(pngMagic);
+    expect(preview.content[2]).toMatchObject({ type: "image", mimeType: "image/png" });
+    expect(Buffer.from(preview.content[2]!.data!, "base64").subarray(0, 8)).toEqual(pngMagic);
 
     await write("main.typ", '#panic(read("/.git/config"))\n');
     const leaked = await callError("preview_template", { branch, templateId: "notiz" });
