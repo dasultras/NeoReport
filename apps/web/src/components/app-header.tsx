@@ -1,6 +1,7 @@
 import { Link, useMatchRoute } from "@tanstack/react-router";
 import { ArrowLeft, ChevronDown, FilePlus, Files, LogOut, Settings2 } from "lucide-react";
 import { type ReactNode, use } from "react";
+import { BrandMark } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -18,18 +19,6 @@ import { appBase, authClient, me } from "@/lib/api";
 type User = NonNullable<Awaited<typeof me>>;
 
 const roleLabels = { admin: "Admin", member: "Mitglied", reader: "Leser" } satisfies Record<User["role"], string>;
-
-function Logo() {
-  return (
-    <svg viewBox="0 0 64 64" aria-hidden="true" className="size-7 text-ring">
-      <path
-        fill="currentColor"
-        fillRule="evenodd"
-        d="M14 2h21l23 23v29a8 8 0 0 1-8 8H14a8 8 0 0 1-8-8V10a8 8 0 0 1 8-8ZM42 2h14a2 2 0 0 1 2 2v14ZM19.3 15.5h14.4a1.3 1.3 0 0 1 1.3 1.3v2.9a1.3 1.3 0 0 1-1.3 1.3H19.3a1.3 1.3 0 0 1-1.3-1.3v-2.9a1.3 1.3 0 0 1 1.3-1.3ZM18 41.16l10.11-7.48 5.91 3.55 2.02-.04L46 30.67v-4.54l-11.04 7.23-5.98-3.59-2.11.1L18 36.44ZM18.9 46.4h26.2a.9.9 0 0 1 .9.9v1.8a.9.9 0 0 1-.9.9H18.9a.9.9 0 0 1-.9-.9v-1.8a.9.9 0 0 1 .9-.9Z"
-      />
-    </svg>
-  );
-}
 
 const focusRing =
   "outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid";
@@ -123,7 +112,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             aria-label="NeoReport, zur Startseite"
             className={`flex items-center gap-2.5 rounded-lg pointer-coarse:min-h-11 ${focusRing}`}
           >
-            <Logo />
+            <BrandMark />
             <span className="text-lg leading-none font-extrabold tracking-[-0.03em]">NeoReport</span>
           </Link>
           <nav
