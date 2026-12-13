@@ -55,6 +55,15 @@ export const actionErrors = {
     403: readOnly,
     404: "Diesen Serienbrief gibt es nicht mehr.",
   },
+  templateSync: {
+    title: "Vorlagen konnten nicht synchronisiert werden",
+    502: "Der Git-Host hat nicht geantwortet oder das Repository ist nicht lesbar. Versuch es gleich noch einmal.",
+  },
+  dvelopInstallation: {
+    title: "d.velop-Installationstest fehlgeschlagen",
+    404: "Das Repository gibt es nicht, oder d.velop ist nicht eingerichtet. Prüfe die Repository-ID.",
+    502: "d.velop hat nicht geantwortet. Prüfe deine d.velop-Sitzung und versuch es noch einmal.",
+  },
 } satisfies Record<string, ActionTexts>;
 
 // WHY: the API's English `error` strings and status codes never reach the UI

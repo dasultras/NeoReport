@@ -1,17 +1,18 @@
 import { Link, Outlet } from "@tanstack/react-router";
 import { Activity, History, KeyRound, Layers } from "lucide-react";
+import { page } from "@/components/route-fallbacks";
 import { buttonVariants } from "@/components/ui/button";
 
 const navLink = buttonVariants({
   variant: "ghost",
   className:
-    "h-11 justify-start gap-2.5 px-3 data-[status=active]:bg-secondary data-[status=active]:text-primary [&_svg]:size-4.5",
+    "h-11 justify-start gap-2.5 px-3 data-[status=active]:bg-primary data-[status=active]:text-primary-foreground dark:data-[status=active]:bg-primary [&_svg]:size-4.5",
 });
 
 export function VerwaltungLayout() {
   return (
-    <div className="mx-auto flex max-w-7xl flex-col gap-6 px-6 py-7 md:flex-row md:items-start">
-      <aside className="flex flex-col gap-1 rounded-xl bg-card p-3 ring-1 ring-foreground/10 md:w-60 md:shrink-0">
+    <main className={`${page} grid items-start gap-6 md:grid-cols-[15rem_minmax(0,1fr)]`}>
+      <aside className="flex flex-col gap-1 rounded-lg bg-card p-3 ring-1 ring-foreground/10">
         <nav aria-label="Verwaltung" className="flex flex-col gap-0.5">
           <Link to="/verwaltung/vorlagen" className={navLink}>
             <Layers aria-hidden="true" />
@@ -31,9 +32,9 @@ export function VerwaltungLayout() {
           </Link>
         </nav>
       </aside>
-      <div className="flex min-w-0 flex-1 flex-col gap-6">
+      <div className="flex min-w-0 flex-col gap-6">
         <Outlet />
       </div>
-    </div>
+    </main>
   );
 }

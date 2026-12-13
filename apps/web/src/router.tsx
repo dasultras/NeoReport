@@ -10,6 +10,7 @@ import type { RJSFSchema } from "@rjsf/utils";
 import { AppShell } from "@/components/app-header";
 import {
   DvelopPending,
+  ErrorState,
   FertigPending,
   FormularPending,
   NotFound,
@@ -17,6 +18,7 @@ import {
   SerienbriefBatchPending,
   SerienbriefPending,
   StartPending,
+  VerwaltungVorlagenPending,
 } from "@/components/route-fallbacks";
 import {
   adminBatchStatuses,
@@ -276,13 +278,17 @@ const verwaltungIndexRoute = createRoute({
 const verwaltungVorlagenRoute = createRoute({
   getParentRoute: () => verwaltungRoute,
   path: "vorlagen",
-  validateSearch: (search: Record<string, unknown>): { q?: string } => ({ q: text(search.q) }),
   loader: async () => {
-    const [response, dms] = await Promise.all([api.api.v1.admin.templates.$get(), api.api.v1.dms.status.$get()]);
-    if (!response.ok || !dms.ok) throw new Error("Der Vorlagenstand konnte nicht geladen werden.");
+    const [response, dms] = await Promise.all([
+      api.api.v1.admin.templates.$get().catch(() => undefined),
+      api.api.v1.dms.status.$get().catch(() => undefined),
+    ]);
+    if (!response?.ok || !dms?.ok) throw new Error("Der Vorlagenstand konnte nicht geladen werden.");
     return { repository: await response.json(), dms: await dms.json() };
   },
+  pendingComponent: VerwaltungVorlagenPending,
   component: lazyRouteComponent(() => import("@/routes/verwaltung/vorlagen"), "VerwaltungVorlagenPage"),
+  errorComponent: ErrorState,
 });
 
 const verwaltungAuftraegeRoute = createRoute({
@@ -306,6 +312,7 @@ const verwaltungAuftraegeRoute = createRoute({
     return { batches: await list.json(), batch: detail?.ok ? await detail.json() : undefined };
   },
   component: lazyRouteComponent(() => import("@/routes/verwaltung/auftraege"), "VerwaltungAuftraegePage"),
+  errorComponent: ErrorState,
 });
 
 const verwaltungProtokollRoute = createRoute({
@@ -338,6 +345,7 @@ const verwaltungProtokollRoute = createRoute({
     return { ...(await response.json()), filters };
   },
   component: lazyRouteComponent(() => import("@/routes/verwaltung/protokoll"), "VerwaltungProtokollPage"),
+  errorComponent: ErrorState,
 });
 
 const verwaltungZugaengeRoute = createRoute({
@@ -353,6 +361,7 @@ const verwaltungZugaengeRoute = createRoute({
     return { keys: await keys.json(), grants: await grants.json(), dms: await dms.json() };
   },
   component: lazyRouteComponent(() => import("@/routes/verwaltung/zugaenge"), "VerwaltungZugaengePage"),
+  errorComponent: ErrorState,
 });
 
 const routeTree = rootRoute.addChildren([

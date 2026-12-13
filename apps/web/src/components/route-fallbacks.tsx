@@ -1,6 +1,6 @@
 import { type ErrorComponentProps, Link, useRouter } from "@tanstack/react-router";
 import { CircleAlert, RotateCcw, Search } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -36,7 +36,19 @@ export function NotFound() {
   );
 }
 
-export function RouteError({ error }: ErrorComponentProps) {
+export function RouteError(props: ErrorComponentProps) {
+  return (
+    <main className={page}>
+      <ErrorState {...props}>
+        <Link to="/" className={buttonVariants({ variant: "outline" })}>
+          Zur Startseite
+        </Link>
+      </ErrorState>
+    </main>
+  );
+}
+
+export function ErrorState({ error, children }: ErrorComponentProps & { children?: ReactNode }) {
   const router = useRouter();
   useDocumentTitle("Das hat nicht geklappt");
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -47,30 +59,26 @@ export function RouteError({ error }: ErrorComponentProps) {
     error instanceof Error && error.name === "Error" ? error.message : "Die Seite konnte nicht geladen werden.";
 
   return (
-    <main className={page}>
-      <Empty>
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <CircleAlert />
-          </EmptyMedia>
-          <EmptyTitle>
-            <h1 ref={headingRef} tabIndex={-1} className="outline-none">
-              Das hat nicht geklappt
-            </h1>
-          </EmptyTitle>
-          <EmptyDescription>{message} Prüfe deine Verbindung und versuch es noch einmal.</EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent className="flex-row justify-center gap-2">
-          <Button onClick={() => void router.invalidate()}>
-            <RotateCcw data-icon="inline-start" />
-            Erneut versuchen
-          </Button>
-          <Link to="/" className={buttonVariants({ variant: "outline" })}>
-            Zur Startseite
-          </Link>
-        </EmptyContent>
-      </Empty>
-    </main>
+    <Empty>
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <CircleAlert />
+        </EmptyMedia>
+        <EmptyTitle>
+          <h1 ref={headingRef} tabIndex={-1} className="outline-none">
+            Das hat nicht geklappt
+          </h1>
+        </EmptyTitle>
+        <EmptyDescription>{message} Prüfe deine Verbindung und versuch es noch einmal.</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent className="flex-row justify-center gap-2">
+        <Button onClick={() => void router.invalidate()}>
+          <RotateCcw data-icon="inline-start" />
+          Erneut versuchen
+        </Button>
+        {children}
+      </EmptyContent>
+    </Empty>
   );
 }
 
@@ -192,5 +200,18 @@ export function SerienbriefBatchPending() {
       <Skeleton className="h-30 rounded-lg" />
       <Skeleton className="h-75 rounded-lg" />
     </main>
+  );
+}
+
+export function VerwaltungVorlagenPending() {
+  return (
+    <div aria-busy="true" className="flex flex-col gap-6">
+      <p role="status" className="sr-only">
+        Vorlagenstand wird geladen…
+      </p>
+      <Skeleton className="h-8.5 w-80 max-w-full" />
+      <Skeleton className="h-35 rounded-lg" />
+      <Skeleton className="h-65 rounded-lg" />
+    </div>
   );
 }
