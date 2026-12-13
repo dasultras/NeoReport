@@ -180,3 +180,17 @@ export function SerienbriefPending() {
     </main>
   );
 }
+
+export function SerienbriefBatchPending() {
+  return (
+    <main aria-busy="true" className={`${page} flex flex-col gap-6`}>
+      <p role="status" className="sr-only">
+        Serienbrief wird geladen…
+      </p>
+      <Skeleton className="h-7 w-35" />
+      <Skeleton className="h-8.5 w-90 max-w-full" />
+      <Skeleton className="h-30 rounded-lg" />
+      <Skeleton className="h-75 rounded-lg" />
+    </main>
+  );
+}

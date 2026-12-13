@@ -1,7 +1,7 @@
 import { isRecord } from "@neoreport/shared/migrate";
 import { createColumnHelper } from "@tanstack/react-table";
 import { Link, useLoaderData, useNavigate, useRouter } from "@tanstack/react-router";
-import { ChevronLeft, CircleAlert, ClipboardPaste, Download, FileUp, RotateCcw, Send } from "lucide-react";
+import { ChevronLeft, CircleAlert, ClipboardPaste, Download, FileText, FileUp, RotateCcw, Send } from "lucide-react";
 import { type FormEvent, use, useEffect, useMemo, useRef, useState } from "react";
 import { DataTable, type DataTableFeatures } from "@/components/data-table";
 import { page } from "@/components/route-fallbacks";
@@ -9,6 +9,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import {
   Field,
   FieldContent,
@@ -27,7 +28,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { api, appBase, me } from "@/lib/api";
-import { batchStatus, batchStatuses, itemStatus } from "@/lib/batch-status";
+import { batchStatus, batchStatuses, itemStatus, itemStatuses } from "@/lib/batch-status";
 import { adminBatchStatuses } from "@/lib/admin-filters";
 import { useDocumentTitle } from "@/lib/document-title";
 import { actionErrors, errorToast } from "@/lib/error-texts";
@@ -60,15 +61,21 @@ function BatchStatusBadge({ batch }: { batch: Pick<Batch, "pending" | "failed" |
   return <Badge variant={variant}>{label}</Badge>;
 }
 
-function BatchProgress({ batch, label }: { batch: Batch; label: string }) {
+function BatchProgress({ batch }: { batch: Batch }) {
   const done = batch.total - batch.pending;
+  const count = `${formatNumber(done)} von ${formatNumber(batch.total)}`;
+  const failed = batch.failed > 0 ? `${formatNumber(batch.failed)} fehlgeschlagen` : undefined;
   return (
-    <Progress value={done} max={batch.total} aria-label={label} className="min-w-36 gap-1">
+    <Progress
+      value={done}
+      max={batch.total}
+      aria-label="Fortschritt"
+      getAriaValueText={() => (failed ? `${count}, ${failed}` : count)}
+      className="min-w-36 gap-1"
+    >
       <span className="font-mono text-xs">
-        {formatNumber(done)} von {formatNumber(batch.total)}
-        {batch.failed > 0 ? (
-          <span className="text-destructive"> · {formatNumber(batch.failed)} fehlgeschlagen</span>
-        ) : null}
+        {count}
+        {failed ? <span className="text-destructive"> · {failed}</span> : null}
       </span>
     </Progress>
   );
@@ -112,7 +119,7 @@ const batchColumns = helper.columns([
   helper.accessor((batch) => (batch.total - batch.pending) / batch.total, {
     id: "fortschritt",
     header: "Fortschritt",
-    cell: ({ row }) => <BatchProgress batch={row.original} label={`Fortschritt ${row.original.batchId}`} />,
+    cell: ({ row }) => <BatchProgress batch={row.original} />,
   }),
   helper.accessor((batch) => adminBatchStatuses.indexOf(batchStatus(batch)), {
     id: "status",
@@ -413,11 +420,12 @@ function itemColumns(batchId: string, target: Target) {
   return itemHelper.columns([
     itemHelper.accessor("fileName", {
       header: "Datei",
-      cell: ({ getValue }) => <span className="font-mono">{getValue()}</span>,
+      cell: ({ getValue }) => <span className="font-mono break-all">{getValue()}</span>,
     }),
-    itemHelper.accessor((item) => itemStatus(item).label, {
+    itemHelper.accessor((item) => Object.values(itemStatuses).indexOf(itemStatus(item)), {
       id: "status",
       header: "Status",
+      sortDescFirst: false,
       cell: ({ row }) => {
         const { label, variant } = itemStatus(row.original);
         return <Badge variant={variant}>{label}</Badge>;
@@ -438,8 +446,8 @@ function itemColumns(batchId: string, target: Target) {
         if (item.status !== "succeeded") return <span className="text-muted-foreground">–</span>;
         if (target === "create") {
           return (
-            <span>
-              DMS-Objekt <span className="font-mono">{item.dmsObjectId}</span>
+            <span className="text-sm">
+              Im DMS · <span className="font-mono">{item.dmsObjectId}</span>
             </span>
           );
         }
@@ -459,11 +467,20 @@ function itemColumns(batchId: string, target: Target) {
   ]);
 }
 
+const itemSortOptions = [
+  { label: "Datei, A–Z", id: "fileName", desc: false },
+  { label: "Datei, Z–A", id: "fileName", desc: true },
+  { label: "Status", id: "status", desc: false },
+];
+
 export function SerienbriefBatchPage() {
   const batch = useLoaderData({ from: "/app/serienbrief/$batchId" });
   const canWrite = use(me)?.role !== "reader";
   const router = useRouter();
   const [retrying, setRetrying] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useDocumentTitle(batch ? `Serienbrief ${batch.title}` : "Serienbrief nicht gefunden");
+  useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
   const batchId = batch?.batchId;
   const target = batch?.target;
   const columns = useMemo(() => (batchId && target ? itemColumns(batchId, target) : undefined), [batchId, target]);
@@ -476,12 +493,26 @@ export function SerienbriefBatchPage() {
 
   if (!batch || !columns) {
     return (
-      <main className="mx-auto flex max-w-7xl flex-col gap-4 px-6 py-6">
-        <h1 className="text-3xl font-bold tracking-tight">Serienbrief nicht gefunden</h1>
-        <Link to="/serienbrief" className={buttonVariants({ variant: "outline", className: "w-fit" })}>
-          <ChevronLeft data-icon="inline-start" />
-          Zu den Serienbriefen
-        </Link>
+      <main className={page}>
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <FileText />
+            </EmptyMedia>
+            <EmptyTitle>
+              <h1 ref={headingRef} tabIndex={-1} className="outline-none">
+                Serienbrief nicht gefunden
+              </h1>
+            </EmptyTitle>
+            <EmptyDescription>Diesen Serienbrief gibt es nicht, oder er gehört einem anderen Konto.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Link to="/serienbrief" activeOptions={{ exact: true }} className={buttonVariants({ variant: "outline" })}>
+              <ChevronLeft data-icon="inline-start" />
+              Zu den Serienbriefen
+            </Link>
+          </EmptyContent>
+        </Empty>
       </main>
     );
   }
@@ -504,6 +535,8 @@ export function SerienbriefBatchPage() {
         description: retried > 0 ? `${formatNumber(retried)} Empfänger sind wieder in der Warteschlange.` : undefined,
       });
       await router.invalidate();
+      // WHY: the retry button disappears once nothing has failed
+      if (retried > 0) headingRef.current?.focus();
     } catch {
       toast.add(errorToast("batchRetry"));
     } finally {
@@ -519,29 +552,32 @@ export function SerienbriefBatchPage() {
   ];
 
   return (
-    <main className="mx-auto flex max-w-7xl flex-col gap-6 px-6 py-6">
-      <header className="flex flex-col gap-3">
-        <Link
-          to="/serienbrief"
-          className={buttonVariants({ variant: "ghost", size: "sm", className: "-ml-2.5 w-fit" })}
-        >
-          <ChevronLeft data-icon="inline-start" />
-          Alle Serienbriefe
-        </Link>
+    <main className={`${page} flex flex-col gap-6`}>
+      <Link
+        to="/serienbrief"
+        activeOptions={{ exact: true }}
+        className={buttonVariants({ variant: "ghost", size: "sm", className: "-ml-2 w-fit" })}
+      >
+        <ChevronLeft data-icon="inline-start" />
+        Alle Serienbriefe
+      </Link>
+      <header className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-3xl font-bold tracking-tight">
-            Serienbrief <span className="font-mono text-2xl">{batch.templateId}</span>
+          <h1 ref={headingRef} tabIndex={-1} className="text-3xl font-bold tracking-[-0.03em] outline-none">
+            Serienbrief {batch.title}
           </h1>
           <BatchStatusBadge batch={batch} />
         </div>
         <p className="text-muted-foreground">
           {formatNumber(batch.total)} Empfänger, {targetLabels[batch.target]}, gestartet{" "}
-          <time dateTime={batch.createdAt}>{formatRelative(batch.createdAt)}</time>.
+          <time dateTime={batch.createdAt} title={formatDateTime(batch.createdAt)}>
+            {formatRelative(batch.createdAt)}
+          </time>
         </p>
       </header>
       <Card>
         <CardContent className="flex flex-col gap-4">
-          <BatchProgress batch={batch} label="Fortschritt" />
+          <BatchProgress batch={batch} />
           <dl aria-live="polite" className="flex flex-wrap gap-x-8 gap-y-2">
             {counts.map(({ label, value }) => (
               <div key={label} className="flex items-baseline gap-2">
@@ -551,7 +587,13 @@ export function SerienbriefBatchPage() {
             ))}
           </dl>
           {canWrite && batch.failed > 0 ? (
-            <Button size="lg" className="w-fit" disabled={retrying} onClick={() => void retry()}>
+            <Button
+              size="lg"
+              className="w-fit"
+              disabled={retrying}
+              focusableWhenDisabled={retrying}
+              onClick={() => void retry()}
+            >
               {retrying ? <Spinner data-icon="inline-start" /> : <RotateCcw data-icon="inline-start" />}
               {retrying ? "Wird gestartet…" : "Fehlgeschlagene wiederholen"}
             </Button>
@@ -565,9 +607,16 @@ export function SerienbriefBatchPage() {
             columns={columns}
             data={batch.items}
             getRowId={(item) => item.id}
-            pageSize={25}
             unit={["Empfänger", "Empfängern"]}
             emptyText="Keine Empfänger."
+            search={{
+              placeholder: "Datei suchen",
+              emptyText: "Keine Datei passt zur Suche.",
+              text: (item) => item.fileName,
+            }}
+            initialSorting={itemSortOptions[0]}
+            sortOptions={itemSortOptions}
+            stacked
           />
         </CardContent>
       </Card>

@@ -63,6 +63,57 @@ async function routeBatchList(page: Page) {
   );
 }
 
+const detailId = "3f2a9c1e-0000-4000-8000-000000000001";
+const longFileName = "rechnung-4-hofmann-bau-gmbh-niederlassung-beispielstadt-sued-re-2026-0004.pdf";
+
+function detailFixture(state: "running" | "failed" | "retried", fileName4 = "rechnung-4.pdf") {
+  const items = Array.from({ length: 40 }, (_, index) => {
+    const n = index + 1;
+    const item = {
+      id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+      fileName: n === 4 ? fileName4 : `rechnung-${n}.pdf`,
+      status: "succeeded",
+      error: null as string | null,
+      dms: null,
+      dmsObjectId: null,
+      dmsVersionId: null,
+      pdfAvailable: n !== 3,
+      createdAt: ago(2),
+      updatedAt: ago(1),
+    };
+    const broken = { ...item, error: "Typst-Kompilierung fehlgeschlagen.", pdfAvailable: false };
+    if (state === "running" && n === 2) return { ...broken, status: "pending" };
+    if (state === "running" && (n === 9 || n === 10 || n > 15))
+      return { ...item, status: "pending", pdfAvailable: false };
+    if (n === 2 || n === 6) return { ...broken, status: state === "retried" ? "pending" : "failed" };
+    return item;
+  }).toReversed();
+  const count = (status: string) => items.filter((item) => item.status === status).length;
+  return {
+    batchId: detailId,
+    templateId: "rechnung",
+    target: "download",
+    dms: null,
+    total: items.length,
+    pending: count("pending"),
+    succeeded: count("succeeded"),
+    failed: count("failed"),
+    cancelled: 0,
+    createdAt: ago(2),
+    updatedAt: ago(1),
+    items,
+  };
+}
+
+async function routeBatchDetail(page: Page, fixture: () => ReturnType<typeof detailFixture>) {
+  let requests = 0;
+  await page.route(`**/api/v1/batches/${detailId}`, (route) => {
+    requests += 1;
+    return route.fulfill({ json: fixture() });
+  });
+  return () => requests;
+}
+
 async function waitUntilSettled(request: APIRequestContext, batchId: string) {
   await expect
     .poll(async () => (await (await request.get(`/api/v1/batches/${batchId}`)).json()).pending, { timeout: 60_000 })
@@ -98,6 +149,8 @@ test("renders a serial letter as PDF files and restores each recipient from its 
   const batchId = page.url().split("/").at(-1) ?? "";
 
   const table = page.getByRole("table", { name: "Empfänger" });
+  await expect(page.getByRole("heading", { level: 1, name: "Serienbrief Rechnung" })).toBeVisible();
+  await expect(page).toHaveTitle("Serienbrief Rechnung · NeoReport");
   await expect(table.getByText("Fertig")).toHaveCount(2, { timeout: 60_000 });
   await expect(page.getByText("2 von 2")).toBeVisible();
   await expect(page.getByRole("button", { name: "Fehlgeschlagene wiederholen" })).toBeHidden();
@@ -168,6 +221,87 @@ test("sorts and searches the batch list", async ({ page }) => {
   await page.getByRole("button", { name: "Beispieldaten einfügen" }).click();
   await expect(page.getByLabel("Empfänger als JSON-Array")).toHaveValue(/"RE-2026-0042"/);
   await capturePrMedia(page, "serienbrief-desktop");
+});
+
+test("shows a batch under its template title and sorts and searches its recipients", async ({ page }) => {
+  await signIn(page);
+  await routeBatchDetail(page, () => detailFixture("running"));
+  await page.goto(`/serienbrief/${detailId}`);
+
+  await expect(page.getByRole("heading", { level: 1, name: "Serienbrief Rechnung" })).toBeFocused();
+  await expect(page).toHaveTitle("Serienbrief Rechnung · NeoReport");
+  await expect(page.getByRole("link", { name: "Alle Serienbriefe" })).not.toHaveAttribute("aria-current");
+  await expect(page.getByRole("progressbar", { name: "Fortschritt" })).toHaveAttribute(
+    "aria-valuetext",
+    "12 von 40, 1 fehlgeschlagen",
+  );
+
+  const table = page.getByRole("table", { name: "Empfänger" });
+  const rows = table.locator("tbody tr");
+  await expect(table.getByRole("columnheader", { name: "Datei" })).toHaveAttribute("aria-sort", "ascending");
+  await expect(rows).toHaveCount(10);
+  await expect(rows.nth(0)).toContainText("rechnung-1.pdf");
+  await expect(rows.nth(9)).toContainText("rechnung-10.pdf");
+  await expect(page.getByText("1–10 von 40 Empfängern")).toBeVisible();
+  await expect(table.getByRole("row", { name: /rechnung-2\.pdf/ })).toContainText(
+    "Wird wiederholtTypst-Kompilierung fehlgeschlagen.",
+  );
+  await expect(page.getByLabel("Sortierung")).toBeHidden();
+  await capturePrMedia(page, "serienbrief-detail-desktop");
+
+  await table.getByRole("button", { name: "Status" }).click();
+  await expect(table.getByRole("columnheader", { name: "Status" })).toHaveAttribute("aria-sort", "ascending");
+  await expect(rows.nth(0)).toContainText("Ausstehend");
+  await table.getByRole("button", { name: "Status" }).click();
+  await expect(rows.nth(0)).toContainText("rechnung-6.pdfFehlgeschlagen");
+  await expect(rows.nth(1)).toContainText("Fertig");
+
+  const search = page.getByRole("searchbox", { name: "Empfänger durchsuchen" });
+  await search.fill("rechnung-6.");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("rechnung-6.pdf");
+  await search.fill("gibt es nicht");
+  await expect(table.getByText("Keine Datei passt zur Suche.")).toBeVisible();
+});
+
+test("refreshes a running batch without showing the loading skeleton or leaving the page", async ({ page }) => {
+  await signIn(page);
+  const requests = await routeBatchDetail(page, () => detailFixture("running"));
+  await page.goto(`/serienbrief/${detailId}`);
+  const next = page.getByRole("button", { name: "Weiter" });
+  await next.click();
+  await expect(page.getByText("11–20 von 40 Empfängern")).toBeVisible();
+
+  await page.evaluate(`new MutationObserver(() => {
+    if (document.querySelector("[data-slot=skeleton], main[aria-busy=true]")) document.body.dataset.flicker = "true";
+  }).observe(document.body, { childList: true, subtree: true, attributes: true })`);
+  const seen = requests();
+  await expect.poll(requests, { timeout: 10_000 }).toBeGreaterThanOrEqual(seen + 3);
+  await expect(page.getByText("11–20 von 40 Empfängern")).toBeVisible();
+  await expect(next).toBeFocused();
+  await expect(page.locator("body")).not.toHaveAttribute("data-flicker");
+});
+
+test("keeps focus while retrying and moves it to the heading afterwards", async ({ page }) => {
+  await signIn(page);
+  let retried = false;
+  await routeBatchDetail(page, () => detailFixture(retried ? "retried" : "failed"));
+  const held = Promise.withResolvers<void>();
+  await page.route(`**/api/v1/batches/${detailId}/retry`, async (route) => {
+    await held.promise;
+    retried = true;
+    await route.fulfill({ status: 202, json: { batchId: detailId, retried: 2 } });
+  });
+  await page.goto(`/serienbrief/${detailId}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Serienbrief Rechnung" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Fehlgeschlagene wiederholen" }).click();
+  await expect(page.getByRole("button", { name: "Wird gestartet…" })).toBeFocused();
+  held.resolve();
+  await expect(page.getByText("Fehlgeschlagene werden wiederholt")).toBeVisible();
+  await expect(page.getByText("2 Empfänger sind wieder in der Warteschlange.")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Serienbrief Rechnung" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Fehlgeschlagene wiederholen" })).toBeHidden();
 });
 
 test("disables the whole form for readers", async ({ page }) => {
@@ -247,6 +381,27 @@ test.describe("mobile", () => {
     await page.touchscreen.tap(status.x + status.width / 2, status.y + status.height / 2);
     await expect(page).toHaveURL(/\/serienbrief\/5c90e4f2-0000-4000-8000-000000000003$/);
   });
+
+  test("stacks the recipients without horizontal overflow", async ({ page }) => {
+    await signIn(page);
+    await routeBatchDetail(page, () => detailFixture("running", longFileName));
+    await page.goto(`/serienbrief/${detailId}`);
+
+    const table = page.getByRole("table", { name: "Empfänger" });
+    const rows = table.locator("tbody tr");
+    await expect(table.getByRole("columnheader", { name: "Datei" })).toBeHidden();
+    const sort = page.getByLabel("Sortierung");
+    await expect(sort.locator("option")).toHaveText(["Datei, A–Z", "Datei, Z–A", "Status"]);
+    await expect(rows.nth(3)).toContainText(longFileName);
+    expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
+    expect(await table.evaluate((element) => element.parentElement?.scrollWidth)).toBe(
+      await table.evaluate((element) => element.parentElement?.clientWidth),
+    );
+    await capturePrMedia(page, "serienbrief-detail-mobile");
+
+    await sort.selectOption({ label: "Datei, Z–A" });
+    await expect(rows.first()).toContainText("rechnung-40.pdf");
+  });
 });
 
 test("stores a serial letter in Paperless-ngx with one document per recipient", async ({ page }) => {
@@ -296,7 +451,7 @@ test("stores a serial letter in Paperless-ngx with one document per recipient", 
   expect(singleRetry.status()).toBe(404);
 
   await page.goto(`/serienbrief/${batchId}`);
-  await expect(page.getByRole("table", { name: "Empfänger" }).getByText(`DMS-Objekt`)).toHaveCount(2);
+  await expect(page.getByRole("table", { name: "Empfänger" }).getByText("Im DMS")).toHaveCount(2);
 });
 
 test("hides other users' batches", async ({ page }) => {
@@ -325,7 +480,10 @@ test("hides other users' batches", async ({ page }) => {
     expect(status).toBe("failed");
 
     await page.goto(`/serienbrief/${otherBatchId}`);
-    await expect(page.getByRole("heading", { level: 1, name: "Serienbrief nicht gefunden" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Serienbrief nicht gefunden" })).toBeFocused();
+    await expect(page).toHaveTitle("Serienbrief nicht gefunden · NeoReport");
+    await expect(page.getByText("Diesen Serienbrief gibt es nicht, oder er gehört einem anderen Konto.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Zu den Serienbriefen" })).not.toHaveAttribute("aria-current");
   } finally {
     await db.$client.query('DELETE FROM "render" WHERE id = $1', [otherRenderId]);
     await db.$client.query('DELETE FROM "user" WHERE id = $1', [otherUserId]);

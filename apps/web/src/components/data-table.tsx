@@ -67,16 +67,23 @@ export function DataTable<TData extends RowData>({
   const needle = query.trim().toLocaleLowerCase("de");
   const visible =
     search && needle ? data.filter((row) => search.text(row).toLocaleLowerCase("de").includes(needle)) : data;
+  const [pagination, setPagination] = useState({ pageIndex: 0, pageSize });
+  const lastPage = Math.max(0, Math.ceil(visible.length / pageSize) - 1);
+  if (pagination.pageIndex > lastPage) setPagination({ ...pagination, pageIndex: lastPage });
   const table = useTable({
     features: dataTableFeatures,
     columns,
     data: visible,
     getRowId,
     enableSortingRemoval: false,
-    initialState: { pagination: { pageIndex: 0, pageSize }, sorting: initialSorting ? [initialSorting] : [] },
+    // WHY: polling replaces `data`, which must not throw the reader back to page 1
+    autoResetPageIndex: false,
+    state: { pagination },
+    onPaginationChange: setPagination,
+    initialState: { sorting: initialSorting ? [initialSorting] : [] },
   });
   const rows = table.getRowModel().rows;
-  const { pageIndex } = table.state.pagination;
+  const { pageIndex } = pagination;
   const [sorting] = table.state.sorting;
   const total = visible.length;
   const first = pageIndex * pageSize + 1;
@@ -87,7 +94,7 @@ export function DataTable<TData extends RowData>({
       {search || sortOptions ? (
         <div className="mb-4 flex flex-wrap items-center gap-2">
           {search ? (
-            <InputGroup>
+            <InputGroup className="grow basis-40">
               <InputGroupAddon>
                 <Search />
               </InputGroupAddon>
@@ -96,7 +103,10 @@ export function DataTable<TData extends RowData>({
                 aria-label={`${label} durchsuchen`}
                 placeholder={search.placeholder}
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  table.setPageIndex(0);
+                }}
               />
             </InputGroup>
           ) : null}
@@ -107,7 +117,9 @@ export function DataTable<TData extends RowData>({
               value={sortOptions.findIndex((option) => option.id === sorting?.id && option.desc === sorting.desc)}
               onChange={(event) => {
                 const option = sortOptions[Number(event.target.value)];
-                if (option) table.setSorting([{ id: option.id, desc: option.desc }]);
+                if (!option) return;
+                table.setSorting([{ id: option.id, desc: option.desc }]);
+                table.setPageIndex(0);
               }}
             >
               {sortOptions.map((option, index) => (
@@ -136,7 +148,10 @@ export function DataTable<TData extends RowData>({
                       <Button
                         variant="ghost"
                         className="-mx-1 -my-0.5 h-auto gap-1 rounded-sm border-0 px-1 py-0.5 text-[11px] leading-[1.3] font-semibold"
-                        onClick={header.column.getToggleSortingHandler()}
+                        onClick={(event) => {
+                          header.column.getToggleSortingHandler()?.(event);
+                          table.setPageIndex(0);
+                        }}
                       >
                         <table.FlexRender header={header} />
                         <SortIcon data-icon="inline-end" className="size-3" />

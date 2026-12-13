@@ -14,6 +14,7 @@ import {
   FormularPending,
   NotFound,
   RouteError,
+  SerienbriefBatchPending,
   SerienbriefPending,
   StartPending,
 } from "@/components/route-fallbacks";
@@ -241,11 +242,17 @@ const serienbriefBatchRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "serienbrief/$batchId",
   loader: async ({ params: { batchId } }) => {
-    const response = await api.api.v1.batches[":batchId"].$get({ param: { batchId } });
-    if (response.ok) return response.json();
-    if (response.status < 500) return undefined;
-    throw new Error("Der Serienbrief konnte nicht geladen werden.");
+    const [batch, templates] = await Promise.all([
+      api.api.v1.batches[":batchId"].$get({ param: { batchId } }).catch(() => undefined),
+      api.api.v1.templates.$get().catch(() => undefined),
+    ]);
+    if (batch && !batch.ok && batch.status < 500) return undefined;
+    if (!batch?.ok || !templates?.ok) throw new Error("Der Serienbrief konnte nicht geladen werden.");
+    const detail = await batch.json();
+    const title = (await templates.json()).find((entry) => entry.id === detail.templateId)?.title;
+    return { ...detail, title: title ?? detail.templateId };
   },
+  pendingComponent: SerienbriefBatchPending,
   component: lazyRouteComponent(() => import("@/routes/serienbrief"), "SerienbriefBatchPage"),
 });
 

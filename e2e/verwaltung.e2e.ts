@@ -85,6 +85,32 @@ test("manages a writer's real batch without exposing recipient documents", async
   await capturePrMedia(page, "verwaltung-auftraege");
 });
 
+test("keeps status filter matches visible after paging to the end of the batch list", async ({ context, page }) => {
+  const batches = Array.from({ length: 23 }, (_, index) => ({
+    batchId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    templateId: index < 2 ? "brief" : "rechnung",
+    target: "download",
+    total: 2,
+    pending: 0,
+    succeeded: index < 2 ? 1 : 2,
+    failed: index < 2 ? 1 : 0,
+    cancelled: 0,
+    createdAt: new Date(Date.now() - index * 60_000).toISOString(),
+  }));
+  await page.route(adminApi + "/batches", (route) => route.fulfill({ json: batches }));
+  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await page.goto(adminBase + "/verwaltung/auftraege");
+  const next = page.getByRole("button", { name: "Weiter" });
+  await next.click();
+  await next.click();
+  await expect(page.getByText("21–23 von 23 Einträgen")).toBeVisible();
+
+  await page.getByLabel("Nach Status filtern").selectOption("fehlgeschlagen");
+  const rows = page.getByRole("table", { name: "Aufträge" }).locator("tbody tr");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("Fehlgeschlagen");
+});
+
 test("shows persisted events and exports the active audit filters", async ({ context, page }) => {
   await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
   const sync = await page.request.post(adminApi + "/templates/sync");
