@@ -164,14 +164,15 @@ async function compile(
       "-",
       output,
     ],
-    { stdin: new TextEncoder().encode(envelope), stdout: "pipe", stderr: "pipe", timeout: 30_000 },
+    { cwd: repo.dir, stdin: new TextEncoder().encode(envelope), stdout: "pipe", stderr: "pipe", timeout: 30_000 },
   );
   const [stdout, errors, exitCode] = await Promise.all([
     new Response(typst.stdout).arrayBuffer(),
     new Response(typst.stderr).text(),
     typst.exited,
   ]);
-  if (exitCode !== 0) throw new Error(`typst compile failed for ${template.id}: ${errors}`);
+  // WHY: diagnostics reach MCP clients, so server paths and user ids must not appear; Typst prints them relative to cwd or absolute under --root
+  if (exitCode !== 0) throw new Error(`typst compile failed for ${template.id}: ${errors.replaceAll(repo.dir, "")}`);
   return stdout;
 }
 
@@ -179,14 +180,41 @@ export function render(repo: TemplateRepo, template: Template, payload: unknown)
   return compile(repo, template, payload, ["--pdf-standard", "a-3b"], "-");
 }
 
-export async function preview(repo: TemplateRepo, template: Template, payload: unknown): Promise<string[]> {
+async function pdfText(pdf: ArrayBuffer): Promise<string[]> {
+  const pdftotext = Bun.spawn(["pdftotext", "-layout", "-", "-"], {
+    stdin: new Uint8Array(pdf),
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 30_000,
+  });
+  const [text, errors, exitCode] = await Promise.all([
+    new Response(pdftotext.stdout).text(),
+    new Response(pdftotext.stderr).text(),
+    pdftotext.exited,
+  ]);
+  if (exitCode !== 0) throw new Error(`pdftotext failed: ${errors}`);
+  return text.split("\f").slice(0, -1);
+}
+
+export async function preview(
+  repo: TemplateRepo,
+  template: Template,
+  payload: unknown,
+  pdfStandard: boolean,
+): Promise<{ text: string; png: string }[]> {
   const dir = await mkdtemp(join(tmpdir(), "neoreport-preview-"));
   try {
-    // WHY: Typst writes multi-page PNG only to files, one per page
-    await compile(repo, template, payload, ["--format", "png", "--ppi", "96"], join(dir, "{0p}.png"));
+    const [texts] = await Promise.all([
+      compile(repo, template, payload, pdfStandard ? ["--pdf-standard", "a-3b"] : [], "-").then(pdfText),
+      // WHY: Typst writes multi-page PNG only to files, one per page
+      compile(repo, template, payload, ["--format", "png", "--ppi", "96"], join(dir, "{0p}.png")),
+    ]);
     const pages = (await readdir(dir)).toSorted();
     return await Promise.all(
-      pages.map(async (page) => Buffer.from(await Bun.file(join(dir, page)).arrayBuffer()).toString("base64")),
+      pages.map(async (page, index) => ({
+        text: texts[index] ?? "",
+        png: Buffer.from(await Bun.file(join(dir, page)).arrayBuffer()).toString("base64"),
+      })),
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
