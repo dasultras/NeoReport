@@ -3,7 +3,7 @@ import { ArrowLeft, Check, CircleAlert, Download, ExternalLink, FileText, Link2O
 import { type RefObject, use, useEffect, useRef, useState } from "react";
 import { alertAction } from "@/components/dvelop-banner";
 import { EnvelopeCard } from "@/components/envelope-card";
-import { page } from "@/components/route-fallbacks";
+import { page, resultGrid } from "@/components/route-fallbacks";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -123,7 +123,7 @@ export function FertigPage() {
   }
 
   return (
-    <main className={`${page} grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]`}>
+    <main className={`${page} ${resultGrid}`}>
       <div className="flex flex-col gap-6">
         <header className="flex items-center gap-4">
           <span

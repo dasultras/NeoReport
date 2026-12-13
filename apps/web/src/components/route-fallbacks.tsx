@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useDocumentTitle } from "@/lib/document-title";
 
 export const page = "mx-auto max-w-7xl px-4 pt-6 pb-8 md:px-6 md:pt-8 md:pb-12";
+export const resultGrid = "grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]";
 
 export function NotFound() {
   useDocumentTitle("Seite nicht gefunden");
@@ -128,7 +129,7 @@ export function FormularPending() {
 
 export function FertigPending() {
   return (
-    <main aria-busy="true" className={`${page} grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]`}>
+    <main aria-busy="true" className={`${page} ${resultGrid}`}>
       <p role="status" className="sr-only">
         Dokument wird geladen…
       </p>
@@ -143,6 +144,25 @@ export function FertigPending() {
         <Skeleton className="h-24 rounded-lg" />
       </div>
       <Skeleton className="h-65 rounded-lg" />
+    </main>
+  );
+}
+
+export function DvelopPending() {
+  return (
+    <main aria-busy="true" className={`${page} flex flex-col gap-6`}>
+      <p role="status" className="sr-only">
+        Angaben aus d.velop werden geladen…
+      </p>
+      <Skeleton className="h-8.5 w-3/5" />
+      <Skeleton className="h-5 w-2/5" />
+      <div className={resultGrid}>
+        <div className="flex flex-col gap-3">
+          <Skeleton className="h-18 rounded-lg" />
+          <Skeleton className="h-18 rounded-lg" />
+        </div>
+        <Skeleton className="h-45 rounded-lg" />
+      </div>
     </main>
   );
 }

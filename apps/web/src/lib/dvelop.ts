@@ -1,11 +1,14 @@
 import type { RJSFSchema } from "@rjsf/utils";
+import { type LucideIcon, Search } from "lucide-react";
 import { api, appBase } from "@/lib/api";
+import { dvelopUnreachable } from "@/lib/error-texts";
 
 export type DvelopMode = "create" | "edit";
-export type DvelopFailure = { kind: "expired" } | { kind: "failed"; title: string; description: string };
+export type DvelopFailure =
+  | { kind: "expired" }
+  | { kind: "failed"; title: string; description: string; icon?: LucideIcon; retry?: true };
 
 export const repos = api.api.v1.dms.dvelop[":repoId"];
-const unreachable = "d.velop hat nicht geantwortet. Versuch es gleich noch einmal.";
 
 export function clientUrl(repoId: string, docId: string, mode: DvelopMode): string {
   return `${appBase}api/v1/dms/dvelop/client?${new URLSearchParams({ repoId, docId, mode })}`;
@@ -30,9 +33,10 @@ function failureOf(status: number): DvelopFailure {
       kind: "failed",
       title: "Objekt nicht gefunden",
       description: "Das d.velop-Objekt gibt es nicht (mehr), oder d.velop ist für NeoReport nicht eingerichtet.",
+      icon: Search,
     };
   }
-  return { kind: "failed", title: "d.velop ist nicht erreichbar", description: unreachable };
+  return { kind: "failed", title: "d.velop ist nicht erreichbar", description: dvelopUnreachable, retry: true };
 }
 
 export async function loadDvelopContext({ repoId, docId, mode }: { repoId: string; docId: string; mode: DvelopMode }) {

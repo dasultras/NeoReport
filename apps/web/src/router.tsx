@@ -8,7 +8,14 @@ import {
 } from "@tanstack/react-router";
 import type { RJSFSchema } from "@rjsf/utils";
 import { AppShell } from "@/components/app-header";
-import { FertigPending, FormularPending, NotFound, RouteError, StartPending } from "@/components/route-fallbacks";
+import {
+  DvelopPending,
+  FertigPending,
+  FormularPending,
+  NotFound,
+  RouteError,
+  StartPending,
+} from "@/components/route-fallbacks";
 import {
   adminBatchStatuses,
   auditActionLabels,
@@ -184,6 +191,11 @@ const dvelopRoute = createRoute({
   }),
   loaderDeps: ({ search }) => search,
   loader: ({ deps }) => loadDvelopContext(deps),
+  pendingComponent: () => (
+    <AppShell>
+      <DvelopPending />
+    </AppShell>
+  ),
   errorComponent: (props) => (
     <AppShell>
       <RouteError {...props} />

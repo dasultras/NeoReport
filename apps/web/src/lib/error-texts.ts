@@ -2,7 +2,7 @@ const unreachable = "NeoReport ist gerade nicht erreichbar. Versuch es gleich no
 const readOnly = "Du hast in NeoReport nur Leserechte.";
 const tooLarge = "Die Eingaben sind größer als 100 KiB. Kürze lange Texte oder Anlagen.";
 const checkFields = "Prüf die markierten Felder.";
-const dvelopUnreachable = "d.velop hat nicht geantwortet. Versuch es gleich noch einmal.";
+export const dvelopUnreachable = "d.velop hat nicht geantwortet. Versuch es gleich noch einmal.";
 export const dvelopExpired = "Deine d.velop-Sitzung ist abgelaufen. Melde dich in d.velop neu an.";
 
 type ActionTexts = { title: string; invalidTitle?: string } & Partial<Record<number, string>>;

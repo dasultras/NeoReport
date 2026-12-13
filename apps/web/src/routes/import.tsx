@@ -7,7 +7,7 @@ import { Check, ChevronLeft, ChevronRight, FileText, Info, Minus, X } from "luci
 import { Suspense, use, useEffect, useRef, useState } from "react";
 import { EnvelopeCard } from "@/components/envelope-card";
 import { handedOverPdf, PdfDropzone, PdfInput } from "@/components/pdf-input";
-import { page } from "@/components/route-fallbacks";
+import { page, resultGrid } from "@/components/route-fallbacks";
 import { transformErrors, validator } from "@/components/rjsf";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -34,8 +34,6 @@ type Imported = {
 type Analysis = { kind: "no-envelope" } | { kind: "unknown-template"; templateId?: string } | Imported;
 
 type CheckState = "ok" | "info" | "fail" | "skip";
-
-const resultGrid = "grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]";
 
 const checkStyles: Record<CheckState, { className: string; Icon: typeof Check }> = {
   ok: { className: "bg-success/15 text-success", Icon: Check },
@@ -387,7 +385,7 @@ export function ImportPage() {
                 <Card>
                   <CardContent className="flex flex-col gap-4">
                     <p role="status" className="flex items-center gap-2 text-muted-foreground">
-                      <Spinner aria-hidden="true" />
+                      <Spinner />
                       PDF wird geprüft…
                     </p>
                     {Array.from({ length: 4 }, (_, index) => (

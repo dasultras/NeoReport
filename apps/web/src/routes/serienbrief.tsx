@@ -218,7 +218,7 @@ export function SerienbriefPage() {
                   value={target}
                   onValueChange={(value) => setTarget(value === "create" ? "create" : "download")}
                 >
-                  <FieldLabel htmlFor="ziel-download">
+                  <FieldLabel variant="option" htmlFor="ziel-download">
                     <Field orientation="horizontal">
                       <RadioGroupItem id="ziel-download" value="download" />
                       <FieldContent>
@@ -228,7 +228,7 @@ export function SerienbriefPage() {
                     </Field>
                   </FieldLabel>
                   {dms.adapter === "paperless" ? (
-                    <FieldLabel htmlFor="ziel-dms">
+                    <FieldLabel variant="option" htmlFor="ziel-dms">
                       <Field orientation="horizontal">
                         <RadioGroupItem id="ziel-dms" value="create" />
                         <FieldContent>

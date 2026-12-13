@@ -130,7 +130,7 @@ function Preview({
           "Felder, die noch fehlen, zeigt die Vorschau mit Beispielwerten."
         ) : (
           <>
-            <Spinner aria-hidden="true" />
+            <Spinner />
             Vorschau wird geladen…
           </>
         )}

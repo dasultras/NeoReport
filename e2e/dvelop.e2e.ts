@@ -13,6 +13,9 @@ const appUrl = `${fakeDvelopUrl}${dvelopAppPath}`;
 test.use({ baseURL: `${appUrl}/` });
 test.describe.configure({ mode: "serial" });
 
+const createHeading = `Dokument in Kundenakte ${fakeObjects.folder} erstellen`;
+const templates = `**/api/v1/dms/dvelop/${fakeRepoId}/objects/*/templates`;
+
 function entry(docId: string, mode: "create" | "edit") {
   return `api/v1/dms/dvelop/client?${new URLSearchParams({ repoId: fakeRepoId, docId, mode })}`;
 }
@@ -114,13 +117,13 @@ test("creates an invoice from the customer file in the chosen target category", 
   await page.getByRole("button", { name: /^Benutzermenü/ }).click();
   await expect(page.getByRole("menuitem", { name: "Zurück zu d.velop" })).toHaveAttribute("href", "/");
   await page.keyboard.press("Escape");
-  await expect(
-    page.getByRole("heading", { name: `Dokument in Kundenakte ${fakeObjects.folder} erstellen` }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: createHeading })).toBeVisible();
+  await expect(page).toHaveTitle(`${createHeading} · NeoReport`);
+  await expect(page.getByRole("link", { name: "Dokument erstellen" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("radio")).toHaveCount(2);
   await expect(page.getByText(/abgelegt als Schriftverkehr$/)).toBeVisible();
   await expect(page.getByText("KD-2026-0042")).toBeVisible();
-  await capturePrMedia(page, "dvelop-kontext");
+  await capturePrMedia(page, "dvelop-erstellen-desktop");
 
   await page.getByRole("link", { name: "Weiter mit Ausgangsrechnung" }).click();
   await expect(page.getByText("Ablage in d.velop als Ausgangsrechnung")).toBeVisible();
@@ -215,7 +218,8 @@ test("re-edits a stored invoice as a new version and stops on a concurrent chang
   const { objectId } = await created.json();
 
   await page.goto(entry(objectId, "edit"));
-  await expect(page.getByRole("heading", { name: /bearbeiten$/ })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Rechnung bearbeiten" })).toBeFocused();
+  await expect(page).toHaveTitle("Rechnung bearbeiten · NeoReport");
   await page.getByRole("button", { name: "Eingaben bearbeiten" }).click();
   await expect(page.getByText(`Neue Version von Dokument ${objectId}`)).toBeVisible();
   await page.reload();
@@ -244,6 +248,62 @@ test("re-edits a stored invoice as a new version and stops on a concurrent chang
   const object = (await fake(page, "state")).objects.find(({ id }) => id === objectId);
   expect(object?.properties["42"]).toEqual(["4800"]);
   expect(object?.versions).toHaveLength(3);
+});
+
+test("shows the loading view inside the shell, then focuses the heading", async ({ page }) => {
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  await page.route(templates, async (route) => {
+    await released;
+    await route.continue();
+  });
+  await page.goto(entry(fakeObjects.folder, "create"));
+
+  await expect(page.getByRole("status").filter({ hasText: "Angaben aus d.velop werden geladen…" })).toBeAttached();
+  await expect(page.getByRole("main")).toHaveAttribute("aria-busy", "true");
+  await expect(page.getByRole("link", { name: "Dokument erstellen" })).toHaveAttribute("aria-current", "page");
+  release();
+
+  await expect(page.getByRole("heading", { level: 1, name: createHeading })).toBeFocused();
+});
+
+test("explains d.velop notices with only the actions that help", async ({ page }) => {
+  await page.goto(entry(fakeObjects.plainPdf, "edit"));
+  await expect(page.getByRole("heading", { level: 1, name: "Kein NeoReport-Dokument" })).toBeFocused();
+  await expect(page).toHaveTitle("Kein NeoReport-Dokument · NeoReport");
+  await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("link")).toHaveCount(0);
+
+  await page.goto(entry("D999999999", "create"));
+  await expect(page.getByRole("heading", { level: 1, name: "Objekt nicht gefunden" })).toBeFocused();
+  await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
+
+  await page.route(templates, (route) => route.fulfill({ status: 502, json: { error: "Bad gateway" } }));
+  await page.goto(entry(fakeObjects.folder, "create"));
+  await expect(page.getByRole("heading", { level: 1, name: "d.velop ist nicht erreichbar" })).toBeFocused();
+  await expect(page.getByText("d.velop hat nicht geantwortet. Versuch es gleich noch einmal.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Dokument erstellen" })).toHaveAttribute("aria-current", "page");
+  await capturePrMedia(page, "dvelop-hinweis");
+
+  await page.unroute(templates);
+  await page.getByRole("button", { name: "Erneut versuchen" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: createHeading })).toBeFocused();
+  await expect(page.getByRole("radio", { name: /^Ausgangsrechnung/ })).toBeChecked();
+  await expect(page.getByRole("link", { name: "Weiter mit Ausgangsrechnung" })).toBeVisible();
+});
+
+test("explains a customer file without a matching target", async ({ page }) => {
+  await page.route(templates, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), templates: [] } });
+  });
+  await page.goto(entry(fakeObjects.folder, "create"));
+
+  await expect(page.getByText("Keine Ablage eingerichtet", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Für die Kategorie Kundenakte ist in NeoReport keine Ablage eingerichtet."),
+  ).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Weiter mit/ })).toHaveCount(0);
 });
 
 test("explains an expired d.velop session on the completion page", async ({ context, page }) => {
@@ -286,4 +346,20 @@ test("downloads single and batch PDFs through the d.velop gateway", async ({ pag
   const pdf = await page.request.get((await download.getAttribute("href")) ?? "");
   expect(pdf.headers()["content-type"]).toBe("application/pdf");
   await capturePrMedia(page, "dvelop-serienbrief-download");
+});
+
+test.describe("mobile", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("keeps the origin bar on one line and the page within the viewport", async ({ page }) => {
+    await page.goto(entry(fakeObjects.folder, "create"));
+    await expect(page.getByRole("heading", { level: 1, name: createHeading })).toBeFocused();
+
+    const origin = await page.getByRole("list", { name: "Herkunft in d.velop" }).locator("..").boundingBox();
+    expect(origin?.height).toBeLessThan(44);
+    await expect(page.getByRole("link", { name: "Erstellen", exact: true })).toHaveAttribute("aria-current", "page");
+    expect((await page.getByRole("link", { name: "Weiter mit Ausgangsrechnung" }).boundingBox())?.height).toBe(44);
+    expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
+    await capturePrMedia(page, "dvelop-erstellen-mobile");
+  });
 });
