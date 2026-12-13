@@ -615,8 +615,90 @@ test("shows persisted events and exports the active audit filters", async ({ con
 
   const download = page.waitForEvent("download");
   await page.getByRole("link", { name: "Als CSV exportieren" }).click();
-  expect((await download).suggestedFilename()).toBe("neoreport-protokoll.csv");
+  const csv = await download;
+  expect(csv.suggestedFilename()).toBe("neoreport-protokoll.csv");
+  expect(new URL(csv.url()).search).toBe("?action=repo.sync");
   await capturePrMedia(page, "verwaltung-protokoll");
+});
+
+test("keeps the audit log in server order and resets paging when filters change", async ({ context, page }) => {
+  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  const entries = Array.from({ length: 10 }, (_, index) => ({
+    id: String(index),
+    createdAt: new Date(Date.UTC(2026, 11, 12, 9, 14 - index)).toISOString(),
+    actorId: index === 0 ? null : "oidc-subject-".repeat(12),
+    action: "repo.sync",
+    objectId: "template-object-".repeat(12),
+    channel: "webhook",
+    outcome: index === 0 ? "failed" : "succeeded",
+  }));
+  await page.route(/\/api\/v1\/admin\/audit\?/, async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get("q") === "42") await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.fulfill({ json: { entries: query.has("q") ? [] : entries, total: query.has("q") ? 0 : 42 } });
+  });
+  await page.goto(adminBase + "/verwaltung/protokoll?zeitraum=alle");
+  const nav = page.getByRole("navigation", { name: "Verwaltung" });
+  await expect(nav.getByRole("link", { name: "Protokoll" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { name: "Protokoll", level: 1 })).toBeFocused();
+  await expect(page).toHaveTitle("Protokoll · NeoReport");
+
+  const table = page.getByRole("table", { name: "Protokolleinträge" });
+  const time = table.locator("time").first();
+  await expect(table.getByRole("columnheader", { name: "Zeit" })).toHaveAttribute("aria-sort", "descending");
+  await expect(table.getByRole("button")).toHaveCount(0);
+  await expect(time).toHaveAttribute("datetime", entries[0]!.createdAt);
+  await expect(time).toHaveAttribute("title", await time.innerText());
+  await expect(table.getByRole("cell", { name: "–", exact: true })).toBeVisible();
+  await expect(table.getByText("Fehlgeschlagen", { exact: true })).toBeVisible();
+  await expect(table.getByText("Erfolgreich", { exact: true })).toHaveCount(9);
+
+  await page.getByRole("button", { name: "Weiter" }).click();
+  await expect(page.getByText("11–20 von 42 Einträgen")).toBeVisible();
+  const filtered = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith("/admin/audit") && url.searchParams.get("channel") === "webhook";
+  });
+  await page.getByLabel("Zugang").selectOption("webhook");
+  expect(new URL((await filtered).url()).searchParams.get("offset")).toBe("0");
+  await expect(page.getByText("1–10 von 42 Einträgen")).toBeVisible();
+
+  await page.getByRole("button", { name: "Weiter" }).click();
+  await expect(page.getByText("11–20 von 42 Einträgen")).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "Suche" });
+  await search.pressSequentially("42");
+  await expect(table.getByText("Keine Einträge für diese Filter.")).toBeVisible();
+  await expect(search).toHaveValue("42");
+  await expect(search).toBeFocused();
+  await expect(page.getByRole("button", { name: "Weiter" })).toHaveCount(0);
+  const exportLink = page.getByRole("link", { name: "Als CSV exportieren" });
+  await expect(exportLink).toHaveAttribute("href", /\/admin\/audit\.csv\?q=42&channel=webhook$/);
+});
+
+test("shows audit loading and recoverable loader errors next to the navigation", async ({ context, page }) => {
+  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  const held = Promise.withResolvers<void>();
+  const audit = /\/api\/v1\/admin\/audit\?/;
+  await page.route(audit, async (route) => {
+    await held.promise;
+    await route.abort();
+  });
+  await page.goto(adminBase + "/verwaltung/protokoll");
+  await expect(page.getByRole("status").filter({ hasText: "Protokoll wird geladen…" })).toBeAttached();
+  await expect(
+    page.getByRole("navigation", { name: "Verwaltung" }).getByRole("link", { name: "Protokoll" }),
+  ).toHaveAttribute("aria-current", "page");
+
+  held.resolve();
+  await expect(page.getByRole("heading", { name: "Das hat nicht geklappt", level: 1 })).toBeFocused();
+  await expect(
+    page.getByText("Das Protokoll konnte nicht geladen werden. Prüfe deine Verbindung und versuch es noch einmal."),
+  ).toBeVisible();
+  await page.unroute(audit);
+  await page.route(audit, (route) => route.fulfill({ json: { entries: [], total: 0 } }));
+  await page.getByRole("button", { name: "Erneut versuchen" }).click();
+  await expect(page.getByRole("heading", { name: "Protokoll", level: 1 })).toBeFocused();
+  await expect(page.getByText("Keine Einträge für diese Filter.")).toBeVisible();
 });
 
 test("issues a once-visible scoped API key and revokes its real access", async ({ browser }) => {

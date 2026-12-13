@@ -19,6 +19,7 @@ import {
   SerienbriefPending,
   StartPending,
   VerwaltungAuftraegePending,
+  VerwaltungProtokollPending,
   VerwaltungVorlagenPending,
 } from "@/components/route-fallbacks";
 import {
@@ -349,7 +350,7 @@ const verwaltungProtokollRoute = createRoute({
     seite?: number;
   } => ({
     zeitraum: auditPeriods.find((period) => period.id === search.zeitraum)?.id,
-    q: text(search.q)?.slice(0, 200),
+    q: id(search.q)?.slice(0, 200),
     aktion: (Object.keys(auditActionLabels) as (keyof typeof auditActionLabels)[]).find((key) => key === search.aktion),
     zugang: (Object.keys(auditChannelLabels) as (keyof typeof auditChannelLabels)[]).find(
       (key) => key === search.zugang,
@@ -357,14 +358,21 @@ const verwaltungProtokollRoute = createRoute({
     seite: positiveInt(search.seite),
   }),
   loaderDeps: ({ search }) => search,
-  loader: async ({ deps }) => {
+  loader: ({ abortController, deps }) => {
+    const seite = deps.seite ?? 1;
     const filters = { since: auditSince(deps.zeitraum), q: deps.q, action: deps.aktion, channel: deps.zugang };
-    const response = await api.api.v1.admin.audit.$get({
-      query: { ...filters, offset: ((deps.seite ?? 1) - 1) * auditPageSize, limit: auditPageSize },
-    });
-    if (!response.ok) throw new Error("Das Protokoll konnte nicht geladen werden.");
-    return { ...(await response.json()), filters };
+    return {
+      filters,
+      audit: api.api.v1.admin.audit
+        .$get(
+          { query: { ...filters, offset: (seite - 1) * auditPageSize, limit: auditPageSize } },
+          { init: { signal: abortController.signal } },
+        )
+        .then(async (response) => (response.ok ? { ...(await response.json()), seite } : undefined))
+        .catch(() => undefined),
+    };
   },
+  pendingComponent: VerwaltungProtokollPending,
   component: lazyRouteComponent(() => import("@/routes/verwaltung/protokoll"), "VerwaltungProtokollPage"),
   errorComponent: ErrorState,
 });

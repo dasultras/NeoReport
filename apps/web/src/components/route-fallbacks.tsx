@@ -228,3 +228,16 @@ export function VerwaltungAuftraegePending() {
     </div>
   );
 }
+
+export function VerwaltungProtokollPending() {
+  return (
+    <div aria-busy="true" className="flex flex-col gap-6">
+      <p role="status" className="sr-only">
+        Protokoll wird geladen…
+      </p>
+      <Skeleton className="h-8.5 w-50" />
+      <Skeleton className="h-22.5 rounded-lg" />
+      <Skeleton className="h-90 rounded-lg" />
+    </div>
+  );
+}
