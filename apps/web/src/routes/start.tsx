@@ -128,7 +128,11 @@ export function StartPage() {
           )}
         </section>
         <aside className="max-md:hidden">
-          <PdfDropzone onPdf={openPdf} />
+          <PdfDropzone
+            title="PDF weiterbearbeiten"
+            description="Ziehe ein PDF hierher, das mit NeoReport erstellt wurde. Vorlage und alle Eingaben werden wiederhergestellt."
+            onPdf={openPdf}
+          />
         </aside>
       </div>
     </main>

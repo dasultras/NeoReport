@@ -39,5 +39,5 @@ export function formatNumber(value: number): string {
 const kilobytes = new Intl.NumberFormat("de-DE", { style: "unit", unit: "kilobyte", maximumFractionDigits: 0 });
 
 export function formatFileSize(bytes: number): string {
-  return kilobytes.format(bytes / 1000);
+  return kilobytes.format(Math.max(bytes / 1000, 1));
 }

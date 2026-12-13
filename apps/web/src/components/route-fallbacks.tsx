@@ -1,5 +1,6 @@
 import { type ErrorComponentProps, Link, useRouter } from "@tanstack/react-router";
 import { CircleAlert, RotateCcw, Search } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -37,6 +38,9 @@ export function NotFound() {
 export function RouteError({ error }: ErrorComponentProps) {
   const router = useRouter();
   useDocumentTitle("Das hat nicht geklappt");
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // WHY: the failed page unmounts whatever held focus, it would fall back to body
+  useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
   // WHY: loaders throw German messages; TypeError and friends carry English browser text
   const message =
     error instanceof Error && error.name === "Error" ? error.message : "Die Seite konnte nicht geladen werden.";
@@ -49,7 +53,9 @@ export function RouteError({ error }: ErrorComponentProps) {
             <CircleAlert />
           </EmptyMedia>
           <EmptyTitle>
-            <h1>Das hat nicht geklappt</h1>
+            <h1 ref={headingRef} tabIndex={-1} className="outline-none">
+              Das hat nicht geklappt
+            </h1>
           </EmptyTitle>
           <EmptyDescription>{message} Prüfe deine Verbindung und versuch es noch einmal.</EmptyDescription>
         </EmptyHeader>

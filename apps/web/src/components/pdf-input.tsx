@@ -41,7 +41,17 @@ export function PdfInput({ onPdf }: { onPdf: (file: File) => void }) {
   );
 }
 
-export function PdfDropzone({ onPdf }: { onPdf: (file: File) => void }) {
+export function PdfDropzone({
+  title,
+  description,
+  buttonSize = "default",
+  onPdf,
+}: {
+  title: string;
+  description: string;
+  buttonSize?: "default" | "lg";
+  onPdf: (file: File) => void;
+}) {
   const [dragging, setDragging] = useState(false);
 
   return (
@@ -74,13 +84,11 @@ export function PdfDropzone({ onPdf }: { onPdf: (file: File) => void }) {
       >
         <FileUp className="size-5" />
       </span>
-      <strong className="text-sm">PDF weiterbearbeiten</strong>
-      <span className="text-sm text-muted-foreground">
-        Ziehe ein PDF hierher, das mit NeoReport erstellt wurde. Vorlage und alle Eingaben werden wiederhergestellt.
-      </span>
+      <strong className="text-sm">{title}</strong>
+      <span className="text-sm text-muted-foreground">{description}</span>
       <span
         className={cn(
-          buttonVariants({ variant: "outline" }),
+          buttonVariants({ variant: "outline", size: buttonSize }),
           "group-hover:bg-muted group-active:bg-foreground/10 dark:group-active:bg-foreground/15",
         )}
       >

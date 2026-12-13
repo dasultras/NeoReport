@@ -1,10 +1,18 @@
 import * as React from "react";
 import { cn } from "cn";
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+// INVARIANT: with `stacked`, every body cell carries `data-label`, shown as its label below 640px
+const stackedClasses =
+  "max-sm:[&_thead]:hidden max-sm:[&_tr]:grid max-sm:[&_tr]:gap-1 max-sm:[&_tr]:py-2.5 max-sm:[&_[data-label]]:grid max-sm:[&_[data-label]]:grid-cols-[6.5rem_minmax(0,1fr)] max-sm:[&_[data-label]]:items-start max-sm:[&_[data-label]]:gap-2 max-sm:[&_[data-label]]:p-0 max-sm:[&_[data-label]>*]:justify-self-start max-sm:[&_[data-label]]:before:text-[11px] max-sm:[&_[data-label]]:before:leading-[1.8] max-sm:[&_[data-label]]:before:font-semibold max-sm:[&_[data-label]]:before:text-muted-foreground max-sm:[&_[data-label]]:before:content-[attr(data-label)]";
+
+function Table({ className, stacked, ...props }: React.ComponentProps<"table"> & { stacked?: boolean }) {
   return (
     <div data-slot="table-container" className="relative w-full overflow-x-auto">
-      <table data-slot="table" className={cn("w-full caption-bottom text-sm", className)} {...props} />
+      <table
+        data-slot="table"
+        className={cn("w-full caption-bottom text-sm", stacked && stackedClasses, className)}
+        {...props}
+      />
     </div>
   );
 }
@@ -14,7 +22,7 @@ function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
 }
 
 function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
-  return <tbody data-slot="table-body" className={cn("[&_tr:last-child]:border-0", className)} {...props} />;
+  return <tbody data-slot="table-body" className={className} {...props} />;
 }
 
 function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
@@ -31,10 +39,7 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   return (
     <tr
       data-slot="table-row"
-      className={cn(
-        "border-b transition-colors hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted",
-        className,
-      )}
+      className={cn("border-b has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted", className)}
       {...props}
     />
   );
@@ -45,7 +50,7 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
     <th
       data-slot="table-head"
       className={cn(
-        "h-10 px-2 text-left align-middle font-medium whitespace-nowrap text-foreground [&:has([role=checkbox])]:pr-0",
+        "p-2 text-left align-middle text-[11px] leading-[1.3] font-semibold whitespace-nowrap text-muted-foreground [&:has([role=checkbox])]:pr-0",
         className,
       )}
       {...props}
