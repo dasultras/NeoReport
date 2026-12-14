@@ -1,17 +1,18 @@
 import { createColumnHelper } from "@tanstack/react-table";
-import { Link, useLoaderData, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { Link, useLoaderData, useRouter } from "@tanstack/react-router";
 import type { InferResponseType } from "hono/client";
-import { RefreshCw, Search } from "lucide-react";
-import { useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { DataTable, type DataTableFeatures } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
+import { useDocumentTitle } from "@/lib/document-title";
+import { errorToast } from "@/lib/error-texts";
 import { formatDateTime } from "@/lib/format";
 
 type Template = InferResponseType<typeof api.api.v1.admin.templates.$get, 200>["templates"][number];
@@ -25,7 +26,8 @@ const columns = helper.columns([
       <Link
         to="/vorlagen/$templateId"
         params={{ templateId: row.original.id }}
-        className="font-semibold hover:underline"
+        title={row.original.title}
+        className="line-clamp-2 font-semibold underline underline-offset-2 hover:decoration-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
       >
         {row.original.title}
       </Link>
@@ -33,33 +35,44 @@ const columns = helper.columns([
   }),
   helper.accessor("id", {
     header: "ID",
-    cell: ({ getValue }) => <span className="font-mono text-muted-foreground">{getValue()}</span>,
+    cell: ({ getValue }) => (
+      <span className="block max-w-48 font-mono wrap-break-word text-muted-foreground">{getValue()}</span>
+    ),
   }),
-  helper.accessor("description", { header: "Beschreibung" }),
+  helper.accessor("description", {
+    header: "Beschreibung",
+    enableSorting: false,
+    cell: ({ getValue }) => (
+      <span className="line-clamp-2" title={getValue()}>
+        {getValue()}
+      </span>
+    ),
+  }),
 ]);
 
 export function VerwaltungVorlagenPage() {
   const { repository, dms } = useLoaderData({ from: "/app/verwaltung/vorlagen" });
-  const { q = "" } = useSearch({ from: "/app/verwaltung/vorlagen" });
-  const navigate = useNavigate({ from: "/verwaltung/vorlagen" });
   const router = useRouter();
   const [syncing, setSyncing] = useState(false);
-  const needle = q.trim().toLocaleLowerCase("de");
-  const visible = repository.templates.filter((template) =>
-    [template.title, template.id, template.description ?? ""].some((value) =>
-      value.toLocaleLowerCase("de").includes(needle),
-    ),
-  );
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useDocumentTitle("Vorlagen & Repositories");
+  useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
 
   async function sync() {
     setSyncing(true);
     try {
-      const response = await api.api.v1.admin.templates.sync.$post();
-      if (!response.ok) throw new Error("Sync failed");
+      const response = await api.api.v1.admin.templates.sync.$post().catch(() => undefined);
+      if (!response?.ok) {
+        toast.add(errorToast("templateSync", response?.status));
+        return;
+      }
+      const { commitSha, templates } = await response.json();
       await router.invalidate();
-      toast.add({ type: "success", title: "Vorlagen synchronisiert" });
-    } catch {
-      toast.add({ type: "error", title: "Vorlagen konnten nicht synchronisiert werden" });
+      toast.add({
+        type: "success",
+        title: "Vorlagen synchronisiert",
+        description: `Stand ${commitSha.slice(0, 7)}, ${templates.length} ${templates.length === 1 ? "Vorlage" : "Vorlagen"}.`,
+      });
     } finally {
       setSyncing(false);
     }
@@ -68,17 +81,24 @@ export function VerwaltungVorlagenPage() {
   return (
     <>
       <header className="flex flex-wrap items-end justify-between gap-4">
-        <h1 className="text-3xl font-bold tracking-tight">Vorlagen & Repositories</h1>
-        <Button size="lg" disabled={syncing} onClick={() => void sync()}>
+        <div className="flex max-w-2xl flex-col gap-1.5">
+          <h1 ref={headingRef} tabIndex={-1} className="text-3xl font-bold tracking-[-0.03em] outline-none">
+            Vorlagen & Repositories
+          </h1>
+          <p className="text-muted-foreground">
+            Gepflegt wird im Git-Host per Merge Request. Hier siehst du, welchen Stand NeoReport gerade ausliefert.
+          </p>
+        </div>
+        <Button size="lg" disabled={syncing} focusableWhenDisabled={syncing} onClick={() => void sync()}>
           {syncing ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
-          {syncing ? "Synchronisiert…" : "Jetzt synchronisieren"}
+          {syncing ? "Wird synchronisiert…" : "Jetzt synchronisieren"}
         </Button>
       </header>
 
       <Card>
         <CardHeader>
           <CardTitle>
-            <h2 className="text-lg font-bold tracking-tight">Geladener Repository-Stand</h2>
+            <h2>Geladener Repository-Stand</h2>
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -99,31 +119,25 @@ export function VerwaltungVorlagenPage() {
       </Card>
 
       <Card>
-        <CardHeader className="flex flex-wrap items-center justify-between gap-3">
+        <CardHeader>
           <CardTitle>
-            <h2 className="text-lg font-bold tracking-tight">Vorlagen</h2>
+            <h2>Vorlagen</h2>
           </CardTitle>
-          <InputGroup className="w-full sm:w-72">
-            <InputGroupAddon>
-              <Search />
-            </InputGroupAddon>
-            <InputGroupInput
-              type="search"
-              aria-label="Vorlagen durchsuchen"
-              placeholder="Name, ID oder Beschreibung"
-              value={q}
-              onChange={(event) => void navigate({ search: { q: event.target.value }, replace: true })}
-            />
-          </InputGroup>
         </CardHeader>
         <CardContent>
           <DataTable
             label="Vorlagen"
             columns={columns}
-            data={visible}
+            data={repository.templates}
             getRowId={(template) => template.id}
             unit={["Vorlage", "Vorlagen"]}
-            emptyText={q ? "Keine Vorlage passt zur Suche." : "Das Repository enthält keine Vorlagen."}
+            emptyText="Das Repository enthält keine Vorlagen."
+            search={{
+              placeholder: "Name, ID oder Beschreibung",
+              emptyText: "Keine Vorlage passt zur Suche.",
+              text: (template) => `${template.title} ${template.id} ${template.description ?? ""}`,
+            }}
+            initialSorting={{ id: "title", desc: false }}
           />
         </CardContent>
       </Card>
@@ -141,17 +155,14 @@ function DvelopInstallation() {
     setBusy(true);
     setResult(undefined);
     try {
-      const response = await api.api.v1.admin.dvelop[":repoId"]["installation-test"].$get({
-        param: { repoId: repoId.trim() },
-      });
-      if (!response.ok) throw new Error("Installation test failed");
+      const response = await api.api.v1.admin.dvelop[":repoId"]["installation-test"]
+        .$get({ param: { repoId: repoId.trim() } })
+        .catch(() => undefined);
+      if (!response?.ok) {
+        toast.add(errorToast("dvelopInstallation", response?.status));
+        return;
+      }
       setResult(await response.json());
-    } catch {
-      toast.add({
-        type: "error",
-        title: "d.velop-Installationstest fehlgeschlagen",
-        description: "Prüfe die Repository-ID und deine d.velop-Sitzung.",
-      });
     } finally {
       setBusy(false);
     }
@@ -161,10 +172,10 @@ function DvelopInstallation() {
     <Card>
       <CardHeader>
         <CardTitle>
-          <h2 className="text-lg font-bold tracking-tight">d.velop-Installationstest</h2>
+          <h2>d.velop-Installationstest</h2>
         </CardTitle>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+      <CardContent>
         <form
           className="flex flex-wrap items-end gap-3"
           onSubmit={(event) => {
@@ -179,36 +190,48 @@ function DvelopInstallation() {
               value={repoId}
               onChange={(event) => setRepoId(event.target.value)}
               required
-              disabled={busy}
+              readOnly={busy}
+              className="font-mono"
             />
           </Field>
-          <Button type="submit" variant="outline" disabled={busy || !repoId.trim()}>
-            Installation prüfen
+          <Button type="submit" variant="outline" disabled={busy || !repoId.trim()} focusableWhenDisabled={busy}>
+            {busy ? <Spinner data-icon="inline-start" /> : null}
+            {busy ? "Wird geprüft…" : "Installation prüfen"}
           </Button>
         </form>
-        {result ? (
-          <div role="status" className="flex flex-col gap-2 text-sm">
-            <p>
-              {result.repository.name ?? result.repository.id} · {result.categories} Kategorien · Quelle{" "}
-              {result.sourceId}
-            </p>
-            {result.bindings.length ? (
-              <ul className="flex flex-col gap-1">
-                {result.bindings.map((binding) => (
-                  <li key={binding.bindingId}>
-                    <strong>
-                      {binding.templateId} ({binding.bindingId})
-                    </strong>
-                    {": "}
-                    {[...binding.problems, ...binding.unmapped].join(", ") || "Zuordnung geprüft"}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p>Keine Zuordnungen für dieses Repository.</p>
-            )}
-          </div>
-        ) : null}
+        {/* WHY: screen readers miss live regions inserted together with their content */}
+        <div role="status" className="flex flex-col gap-2 text-sm not-empty:mt-3">
+          {result ? (
+            <>
+              <p>
+                {result.repository.name ?? result.repository.id} · {result.categories} Kategorien · Quelle{" "}
+                <span className="font-mono break-all">{result.sourceId}</span>
+              </p>
+              {result.bindings.length ? (
+                <ul className="flex flex-col gap-1">
+                  {result.bindings.map((binding) => {
+                    const findings = [...binding.problems, ...binding.unmapped];
+                    return (
+                      <li key={binding.bindingId}>
+                        <strong>
+                          {binding.templateId} ({binding.bindingId})
+                        </strong>
+                        {": "}
+                        {findings.length ? (
+                          <span className="text-destructive">{findings.join(", ")}</span>
+                        ) : (
+                          "Zuordnung geprüft"
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p>Keine Zuordnungen für dieses Repository.</p>
+              )}
+            </>
+          ) : null}
+        </div>
       </CardContent>
     </Card>
   );

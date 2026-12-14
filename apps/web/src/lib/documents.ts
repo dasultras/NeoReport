@@ -1,6 +1,5 @@
 import { isRecord } from "@neoreport/shared/migrate";
-import { redirect } from "@tanstack/react-router";
-import { api, appBase } from "@/lib/api";
+import { api, appBase, me } from "@/lib/api";
 
 export type GeneratedDocument = {
   id: string;
@@ -18,7 +17,6 @@ export type GeneratedDocument = {
     renderId?: string;
     versionId?: string;
     linked?: boolean;
-    linkError?: string;
     warnings?: { code: string; message: string; label?: string }[];
   };
 };
@@ -35,15 +33,15 @@ export function findDocument(id: string | undefined): GeneratedDocument | undefi
   return id === undefined ? undefined : documents.get(id);
 }
 
-export async function loadDocument(renderId: string): Promise<GeneratedDocument | undefined> {
+export async function loadDocument(renderId: string): Promise<GeneratedDocument | "expired" | undefined> {
   const [response, templates, { extractEnvelope }] = await Promise.all([
-    api.api.v1.renders[":renderId"].pdf.$get({ param: { renderId } }),
-    api.api.v1.templates.$get(),
+    api.api.v1.renders[":renderId"].pdf.$get({ param: { renderId } }).catch(() => undefined),
+    api.api.v1.templates.$get().catch(() => undefined),
     import("@neoreport/shared/envelope"),
   ]);
-  if (response.status === 401) throw redirect({ to: "/anmelden", reloadDocument: true });
-  if (!response.ok && response.status < 500) return undefined;
-  if (!response.ok || !templates.ok) throw new Error("Das PDF konnte nicht geladen werden.");
+  if (response?.status === 401 && (await me)?.sessionSource === "dvelop") return "expired";
+  if (response && !response.ok && response.status < 500) return undefined;
+  if (!response?.ok || !templates?.ok) throw new Error("Das PDF konnte nicht geladen werden.");
   const pdf = await response.arrayBuffer();
   const envelope = await extractEnvelope(pdf);
   const templateId = isRecord(envelope?.manifest) ? envelope.manifest.templateId : undefined;

@@ -1,5 +1,6 @@
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useState } from "react";
+import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 
 const themes = {
@@ -32,9 +33,9 @@ export function ThemeToggle({ className }: { className?: string }) {
     <Button
       variant="ghost"
       size="icon"
-      className={className}
-      aria-label={`Farbschema: ${label}`}
-      title={`Farbschema: ${label}`}
+      className={cn("text-muted-foreground", className)}
+      aria-label="Darstellung"
+      title={`Darstellung: ${label}`}
       onClick={cycle}
     >
       <Icon aria-hidden="true" />

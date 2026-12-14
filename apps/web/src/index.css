@@ -1,7 +1,6 @@
 @import "@fontsource-variable/plus-jakarta-sans";
 @import "@fontsource-variable/jetbrains-mono";
 @import "tailwindcss";
-@import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
 /* WHY: data-theme holds an explicit choice; without it the system preference applies */
@@ -100,6 +99,11 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
+  }
+
+  /* WHY: keyboard focus must not scroll under the sticky header (57/65 px) or the mobile tab bar */
+  html {
+    @apply scroll-pt-16 scroll-pb-2 max-md:scroll-pb-[calc(80px+env(safe-area-inset-bottom))] md:scroll-pt-18;
   }
 
   body {

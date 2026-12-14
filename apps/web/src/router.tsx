@@ -7,7 +7,22 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import type { RJSFSchema } from "@rjsf/utils";
-import { AppHeader } from "@/components/app-header";
+import { AppShell } from "@/components/app-header";
+import {
+  DvelopPending,
+  ErrorState,
+  FertigPending,
+  FormularPending,
+  NotFound,
+  RouteError,
+  SerienbriefBatchPending,
+  SerienbriefPending,
+  StartPending,
+  VerwaltungAuftraegePending,
+  VerwaltungProtokollPending,
+  VerwaltungVorlagenPending,
+  VerwaltungZugaengePending,
+} from "@/components/route-fallbacks";
 import {
   adminBatchStatuses,
   auditActionLabels,
@@ -34,7 +49,13 @@ function positiveInt(value: unknown): number | undefined {
   return Number.isInteger(number) && number >= 1 ? number : undefined;
 }
 
-const rootRoute = createRootRoute();
+const rootRoute = createRootRoute({
+  notFoundComponent: () => (
+    <AppShell>
+      <NotFound />
+    </AppShell>
+  ),
+});
 
 const anmeldenRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -50,13 +71,17 @@ const anmeldenRoute = createRoute({
 const zugriffRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "zugriff",
-  loader: async () => {
-    const clientId = new URLSearchParams(window.location.search).get("client_id") ?? "";
-    const response = await fetch(
+  loader: async ({ location }) => {
+    const clientId = new URLSearchParams(location.searchStr).get("client_id") ?? "";
+    if (!clientId) return { clientId };
+    const client: unknown = await fetch(
       `${appBase}api/auth/oauth2/public-client?${new URLSearchParams({ client_id: clientId })}`,
-    );
-    const client = response.ok ? ((await response.json()) as { client_name?: string }) : {};
-    return { clientId, clientName: client.client_name ?? clientId };
+    )
+      .then((response) => (response.ok ? response.json() : undefined))
+      .catch(() => undefined);
+    const clientName =
+      client && typeof client === "object" && "client_name" in client ? text(client.client_name) : undefined;
+    return { clientId, clientName: clientName ?? clientId };
   },
   component: lazyRouteComponent(() => import("@/routes/zugriff"), "ZugriffPage"),
 });
@@ -68,10 +93,9 @@ const appRoute = createRoute({
     if (!(await me)) throw redirect({ to: "/anmelden", replace: true });
   },
   component: () => (
-    <>
-      <AppHeader />
+    <AppShell>
       <Outlet />
-    </>
+    </AppShell>
   ),
 });
 
@@ -80,10 +104,11 @@ const startRoute = createRoute({
   path: "/",
   validateSearch: (search: Record<string, unknown>): { q?: string } => ({ q: text(search.q) }),
   loader: async () => {
-    const response = await api.api.v1.templates.$get();
-    if (!response.ok) throw new Error("Die Vorlagen konnten nicht geladen werden.");
+    const response = await api.api.v1.templates.$get().catch(() => undefined);
+    if (!response?.ok) throw new Error("Die Vorlagen konnten nicht geladen werden.");
     return response.json();
   },
+  pendingComponent: StartPending,
   component: lazyRouteComponent(() => import("@/routes/start"), "StartPage"),
 });
 
@@ -114,14 +139,16 @@ const formularRoute = createRoute({
   }),
   loader: async ({ params: { templateId }, deps: { dmsObjectId, dokument, repoId, docId, bindingId, version } }) => {
     const [schema, example, dms, document] = await Promise.all([
-      api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } }),
-      fetch(`${appBase}api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`),
-      api.api.v1.dms.status.$get(),
+      api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } }).catch(() => undefined),
+      fetch(`${appBase}api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`).catch(() => undefined),
+      api.api.v1.dms.status.$get().catch(() => undefined),
       dokument ? (findDocument(dokument) ?? loadDocument(dokument)) : undefined,
     ]);
-    if (schema.status === 404) return undefined;
-    if (!schema.ok || !dms.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
-    if (dokument && !document) throw redirect({ to: "/fertig/$documentId", params: { documentId: dokument } });
+    if (schema?.status === 404) return undefined;
+    if (!schema?.ok || !dms?.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
+    if (dokument && typeof document !== "object") {
+      throw redirect({ to: "/fertig/$documentId", params: { documentId: dokument } });
+    }
     const dmsStatus = await dms.json();
     const dvelop =
       dmsStatus.adapter === "dvelop" && repoId && docId && bindingId
@@ -138,14 +165,16 @@ const formularRoute = createRoute({
         : undefined;
     return {
       schema: (await schema.json()) as RJSFSchema,
-      example: example.ok ? ((await example.json()) as unknown) : undefined,
-      documentPayload: document?.templateId === templateId ? document.payload : undefined,
+      example: example?.ok ? ((await example.json()) as unknown) : undefined,
+      documentPayload:
+        typeof document === "object" && document.templateId === templateId ? document.payload : undefined,
       dms: dmsStatus,
       prefill: prefill?.ok ? await prefill.json() : undefined,
       prefillFailed: Boolean(dmsObjectId && dmsStatus.enabled && !prefill?.ok),
       dvelop,
     };
   },
+  pendingComponent: FormularPending,
   component: lazyRouteComponent(() => import("@/routes/formular"), "FormularPage"),
 });
 
@@ -158,6 +187,7 @@ const fertigRoute = createRoute({
     const document = findDocument(documentId);
     return document?.dms ? document : loadDocument(documentId);
   },
+  pendingComponent: FertigPending,
   component: lazyRouteComponent(() => import("@/routes/fertig"), "FertigPage"),
 });
 
@@ -172,11 +202,20 @@ const dvelopRoute = createRoute({
   }),
   loaderDeps: ({ search }) => search,
   loader: ({ deps }) => loadDvelopContext(deps),
+  pendingComponent: () => (
+    <AppShell>
+      <DvelopPending />
+    </AppShell>
+  ),
+  errorComponent: (props) => (
+    <AppShell>
+      <RouteError {...props} />
+    </AppShell>
+  ),
   component: () => (
-    <>
-      <AppHeader />
+    <AppShell>
       <Outlet />
-    </>
+    </AppShell>
   ),
 });
 
@@ -197,13 +236,14 @@ const serienbriefRoute = createRoute({
   path: "serienbrief",
   loader: async () => {
     const [templates, dms, batches] = await Promise.all([
-      api.api.v1.templates.$get(),
-      api.api.v1.dms.status.$get(),
-      api.api.v1.batches.$get(),
+      api.api.v1.templates.$get().catch(() => undefined),
+      api.api.v1.dms.status.$get().catch(() => undefined),
+      api.api.v1.batches.$get().catch(() => undefined),
     ]);
-    if (!templates.ok || !dms.ok || !batches.ok) throw new Error("Die Serienbriefe konnten nicht geladen werden.");
+    if (!templates?.ok || !dms?.ok || !batches?.ok) throw new Error("Die Serienbriefe konnten nicht geladen werden.");
     return { templates: await templates.json(), dms: await dms.json(), batches: await batches.json() };
   },
+  pendingComponent: SerienbriefPending,
   component: lazyRouteComponent(() => import("@/routes/serienbrief"), "SerienbriefPage"),
 });
 
@@ -211,11 +251,17 @@ const serienbriefBatchRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "serienbrief/$batchId",
   loader: async ({ params: { batchId } }) => {
-    const response = await api.api.v1.batches[":batchId"].$get({ param: { batchId } });
-    if (response.ok) return response.json();
-    if (response.status < 500) return undefined;
-    throw new Error("Der Serienbrief konnte nicht geladen werden.");
+    const [batch, templates] = await Promise.all([
+      api.api.v1.batches[":batchId"].$get({ param: { batchId } }).catch(() => undefined),
+      api.api.v1.templates.$get().catch(() => undefined),
+    ]);
+    if (batch && !batch.ok && batch.status < 500) return undefined;
+    if (!batch?.ok || !templates?.ok) throw new Error("Der Serienbrief konnte nicht geladen werden.");
+    const detail = await batch.json();
+    const title = (await templates.json()).find((entry) => entry.id === detail.templateId)?.title;
+    return { ...detail, title: title ?? detail.templateId };
   },
+  pendingComponent: SerienbriefBatchPending,
   component: lazyRouteComponent(() => import("@/routes/serienbrief"), "SerienbriefBatchPage"),
 });
 
@@ -239,17 +285,43 @@ const verwaltungIndexRoute = createRoute({
 const verwaltungVorlagenRoute = createRoute({
   getParentRoute: () => verwaltungRoute,
   path: "vorlagen",
-  validateSearch: (search: Record<string, unknown>): { q?: string } => ({ q: text(search.q) }),
   loader: async () => {
-    const [response, dms] = await Promise.all([api.api.v1.admin.templates.$get(), api.api.v1.dms.status.$get()]);
-    if (!response.ok || !dms.ok) throw new Error("Der Vorlagenstand konnte nicht geladen werden.");
+    const [response, dms] = await Promise.all([
+      api.api.v1.admin.templates.$get().catch(() => undefined),
+      api.api.v1.dms.status.$get().catch(() => undefined),
+    ]);
+    if (!response?.ok || !dms?.ok) throw new Error("Der Vorlagenstand konnte nicht geladen werden.");
     return { repository: await response.json(), dms: await dms.json() };
   },
+  pendingComponent: VerwaltungVorlagenPending,
   component: lazyRouteComponent(() => import("@/routes/verwaltung/vorlagen"), "VerwaltungVorlagenPage"),
+  errorComponent: ErrorState,
+});
+
+const verwaltungAuftraegeListRoute = createRoute({
+  getParentRoute: () => verwaltungRoute,
+  id: "auftraege-list",
+  loader: async () => {
+    const [list, templates] = await Promise.all([
+      api.api.v1.admin.batches.$get().catch(() => undefined),
+      api.api.v1.templates
+        .$get()
+        .then(async (response) => (response.ok ? response.json() : []))
+        .catch(() => []),
+    ]);
+    if (!list?.ok) throw new Error("Die Aufträge konnten nicht geladen werden.");
+    const titles = new Map(templates.map((entry) => [entry.id, entry.title]));
+    return (await list.json()).map((batch) => ({
+      ...batch,
+      title: titles.get(batch.templateId) ?? batch.templateId,
+    }));
+  },
+  pendingComponent: VerwaltungAuftraegePending,
+  errorComponent: ErrorState,
 });
 
 const verwaltungAuftraegeRoute = createRoute({
-  getParentRoute: () => verwaltungRoute,
+  getParentRoute: () => verwaltungAuftraegeListRoute,
   path: "auftraege",
   validateSearch: (
     search: Record<string, unknown>,
@@ -258,16 +330,15 @@ const verwaltungAuftraegeRoute = createRoute({
     auftrag: text(search.auftrag),
   }),
   loaderDeps: ({ search: { auftrag } }) => ({ auftrag }),
-  loader: async ({ deps: { auftrag } }) => {
-    const [list, detail] = await Promise.all([
-      api.api.v1.admin.batches.$get(),
-      auftrag ? api.api.v1.admin.batches[":batchId"].$get({ param: { batchId: auftrag } }) : undefined,
-    ]);
-    if (!list.ok || (detail && !detail.ok && detail.status >= 500)) {
-      throw new Error("Die Aufträge konnten nicht geladen werden.");
-    }
-    return { batches: await list.json(), batch: detail?.ok ? await detail.json() : undefined };
-  },
+  loader: ({ deps: { auftrag } }) => ({
+    // WHY: the sheet needs to own the detail's loading and error states
+    detail: auftrag
+      ? api.api.v1.admin.batches[":batchId"]
+          .$get({ param: { batchId: auftrag } })
+          .then(async (response) => (response.ok ? { batch: await response.json() } : { status: response.status }))
+          .catch(() => ({ status: undefined }))
+      : undefined,
+  }),
   component: lazyRouteComponent(() => import("@/routes/verwaltung/auftraege"), "VerwaltungAuftraegePage"),
 });
 
@@ -284,7 +355,7 @@ const verwaltungProtokollRoute = createRoute({
     seite?: number;
   } => ({
     zeitraum: auditPeriods.find((period) => period.id === search.zeitraum)?.id,
-    q: text(search.q)?.slice(0, 200),
+    q: id(search.q)?.slice(0, 200),
     aktion: (Object.keys(auditActionLabels) as (keyof typeof auditActionLabels)[]).find((key) => key === search.aktion),
     zugang: (Object.keys(auditChannelLabels) as (keyof typeof auditChannelLabels)[]).find(
       (key) => key === search.zugang,
@@ -292,30 +363,43 @@ const verwaltungProtokollRoute = createRoute({
     seite: positiveInt(search.seite),
   }),
   loaderDeps: ({ search }) => search,
-  loader: async ({ deps }) => {
+  loader: ({ abortController, deps }) => {
+    const seite = deps.seite ?? 1;
     const filters = { since: auditSince(deps.zeitraum), q: deps.q, action: deps.aktion, channel: deps.zugang };
-    const response = await api.api.v1.admin.audit.$get({
-      query: { ...filters, offset: ((deps.seite ?? 1) - 1) * auditPageSize, limit: auditPageSize },
-    });
-    if (!response.ok) throw new Error("Das Protokoll konnte nicht geladen werden.");
-    return { ...(await response.json()), filters };
+    return {
+      filters,
+      audit: api.api.v1.admin.audit
+        .$get(
+          { query: { ...filters, offset: (seite - 1) * auditPageSize, limit: auditPageSize } },
+          { init: { signal: abortController.signal } },
+        )
+        .then(async (response) => (response.ok ? { ...(await response.json()), seite } : undefined))
+        .catch(() => undefined),
+    };
   },
+  pendingComponent: VerwaltungProtokollPending,
   component: lazyRouteComponent(() => import("@/routes/verwaltung/protokoll"), "VerwaltungProtokollPage"),
+  errorComponent: ErrorState,
 });
 
 const verwaltungZugaengeRoute = createRoute({
   getParentRoute: () => verwaltungRoute,
   path: "zugaenge",
-  loader: async () => {
-    const [keys, grants, dms] = await Promise.all([
-      api.api.v1.admin["api-keys"].$get(),
-      api.api.v1.admin["mcp-access"].$get(),
-      api.api.v1.dms.status.$get(),
-    ]);
-    if (!keys.ok || !grants.ok || !dms.ok) throw new Error("Die Zugänge konnten nicht geladen werden.");
-    return { keys: await keys.json(), grants: await grants.json(), dms: await dms.json() };
-  },
+  loader: ({ abortController }) =>
+    Promise.all([
+      api.api.v1.admin["api-keys"].$get({}, { init: { signal: abortController.signal } }),
+      api.api.v1.admin["mcp-access"].$get({}, { init: { signal: abortController.signal } }),
+    ])
+      .then(async ([keys, grants]) => {
+        if (!keys.ok || !grants.ok) throw new Error();
+        return { keys: await keys.json(), grants: await grants.json() };
+      })
+      .catch(() => {
+        throw new Error("Die Zugänge konnten nicht geladen werden.");
+      }),
+  pendingComponent: VerwaltungZugaengePending,
   component: lazyRouteComponent(() => import("@/routes/verwaltung/zugaenge"), "VerwaltungZugaengePage"),
+  errorComponent: ErrorState,
 });
 
 const routeTree = rootRoute.addChildren([
@@ -332,14 +416,19 @@ const routeTree = rootRoute.addChildren([
     verwaltungRoute.addChildren([
       verwaltungIndexRoute,
       verwaltungVorlagenRoute,
-      verwaltungAuftraegeRoute,
+      verwaltungAuftraegeListRoute.addChildren([verwaltungAuftraegeRoute]),
       verwaltungProtokollRoute,
       verwaltungZugaengeRoute,
     ]),
   ]),
 ]);
 
-export const router = createRouter({ routeTree, basepath: appBase, scrollRestoration: true });
+export const router = createRouter({
+  routeTree,
+  basepath: appBase,
+  scrollRestoration: true,
+  defaultErrorComponent: RouteError,
+});
 
 declare module "@tanstack/react-router" {
   interface Register {

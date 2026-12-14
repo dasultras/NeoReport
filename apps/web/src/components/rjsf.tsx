@@ -6,6 +6,7 @@ import type {
   FieldTemplateProps,
   ObjectFieldTemplateProps,
   RegistryWidgetsType,
+  RJSFSchema,
   RJSFValidationError,
   TemplatesType,
   WidgetProps,
@@ -19,6 +20,7 @@ import {
   optionId,
 } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
+import { isRecord } from "@neoreport/shared/migrate";
 import { cn } from "cn";
 import { Plus, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -53,7 +55,19 @@ const formats: Record<string, string> = {
   uri: "Gib einen vollständigen Link ein, z. B. https://example.com.",
 };
 
-function germanMessage({ name, params, message }: RJSFValidationError): string | undefined {
+function patternMessage({ title, schemaPath }: RJSFValidationError, root: RJSFSchema): string {
+  const node = schemaPath
+    ?.split("/")
+    .slice(1, -1)
+    .reduce<unknown>((value, key) => (isRecord(value) ? value[key] : undefined), root);
+  const example = isRecord(node) && Array.isArray(node.examples) ? node.examples[0] : undefined;
+  return title && example !== undefined
+    ? `Gib eine gültige ${title} ein, z. B. ${String(example)}.`
+    : "Prüf das Format dieser Angabe.";
+}
+
+function germanMessage(error: RJSFValidationError, root: RJSFSchema): string | undefined {
+  const { name, params, message } = error;
   switch (name) {
     case "required":
       return "Diese Angabe fehlt noch.";
@@ -67,6 +81,8 @@ function germanMessage({ name, params, message }: RJSFValidationError): string |
       return "Gib höchstens zwei Nachkommastellen ein.";
     case "maxLength":
       return `Höchstens ${params.limit} Zeichen.`;
+    case "pattern":
+      return patternMessage(error, root);
     case "minItems":
       return "Füge mindestens einen Eintrag hinzu.";
     default:
@@ -74,31 +90,17 @@ function germanMessage({ name, params, message }: RJSFValidationError): string |
   }
 }
 
-export function transformErrors(errors: RJSFValidationError[]): RJSFValidationError[] {
+export function transformErrors(errors: RJSFValidationError[], root: RJSFSchema): RJSFValidationError[] {
   // WHY: a failing if/then also reports the concrete error inside "then", so the wrapper error would count twice
-  return errors.filter((error) => error.name !== "if").map((error) => ({ ...error, message: germanMessage(error) }));
+  return errors
+    .filter((error) => error.name !== "if")
+    .map((error) => ({ ...error, message: germanMessage(error, root) }));
 }
 
-function StepSection({
-  id,
-  title,
-  description,
-  children,
-}: {
-  id: string;
-  title: string;
-  description?: string;
-  children: ReactNode;
-}) {
-  const titleId = `${id}__title`;
+function StepSection({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
-    <section aria-labelledby={titleId} className="flex flex-col gap-6">
-      <header className="flex flex-col gap-1">
-        <h2 id={titleId} className="text-xl font-bold tracking-tight">
-          {title}
-        </h2>
-        {description ? <p className="text-muted-foreground">{description}</p> : null}
-      </header>
+    <section aria-label={title} className="flex flex-col gap-4">
+      {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
       {children}
     </section>
   );
@@ -114,18 +116,18 @@ function ObjectFieldTemplate({ title, schema, properties, fieldPathId, registry 
 
   if (fieldPathId.path.length === 1) {
     return (
-      <StepSection id={fieldPathId.$id} title={title} description={schema.description}>
-        <div className="grid gap-5 sm:grid-cols-6">{visible}</div>
+      <StepSection title={title} description={schema.description}>
+        <div className="grid gap-4 sm:grid-cols-6">{visible}</div>
       </StepSection>
     );
   }
 
-  if (typeof fieldPathId.path.at(-1) === "number") return <div className="grid gap-5 sm:grid-cols-6">{visible}</div>;
+  if (typeof fieldPathId.path.at(-1) === "number") return <div className="grid gap-4 sm:grid-cols-6">{visible}</div>;
 
   return (
     <FieldSet className="col-span-full">
       <FieldLegend>{title}</FieldLegend>
-      <div className="grid gap-5 sm:grid-cols-6">{visible}</div>
+      <div className="grid gap-4 sm:grid-cols-6">{visible}</div>
     </FieldSet>
   );
 }
@@ -171,8 +173,7 @@ function FieldTemplate({
         </FieldLabel>
       ) : null}
       {children}
-      {rawDescription ? <FieldDescription>{rawDescription}</FieldDescription> : null}
-      {errors}
+      {invalid ? errors : rawDescription ? <FieldDescription>{rawDescription}</FieldDescription> : null}
     </Field>
   );
 }
@@ -214,7 +215,7 @@ function ArrayFieldTemplate({
 
   if (fieldPathId.path.length === 1) {
     return (
-      <StepSection id={fieldPathId.$id} title={title} description={schema.description}>
+      <StepSection title={title} description={schema.description}>
         {content}
       </StepSection>
     );
