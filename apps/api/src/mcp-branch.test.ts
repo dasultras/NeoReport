@@ -147,10 +147,18 @@ describe("project branches", () => {
         "../remote.git/config",
         "/etc/passwd",
         "templates//x",
+        "templates\\rechnung\\main.typ",
+        "templates/rechnung./main.typ",
+        "templates/rechnung /main.typ",
+        "templates/rechnung/main.typ:stream",
+        "templates/Nul .txt",
+        "templates/COM¹/main.typ",
+        "templates/git~1/config",
         "templates/ausbruch/x.typ",
       ].map((path) => expect(writeProjectFile(aliceId, branch, path, "x")).rejects.toThrow("Invalid path")),
     );
     await expect(repoPath(dir, "templates/ausbruch/remote.git/config")).rejects.toThrow("Invalid path");
+    await expect(listRepoFiles(dir, "templates/ausbruch")).rejects.toThrow("Invalid path");
   }, 60_000);
 
   test("lists the working tree files including new and without deleted ones", async () => {
@@ -164,14 +172,19 @@ describe("project branches", () => {
     expect(published.filter((path) => path.split("/").some((segment) => segment.startsWith(".")))).toEqual([]);
     expect(await listRepoFiles(dir)).toEqual(published);
 
-    await writeProjectFile(aliceId, branch, "templates/rechnung/neu.md", "Neu\n");
+    const directory = "templates/50/Hilfe zur Pflege/Bußgeldbescheid";
+    const path = `${directory}/Hinweis & Kosten (Entwurf) #1.md`;
+    await writeProjectFile(aliceId, branch, path, "Neu\n");
+    await editProjectFile(aliceId, branch, path, "Neu", "Entwurf");
     await deleteProjectFile(aliceId, branch, "templates/rechnung/example.json");
     const files = await listRepoFiles(dir);
 
-    expect(files).toContain("templates/rechnung/neu.md");
+    expect(await Bun.file(await repoPath(dir, path)).text()).toBe("Entwurf\n");
+    expect(files).toContain(path);
+    expect(await listRepoFiles(dir, directory)).toEqual([path]);
     expect(files).not.toContain("templates/rechnung/example.json");
     expect(await listRepoFiles(dir, "templates/rechnung")).toEqual(
-      files.filter((path) => path.startsWith("templates/rechnung/")),
+      files.filter((file) => file.startsWith("templates/rechnung/")),
     );
     expect(await listRepoFiles(dir, "/templates/rechnung/")).toEqual(await listRepoFiles(dir, "templates/rechnung"));
     expect(await listRepoFiles(dir, "templates/rech")).toEqual([]);
@@ -179,6 +192,8 @@ describe("project branches", () => {
 
     await diffProjectBranch(aliceId, branch);
     expect(await listRepoFiles(dir)).toEqual(files);
+    await deleteProjectFile(aliceId, branch, path);
+    expect(await listRepoFiles(dir, directory)).toEqual([]);
   }, 60_000);
 
   test("edits a file only when old text matches exactly once", async () => {

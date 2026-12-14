@@ -163,12 +163,16 @@ export function SerienbriefPage() {
 
   async function insertExample() {
     try {
-      const response = await fetch(`${appBase}api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`);
+      const response = await api.api.v1.templates[":templateId"].$get({ param: { templateId } });
       if (!response.ok) {
         toast.add(errorToast("example", response.status));
         return;
       }
-      const example: unknown = await response.json();
+      const { example } = await response.json();
+      if (example === undefined) {
+        toast.add(errorToast("example", 404));
+        return;
+      }
       setRecipients(JSON.stringify([example, example], null, 2));
       setRecipientsError(undefined);
     } catch {

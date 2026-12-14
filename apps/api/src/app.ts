@@ -163,6 +163,27 @@ const schemaRoute = createRoute({
   },
 });
 
+const templateRoute = createRoute({
+  method: "get",
+  path: "/api/v1/templates/{templateId}",
+  request: schemaRoute.request,
+  responses: {
+    ...schemaRoute.responses,
+    200: {
+      description: "Template directory, payload schema and optional example",
+      content: {
+        "application/json": {
+          schema: z.object({
+            path: z.string(),
+            schema: z.record(z.string(), z.unknown()),
+            example: z.unknown().optional(),
+          }),
+        },
+      },
+    },
+  },
+});
+
 const renderRoute = createRoute({
   method: "post",
   path: "/api/v1/render",
@@ -516,6 +537,17 @@ const routes = app
     const template = templateRepo().templates.get(c.req.valid("param").templateId);
     if (!template) return c.json({ error: "Unknown template" }, 404);
     return c.json(template.schema, 200);
+  })
+  .openapi(templateRoute, async (c) => {
+    const repo = templateRepo();
+    const template = repo.templates.get(c.req.valid("param").templateId);
+    if (!template) return c.json({ error: "Unknown template" }, 404);
+    const { path, schema } = template;
+    const examplePath = `${path}/example.json`;
+    const example: unknown = repo.files.has(examplePath)
+      ? await Bun.file(join(repo.dir, examplePath)).json()
+      : undefined;
+    return c.json({ path, schema, example }, 200);
   })
   .openapi(fontsRoute, (c) =>
     c.json(

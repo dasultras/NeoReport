@@ -23,6 +23,7 @@ Die Rolle `admin` gibt Zugriff auf `/verwaltung` und die Admin-Endpunkte. d.velo
 ## 2. Vorlagenpflege & Nutzung
 
 - **Git als Single Source of Truth:** Ein Kunden-Repo enthält Templates (`main.typ`, `schema.json`), Textbausteine, Corporate Design (`@corp/design`) und Fonts (`fonts/`). Weitere Repos (z. B. konzernweites Design-Paket, Abteilungs-Textbausteine) lassen sich optional per Tag unter eigenem Pfad bzw. Package-Namespace einbinden.
+- **Vorlagen-ID:** NeoReport findet Vorlagen rekursiv unter `templates/`. Verschachtelte Vorlagen geben ihre stabile ID als `x-template-id` in `schema.json` an. Bei direkten Vorlagenordnern dient der Ordnername als Standard-ID. [ADR 0010](decisions/0010-vorlagen-id-unabhaengig-vom-ordner.md)
 - **Kein eigener Editor:** Pflege über den Git-Host (Web-UI, Merge Requests). Kompilierung und `veraPDF`-Prüfung laufen in der CI vor dem Merge; Merge nur mit Approval der Fachverantwortlichen (`CODEOWNERS` pro Textbaustein-Ordner).
 - **Textbausteine für Fachabteilungen:** Wahlweise Typst oder Markdown (gerendert via `cmarker`, nie `eval()`), nutzbar ohne Typst-Kenntnisse.
 - **KI-Agents (MCP):** Entwickler arbeiten direkt im Repo, alle anderen per MCP-Server (z. B. Claude Code, Cursor) auf eigenen Projekt-Branches — inkl. 1:1-Migration von Altlasten nach Typst und Vorschau über die Typst-CLI.
@@ -39,7 +40,7 @@ Zwei fertige Compiler:
 
 ### Eingebettete PDF/A-3b-Datenschicht (ISO 19005-3)
 
-Ein Wrapper des Servers bindet `templates/<id>/main.typ` per `include` ein und hängt beim Kompilieren per `pdf.attach` an (`AFRelationship`-Referenz: `ZUGFeRD/mustangproject`). Vorlagen lesen das Payload aus `sys.inputs.payload` ([ADR 0007](decisions/0007-envelope-per-wrapper.md), [Demo-Repo](https://github.com/dasultras/NeoReport-Vorlagen)). Per `pdf-lib` (`extractEnvelope()`) in Browser, Server und DMS-Adapter verlustfrei auslesbar:
+Ein Wrapper des Servers bindet `main.typ` aus dem ermittelten Vorlagenordner per `include` ein und hängt beim Kompilieren per `pdf.attach` an (`AFRelationship`-Referenz: `ZUGFeRD/mustangproject`). Vorlagen lesen das Payload aus `sys.inputs.payload` ([ADR 0007](decisions/0007-envelope-per-wrapper.md), [Demo-Repo](https://github.com/dasultras/NeoReport-Vorlagen)). Per `pdf-lib` (`extractEnvelope()`) in Browser, Server und DMS-Adapter verlustfrei auslesbar:
 
 | Datei           | `AFRelationship` | Inhalt                                                                                   |
 | :-------------- | :--------------- | :--------------------------------------------------------------------------------------- |

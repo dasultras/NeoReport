@@ -9,13 +9,17 @@ import compilerWasm from "@myriaddreamin/typst-ts-web-compiler/wasm?url";
 import rendererWasm from "@myriaddreamin/typst-ts-renderer/wasm?url";
 import { api, appBase } from "@/lib/api";
 
-const repoRoot = `${appBase}api/v1/repo`;
+class RepoAccessModel extends FetchAccessModel {
+  override resolvePath(path: string) {
+    return super.resolvePath(path.split("/").map(encodeURIComponent).join("/"));
+  }
+}
 
 async function createTypst() {
   const response = await api.api.v1.fonts.$get();
   if (!response.ok) throw new Error("Fonts could not be loaded");
   const fonts = await response.json();
-  const files = new FetchAccessModel(repoRoot, { fullyCached: true });
+  const files = new RepoAccessModel(`${appBase}api/v1/repo`, { fullyCached: true });
   const preview = new FetchPackageRegistry(files);
   const compiler = createTypstCompiler();
   const renderer = createTypstRenderer();
@@ -24,7 +28,7 @@ async function createTypst() {
       getModule: () => compilerWasm,
       beforeBuild: [
         initOptions.loadFonts(
-          fonts.map((path) => `${repoRoot}/${path}`),
+          fonts.map((path) => files.resolvePath(`/${path}`)),
           { assets: false },
         ),
         initOptions.withAccessModel(files),
@@ -44,11 +48,11 @@ async function createTypst() {
 
 let typst: ReturnType<typeof createTypst> | undefined;
 
-export async function renderPreview(templateId: string, payload: unknown): Promise<string> {
+export async function renderPreview(templatePath: string, payload: unknown): Promise<string> {
   typst ??= createTypst();
   const { compiler, renderer } = await typst;
   const { result, diagnostics } = await compiler.compile({
-    mainFilePath: `/templates/${templateId}/main.typ`,
+    mainFilePath: `/${templatePath}/main.typ`,
     inputs: { payload: JSON.stringify(payload) },
     diagnostics: "unix",
   });

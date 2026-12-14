@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { fakeBindings } from "../packages/adapter-dvelop/src/fake-dvelop";
@@ -20,5 +20,11 @@ rechnung.properties.datum["x-dms-property"] = "created";
 rechnung.properties.kostenstelle["x-dms-property"] = "Kostenstelle";
 await Bun.write(schemaPath, JSON.stringify(schema, null, 2));
 await Bun.write(join(dir, "templates/rechnung/dms-bindings.json"), JSON.stringify(fakeBindings, null, 2));
+const letters = join(dir, "templates/50/Übungen");
+await mkdir(letters, { recursive: true });
+const letter = join(letters, "Geschäftsbrief");
+await rename(join(dir, "templates/brief"), letter);
+const letterSchema = Bun.file(join(letter, "schema.json"));
+await Bun.write(letterSchema, JSON.stringify({ ...(await letterSchema.json()), "x-template-id": "brief" }, null, 2));
 await $`git -C ${dir} add -A`;
-await $`git -C ${dir} -c user.name=E2E -c user.email=e2e@neoreport.local commit --quiet -m ${"test: map invoice fields to DMS properties"}`;
+await $`git -C ${dir} -c user.name=E2E -c user.email=e2e@neoreport.local commit --quiet -m ${"test: prepare template fixtures"}`;

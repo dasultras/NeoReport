@@ -133,7 +133,7 @@ describe("MCP tools", () => {
       "validate_payload",
       "write_template_file",
     ]);
-    expect(initialized.instructions).toContain("templates/<id>/main.typ");
+    expect(initialized.instructions).toContain("Each template directory contains main.typ");
     expect(tools.filter((tool: { title?: string }) => !tool.title)).toEqual([]);
     const readOnly = { readOnlyHint: true };
     expect(
@@ -229,7 +229,9 @@ describe("MCP tools", () => {
     expect(await callJson("list_templates", {})).toMatchObject({
       commitSha: repo.commitSha,
       typstVersion: "0.14.2",
-      templates: expect.arrayContaining([expect.objectContaining({ id: "rechnung", title: "Rechnung" })]),
+      templates: expect.arrayContaining([
+        expect.objectContaining({ id: "rechnung", path: "templates/rechnung", title: "Rechnung" }),
+      ]),
     });
   });
 
@@ -377,14 +379,17 @@ describe("MCP tools", () => {
     expect(await callError("preview_template", { templateId: "rechnung", payload: oversized })).toContain("100 KiB");
   });
 
-  test("project branch tools isolate users, hide git remotes from Typst, and preview PNGs", async () => {
+  test("project branch tools find and preview nested templates and isolate users", async () => {
     const branch = "mcp/notiz";
+    const templateId = "26f8b718-386b-418d-a0ee-99eaacec9990";
+    const directory = "templates/50/Hilfe zur Pflege/Bußgeldbescheid";
     await callJson("create_project_branch", { branch });
-    const write = (path: string, content: string) =>
-      callJson("write_template_file", { branch, path: `templates/notiz/${path}`, content });
+    const write = (name: string, content: string) =>
+      callJson("write_template_file", { branch, path: `${directory}/${name}`, content });
     await write(
       "schema.json",
       JSON.stringify({
+        "x-template-id": templateId,
         title: "Notiz",
         type: "object",
         required: ["titel"],
@@ -394,23 +399,36 @@ describe("MCP tools", () => {
     await write("example.json", JSON.stringify({ titel: "Hallo" }));
     await write("main.typ", "#let data = json(bytes(sys.inputs.payload))\n= #data.titel\n");
 
-    expect((await callJson("list_templates", { branch })).templates).toContainEqual({ id: "notiz", title: "Notiz" });
-    expect((await callJson("list_templates", {})).templates).not.toContainEqual({ id: "notiz", title: "Notiz" });
+    const catalogEntry = { id: templateId, path: directory, title: "Notiz" };
+    expect((await callJson("list_templates", { branch })).templates).toContainEqual(catalogEntry);
+    expect((await callJson("list_templates", {})).templates).not.toContainEqual(catalogEntry);
     expect(await callError("list_templates", { branch }, bob)).toContain("Unknown project branch");
-    expect(await callJson("validate_payload", { branch, templateId: "notiz", payload: {} })).toMatchObject({
+    const files = ["schema.json", "main.typ", "example.json"].map((name) => `${directory}/${name}`);
+    expect(
+      (await call("get_template", { branch, templateId })).content.map(({ text }) => text!.split("\n")[0]),
+    ).toEqual(files);
+    expect(await callJson("list_repo_files", { branch, path: directory })).toEqual({
+      files: files.toSorted(),
+      total: 3,
+    });
+    expect((await call("read_repo_file", { branch, path: `${directory}/example.json` })).content[0]!.text).toBe(
+      '{"titel":"Hallo"}',
+    );
+    expect(await callJson("validate_payload", { branch, templateId, payload: {} })).toMatchObject({
       valid: false,
     });
-    const preview = await call("preview_template", { branch, templateId: "notiz", payload: { titel: "Vorschau" } });
+    const preview = await call("preview_template", { branch, templateId });
+    expect(preview.content[1]!.text).toContain("Hallo");
     expect(preview.content[2]).toMatchObject({ type: "image", mimeType: "image/png" });
     expect(Buffer.from(preview.content[2]!.data!, "base64").subarray(0, 8)).toEqual(pngMagic);
 
     await write("main.typ", '#panic(read("/.git/config"))\n');
-    const leaked = await callError("preview_template", { branch, templateId: "notiz" });
+    const leaked = await callError("preview_template", { branch, templateId });
     expect(leaked).toContain("panicked");
     expect(leaked).not.toContain(remote);
 
     const { status, diff } = await callJson("diff_project_branch", { branch });
-    expect(status).toContain("templates/notiz/main.typ");
+    expect(status).toContain("/main.typ");
     expect(diff).toContain('+#panic(read("/.git/config"))');
     expect(await callError("read_repo_file", { branch, path: "../../repo" })).toContain("Invalid path");
   }, 60_000);

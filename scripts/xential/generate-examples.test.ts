@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
@@ -12,7 +12,7 @@ test("generates valid examples and reports per-template failures without overwri
     invalid: { type: "object", properties: { code: { type: "string", pattern: "^XYZ-[0-9]+$" } } },
     kept: { $id: copiedId, type: "object" },
     outdated: { $id: copiedId, type: "object", additionalProperties: false },
-    valid: {
+    "50/Hilfe zur Pflege/Gültig": {
       type: "object",
       additionalProperties: false,
       required: ["customer", "rows", "confirmed", "channel", "choice", "version", "optional"],
@@ -51,7 +51,7 @@ test("generates valid examples and reports per-template failures without overwri
     await Promise.all([
       ...Object.entries(schemas).map(([id, schema]) => Bun.write(template(id, "schema.json"), JSON.stringify(schema))),
       Bun.write(template("malformed", "schema.json"), "{"),
-      mkdir(join(checkout, "templates", "missing"), { recursive: true }),
+      Bun.write(template("missing", "main.typ"), ""),
     ]);
     await Bun.write(template("kept", "example.json"), '{"manual":true}');
     await Bun.write(template("outdated", "example.json"), '{"manual":true}');
@@ -59,7 +59,8 @@ test("generates valid examples and reports per-template failures without overwri
     const script = join(import.meta.dir, "generate-examples.ts");
     const first = await $`${process.execPath} --no-env-file ${script} ${checkout}`.nothrow().quiet();
     expect(first.exitCode).toBe(1);
-    expect(first.text()).toContain("valid: Wrote example.json");
+    const nested = "50/Hilfe zur Pflege/Gültig";
+    expect(first.text()).toContain(`${nested}: Wrote example.json`);
     expect(first.text()).toContain("kept: Kept existing example.json");
     expect(first.stderr.toString()).toContain("invalid: Generated payload fails schema validation at .code");
     expect(first.stderr.toString()).toContain("outdated: Existing example fails schema validation");
@@ -68,7 +69,7 @@ test("generates valid examples and reports per-template failures without overwri
     expect(await Bun.file(template("invalid", "example.json")).exists()).toBe(false);
     expect(await Bun.file(template("kept", "example.json")).text()).toBe('{"manual":true}');
     expect(await Bun.file(template("outdated", "example.json")).text()).toBe('{"manual":true}');
-    const example = Bun.file(template("valid", "example.json"));
+    const example = Bun.file(template(nested, "example.json"));
     expect(await example.json()).toEqual({
       customer: { name: "Exam", birthDate: "2025-01-15" },
       rows: [
@@ -85,7 +86,7 @@ test("generates valid examples and reports per-template failures without overwri
     });
 
     const content = await example.text();
-    await rm(template("valid", "example.json"));
+    await rm(template(nested, "example.json"));
     const second = await $`${process.execPath} --no-env-file ${script} ${checkout}`.nothrow().quiet();
     expect(second.exitCode).toBe(1);
     expect(await example.text()).toBe(content);

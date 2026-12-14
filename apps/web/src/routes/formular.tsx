@@ -77,7 +77,7 @@ function focusField(id: string): boolean {
 }
 
 function Preview({
-  templateId,
+  templatePath,
   title,
   schemaUtils,
   example,
@@ -85,7 +85,7 @@ function Preview({
   invalid,
   className,
 }: {
-  templateId: string;
+  templatePath: string;
   title: string;
   schemaUtils: SchemaUtilsType;
   example: unknown;
@@ -101,7 +101,7 @@ function Preview({
     const timer = setTimeout(async () => {
       try {
         const payload = withRequiredExamples(schemaUtils, schemaUtils.getRootSchema(), formData, example);
-        const svg = await renderPreview(templateId, payload);
+        const svg = await renderPreview(templatePath, payload);
         if (!current) return;
         setUrl(URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })));
         setFailed(false);
@@ -114,7 +114,7 @@ function Preview({
       current = false;
       clearTimeout(timer);
     };
-  }, [templateId, schemaUtils, example, formData]);
+  }, [templatePath, schemaUtils, example, formData]);
 
   useEffect(() => () => (url ? URL.revokeObjectURL(url) : undefined), [url]);
 
@@ -153,6 +153,7 @@ function Preview({
 
 function TemplateForm({
   templateId,
+  templatePath,
   schema,
   example,
   documentPayload,
@@ -162,6 +163,7 @@ function TemplateForm({
   dvelop,
 }: {
   templateId: string;
+  templatePath: string;
   schema: RJSFSchema;
   example: unknown;
   documentPayload?: FormData;
@@ -633,7 +635,7 @@ function TemplateForm({
         </section>
 
         <Preview
-          templateId={templateId}
+          templatePath={templatePath}
           title={title}
           schemaUtils={schemaUtils}
           example={example}
