@@ -28,7 +28,7 @@ RUN apt-get update \
 
 FROM base
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates git openssh-client \
+    && apt-get install -y --no-install-recommends ca-certificates git openssh-client poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=typst /usr/local/bin/typst /usr/local/bin/typst
 RUN bun install --frozen-lockfile --production
