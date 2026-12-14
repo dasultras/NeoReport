@@ -6,6 +6,8 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import type { DvelopForm } from "@/lib/dvelop";
 
+export const alertAction = "col-start-2 mt-1.5 justify-self-start text-foreground";
+
 export function DvelopBanner({
   form,
   state,
@@ -29,11 +31,11 @@ export function DvelopBanner({
         <LogIn />
         <AlertTitle>d.velop-Sitzung abgelaufen</AlertTitle>
         <AlertDescription>
-          <p>Melde dich in d.velop neu an und starte das Dokument noch einmal aus dem Objekt.</p>
-          <a href={relogin} className={buttonVariants({ variant: "outline", size: "sm", className: "mt-2" })}>
-            Neu anmelden
-          </a>
+          Melde dich in d.velop neu an und starte das Dokument noch einmal aus dem Objekt.
         </AlertDescription>
+        <a href={relogin} className={buttonVariants({ variant: "outline", size: "sm", className: alertAction })}>
+          Neu anmelden
+        </a>
       </Alert>
     );
   }
@@ -52,18 +54,16 @@ export function DvelopBanner({
         <RefreshCw />
         <AlertTitle>Das Dokument wurde inzwischen geändert</AlertTitle>
         <AlertDescription>
-          <p>
-            In d.velop gibt es eine neuere Version als die, die du bearbeitest. Lade die aktuelle Fassung und übertrage
-            deine Änderungen dort.
-          </p>
-          <Link
-            to="/dms/dvelop"
-            search={{ ...reload, mode: "edit" }}
-            className={buttonVariants({ variant: "outline", size: "sm", className: "mt-2" })}
-          >
-            Aktuelle Fassung laden
-          </Link>
+          In d.velop gibt es eine neuere Version als die, die du bearbeitest. Lade die aktuelle Fassung und übertrage
+          deine Änderungen dort.
         </AlertDescription>
+        <Link
+          to="/dms/dvelop"
+          search={{ ...reload, mode: "edit" }}
+          className={buttonVariants({ variant: "outline", size: "sm", className: alertAction })}
+        >
+          Aktuelle Fassung laden
+        </Link>
       </Alert>
     );
   }
@@ -73,8 +73,8 @@ export function DvelopBanner({
         <CircleAlert />
         <AlertTitle>Ablage in d.velop prüfen</AlertTitle>
         <AlertDescription>
-          NeoReport hat den Vorgang <span className="font-mono">{state.renderId}</span> gesperrt. Prüfe im DMS, ob das
-          PDF bereits gespeichert wurde.
+          NeoReport hat den Vorgang <span className="font-mono break-all">{state.renderId}</span> gesperrt. Prüfe im
+          DMS, ob das PDF bereits gespeichert wurde.
         </AlertDescription>
       </Alert>
     );

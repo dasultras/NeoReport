@@ -36,8 +36,9 @@ test("fills an invoice with live preview, downloads the PDF and edits it again",
   await page.reload();
   await expect(page.getByRole("heading", { name: "PDF erzeugt" })).toBeVisible();
   await expect(page.getByText("Rechnung", { exact: true })).toBeVisible();
-  await expect(page.getByText('"templateId": "rechnung"')).toBeVisible();
   await capturePrMedia(page, "pdf-erzeugt");
+  await page.getByText("Technische Details").click();
+  await expect(page.getByText('"templateId": "rechnung"')).toBeVisible();
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -72,4 +73,64 @@ test("leaves optional choices empty instead of preselecting the first option", a
   await page.goto("/vorlagen/brief?schritt=2");
 
   await expect(page.getByLabel("Versandart")).toHaveValue("");
+});
+
+test("marks the fields from a 422 and jumps to the first one", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await page.getByRole("link", { name: /^Rechnung/ }).click();
+  await page.getByRole("button", { name: /^\d+ Angaben fehlen$/ }).click();
+  await expect(page.getByLabel("Firma oder Name")).toBeFocused();
+  await capturePrMedia(page, "formular-desktop");
+
+  await page.getByLabel("Firma oder Name").fill("Hofmann Bau GmbH");
+  await page.getByLabel("Straße und Hausnummer").fill("Am Werkhof 7");
+  await page.getByLabel("PLZ").fill("54321");
+  await page.getByLabel("Ort *", { exact: true }).fill("Beispielstadt");
+  await page.getByRole("button", { name: "Weiter" }).click();
+  await page.getByLabel("Rechnungsnummer").fill("RE-2026-0001");
+  await page.getByLabel("Rechnungsdatum").fill("2026-12-10");
+  await page.getByRole("button", { name: "Weiter" }).click();
+  await page.getByLabel("Beschreibung").fill("Wartung");
+  await page.getByLabel("Einzelpreis netto in Euro").fill("480,50");
+  await page.route("**/api/v1/render", (route) =>
+    route.fulfill({
+      status: 422,
+      json: { error: "Invalid payload", details: [{ property: ".kunde.plz", message: "Gib eine gültige PLZ ein." }] },
+    }),
+  );
+  await page.getByRole("button", { name: "PDF erzeugen" }).first().click();
+
+  await expect(page.getByText("Einige Angaben passen nicht zur Vorlage.")).toBeVisible();
+  await expect(page.getByLabel("PLZ")).toBeFocused();
+  await expect(page.getByText("Gib eine gültige PLZ ein.")).toBeVisible();
+  await capturePrMedia(page, "formular-feldfehler");
+});
+
+test("shows the not-found page for an unknown template", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
+  await page.goto("/vorlagen/mahnung");
+
+  await expect(page.getByRole("heading", { level: 1, name: "Vorlage nicht gefunden" })).toBeVisible();
+  await expect(page).toHaveTitle("Vorlage nicht gefunden · NeoReport");
+});
+
+test.describe("mobile", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("switches between inputs and preview", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+    await page.getByRole("link", { name: /^Rechnung/ }).click();
+    await expect(page.getByLabel("Firma oder Name")).toBeVisible();
+    await expect(page.getByRole("button", { name: "PDF erzeugen" })).toBeHidden();
+    await capturePrMedia(page, "formular-mobile");
+
+    await page.getByRole("button", { name: "Vorschau" }).click();
+    await expect(page.getByRole("img", { name: "Vorschau: Rechnung" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByLabel("Firma oder Name")).toBeHidden();
+    await capturePrMedia(page, "formular-mobile-vorschau");
+  });
 });

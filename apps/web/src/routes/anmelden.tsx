@@ -1,32 +1,59 @@
-import { LogIn } from "lucide-react";
+import { CircleAlert, LogIn } from "lucide-react";
 import { useState } from "react";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { AuthPage, authPrimaryAction } from "@/components/auth-page";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { appBase, authClient } from "@/lib/api";
 
 export function AnmeldenPage() {
-  const [failed, setFailed] = useState(false);
+  const [status, setStatus] = useState<"idle" | "pending" | "failed">(() =>
+    new URLSearchParams(window.location.search).has("error") ? "failed" : "idle",
+  );
+  const pending = status === "pending";
 
   async function signIn() {
+    setStatus("pending");
+    const errorCallbackURL = new URL(`${appBase}anmelden`, window.location.origin);
     const search = new URLSearchParams(window.location.search);
-    const { error } = await authClient.signIn.social({
-      provider: "oidc",
-      callbackURL: appBase,
-      // WHY: Better Auth resumes a pending MCP authorization after sign-in when it gets the signed query back
-      ...(search.has("sig") && { oauth_query: search.toString() }),
-    });
-    setFailed(Boolean(error));
+    search.delete("error");
+    search.delete("error_description");
+    if (search.has("sig")) errorCallbackURL.search = search.toString();
+    try {
+      const { error } = await authClient.signIn.social({
+        provider: "oidc",
+        callbackURL: appBase,
+        errorCallbackURL: errorCallbackURL.href,
+        // WHY: Better Auth resumes a pending MCP authorization after sign-in when it gets the signed query back
+        ...(search.has("sig") && { oauth_query: search.toString() }),
+      });
+      if (error) setStatus("failed");
+    } catch {
+      setStatus("failed");
+    }
   }
 
   return (
-    <main className="mx-auto flex min-h-svh max-w-md flex-col justify-center gap-6 p-6">
-      <ThemeToggle className="fixed top-4 right-4" />
-      <h1 className="text-3xl font-bold tracking-tight">NeoReport</h1>
-      {failed ? <p role="alert">Die Anmeldung hat nicht geklappt. Versuch es noch einmal.</p> : null}
-      <Button size="lg" onClick={signIn}>
-        <LogIn aria-hidden="true" data-icon="inline-start" />
-        Mit Single Sign-on anmelden
+    <AuthPage title="Anmelden">
+      <p className="text-muted-foreground">Melde dich mit dem Konto deiner Organisation an.</p>
+      {status === "failed" && (
+        <Alert variant="destructive">
+          <CircleAlert aria-hidden="true" />
+          <AlertTitle>Die Anmeldung hat nicht geklappt.</AlertTitle>
+          <AlertDescription>Versuch es noch einmal.</AlertDescription>
+        </Alert>
+      )}
+      <Button
+        size="lg"
+        className={authPrimaryAction}
+        disabled={pending}
+        focusableWhenDisabled
+        aria-busy={pending || undefined}
+        onClick={signIn}
+      >
+        {pending ? <Spinner data-icon="inline-start" /> : <LogIn aria-hidden="true" data-icon="inline-start" />}
+        {pending ? "Weiterleitung…" : "Mit Single Sign-on anmelden"}
       </Button>
-    </main>
+    </AuthPage>
   );
 }

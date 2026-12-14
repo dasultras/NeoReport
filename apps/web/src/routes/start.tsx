@@ -1,9 +1,14 @@
 import { Link, useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
-import { Search } from "lucide-react";
-import { handOverPdf, PdfDropzone } from "@/components/pdf-input";
-import { Button } from "@/components/ui/button";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { cn } from "cn";
+import { FileUp, Search } from "lucide-react";
+import { useRef, useState } from "react";
+import { handOverPdf, PdfDropzone, PdfInput } from "@/components/pdf-input";
+import { page } from "@/components/route-fallbacks";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { useDocumentTitle } from "@/lib/document-title";
 
 type TemplateSummary = { id: string; title: string; description?: string };
 
@@ -12,60 +17,82 @@ function TemplateCard({ template }: { template: TemplateSummary }) {
     <Link
       to="/vorlagen/$templateId"
       params={{ templateId: template.id }}
-      className="group flex h-full flex-col overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10 transition-shadow outline-none hover:ring-primary/60 focus-visible:ring-3 focus-visible:ring-ring/50"
+      title={template.title}
+      className="flex h-full flex-col gap-2 rounded-lg bg-card p-4 ring-1 ring-foreground/10 outline-none hover:ring-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid active:bg-secondary"
     >
-      <div aria-hidden="true" className="flex h-28 items-end justify-center bg-secondary">
-        <div className="flex h-24 w-32 flex-col gap-1.5 rounded-t-sm bg-background px-3 pt-3 shadow-sm">
-          <span className="h-1.5 w-10 rounded-full bg-primary" />
-          <span className="h-1 w-14 rounded-full bg-muted-foreground/25" />
-          <span className="mt-1.5 h-1.5 w-16 rounded-full bg-foreground/70" />
-          <span className="h-1 w-full rounded-full bg-muted-foreground/25" />
-          <span className="h-1 w-4/5 rounded-full bg-muted-foreground/25" />
-        </div>
-      </div>
-      <div className="flex flex-1 flex-col gap-1.5 p-4">
-        <h3 className="font-bold tracking-tight">{template.title}</h3>
-        {template.description ? <p className="text-sm text-muted-foreground">{template.description}</p> : null}
-      </div>
+      <h3 className="line-clamp-2 font-semibold tracking-[-0.01em]">{template.title}</h3>
+      {template.description ? (
+        <p className="line-clamp-3 text-sm text-muted-foreground">{template.description}</p>
+      ) : null}
     </Link>
   );
 }
 
 export function StartPage() {
+  useDocumentTitle("Neues Dokument erstellen");
   const templates = useLoaderData({ from: "/app/" });
   const { q = "" } = useSearch({ from: "/app/" });
   const navigate = useNavigate({ from: "/" });
+  const [descending, setDescending] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
   const needle = q.trim().toLowerCase();
-  const items = templates.filter(
-    (template) => !needle || `${template.title} ${template.description ?? ""}`.toLowerCase().includes(needle),
-  );
+  const items = templates
+    .filter((template) => !needle || `${template.title} ${template.description ?? ""}`.toLowerCase().includes(needle))
+    .toSorted((a, b) => (descending ? -1 : 1) * a.title.localeCompare(b.title, "de"));
+
+  function openPdf(file: File) {
+    handOverPdf(file);
+    void navigate({ to: "/import" });
+  }
 
   return (
-    <main className="mx-auto flex max-w-7xl flex-col gap-8 px-6 py-9">
+    <main className={`${page} flex flex-col gap-8`}>
       <header className="flex max-w-2xl flex-col gap-1.5">
-        <h1 className="text-3xl font-bold tracking-tight">Neues Dokument erstellen</h1>
+        <h1 className="text-3xl font-bold tracking-[-0.03em]">Neues Dokument erstellen</h1>
         <p className="text-muted-foreground">
           Wähle eine Vorlage. Die Eingabemaske führt dich durch alle Angaben, die Vorschau zeigt dabei sofort das
           fertige Dokument.
         </p>
       </header>
+      <label
+        className={cn(
+          buttonVariants({ variant: "outline", size: "lg" }),
+          "-mt-3 w-full cursor-pointer has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring has-focus-visible:outline-solid md:hidden",
+        )}
+      >
+        <PdfInput onPdf={openPdf} />
+        <FileUp data-icon="inline-start" />
+        PDF weiterbearbeiten
+      </label>
       <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <section aria-labelledby="vorlagen" className="flex flex-col gap-4">
           <h2 id="vorlagen" className="sr-only">
             Vorlagen
           </h2>
-          <InputGroup className="h-11">
-            <InputGroupAddon>
-              <Search />
-            </InputGroupAddon>
-            <InputGroupInput
-              type="search"
-              aria-label="Vorlagen durchsuchen"
-              placeholder="Vorlage suchen, z. B. Rechnung oder Brief"
-              value={q}
-              onChange={(event) => void navigate({ search: { q: event.target.value }, replace: true })}
-            />
-          </InputGroup>
+          <div className="flex flex-wrap gap-2">
+            <InputGroup className="grow basis-80">
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+              <InputGroupInput
+                ref={searchRef}
+                type="search"
+                aria-label="Vorlagen durchsuchen"
+                placeholder="Vorlage suchen, z. B. Rechnung oder Brief"
+                value={q}
+                onChange={(event) => void navigate({ search: { q: event.target.value }, replace: true })}
+              />
+            </InputGroup>
+            <NativeSelect
+              aria-label="Sortierung"
+              className="min-w-37.5"
+              value={descending ? "desc" : "asc"}
+              onChange={(event) => setDescending(event.target.value === "desc")}
+            >
+              <NativeSelectOption value="asc">Titel, A–Z</NativeSelectOption>
+              <NativeSelectOption value="desc">Titel, Z–A</NativeSelectOption>
+            </NativeSelect>
+          </div>
           <p aria-live="polite" className="text-sm text-muted-foreground">
             {items.length} {items.length === 1 ? "Vorlage" : "Vorlagen"}
           </p>
@@ -78,25 +105,33 @@ export function StartPage() {
               ))}
             </ul>
           ) : (
-            <Empty className="border border-dashed">
+            <Empty>
               <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Search />
+                </EmptyMedia>
                 <EmptyTitle>Keine passende Vorlage</EmptyTitle>
                 <EmptyDescription>Für „{q}“ gibt es keine Vorlage. Prüfe die Schreibweise.</EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
-                <Button variant="outline" onClick={() => void navigate({ search: {}, replace: true })}>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    void navigate({ search: {}, replace: true });
+                    searchRef.current?.focus();
+                  }}
+                >
                   Alle Vorlagen zeigen
                 </Button>
               </EmptyContent>
             </Empty>
           )}
         </section>
-        <aside>
+        <aside className="max-md:hidden">
           <PdfDropzone
-            onPdf={(file) => {
-              handOverPdf(file);
-              void navigate({ to: "/import" });
-            }}
+            title="PDF weiterbearbeiten"
+            description="Ziehe ein PDF hierher, das mit NeoReport erstellt wurde. Vorlage und alle Eingaben werden wiederhergestellt."
+            onPdf={openPdf}
           />
         </aside>
       </div>

@@ -3,6 +3,16 @@ import { createAuthClient } from "better-auth/react";
 import { hc } from "hono/client";
 
 export const appBase = new URL(document.baseURI).pathname;
-export const api = hc<App>(appBase);
 export const authClient = createAuthClient({ basePath: `${appBase}api/auth` });
-export const me = api.api.v1.me.$get().then((response) => (response.ok ? response.json() : null));
+export const me = hc<App>(appBase)
+  .api.v1.me.$get()
+  .then((response) => (response.ok ? response.json() : null));
+
+// WHY: an expired OIDC session leads back to sign-in; d.velop sessions show their own banner instead
+async function fetchWithSession(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const response = await fetch(input, init);
+  if (response.status === 401 && (await me)?.sessionSource === "oidc") location.assign(`${appBase}anmelden`);
+  return response;
+}
+
+export const api = hc<App>(appBase, { fetch: fetchWithSession });

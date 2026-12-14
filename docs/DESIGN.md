@@ -96,9 +96,11 @@ components:
   glass-nav:
     backgroundColor: "{colors.card}"
     rounded: "{rounded.full}"
-    padding: "{spacing.sm}"
+    padding: "{spacing.xs}"
   tab-item-active:
-    textColor: "{colors.primary}"
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.primary-foreground}"
+    rounded: "{rounded.full}"
     typography: "{typography.label-sm}"
   tab-item-inactive:
     textColor: "{colors.muted-foreground}"
@@ -119,6 +121,7 @@ Palette aus Polycure: Electric Violet (`#8B5CF6`) als Markenakzent auf Zinc-Neut
 
 - `primary` ist in beiden Modi `#7C3AED`: Weiß auf `#8B5CF6` erreicht nur 4,2:1, auf `#7C3AED` 5,7:1.
 - `#8B5CF6` bleibt Fokusring (`ring`) im Dunkelmodus.
+- Aktive Einträge in Header-Navigation, Tab-Bar und Verwaltungsnavigation sind eine `primary`-Fläche mit `primary-foreground`-Text (5,7:1). `primary` ist nie Textfarbe: Auf `secondary` erreicht es im Dunkelmodus nur 2,65:1. Links stehen deshalb in `foreground` mit Unterstreichung.
 - `secondary`, `muted` und `accent` teilen sich eine Fläche (`secondary`); `accent` ist nach shadcn-Konvention die Hover-Fläche, nicht die Markenfarbe.
 - `input` nutzt die `subtle`-Grautöne aus Polycure, damit Eingaberahmen 3:1 Kontrast erreichen.
 - `success` und `warning` sind die `ok`- und `warn`-Töne aus Polycure, für Status-Badges wie „Aktuell“ oder „Wird wiederholt“. Fehler bleiben `destructive`.
