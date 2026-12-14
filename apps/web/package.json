@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "typecheck": "tsc --noEmit",
+    "dev": "bun --no-env-file --bun vite",
+    "build": "bun --no-env-file --bun vite build",
+    "typecheck": "bun check --no-script",
     "test": "bun test"
   },
   "devDependencies": {
