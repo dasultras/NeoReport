@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "bun check --no-script",
+    "verify": "bun check",
     "test": "bun test --no-env-file"
   },
   "dependencies": {

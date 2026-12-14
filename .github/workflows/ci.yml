@@ -48,14 +48,14 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - run: bun install --frozen-lockfile
       - name: Quality
-        run: bun run check
+        run: bun run verify
       - name: Unit tests
         run: bun run test
       - name: Xential fixture tooling
         working-directory: scripts/xential
         run: |
           bun --no-env-file install --frozen-lockfile
-          bun --no-env-file run check
+          bun --no-env-file check
           bun --no-env-file run test
       - name: Build
         run: bun run build
