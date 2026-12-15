@@ -17,8 +17,6 @@ updates:
       # UPSTREAM: https://github.com/oxc-project/oxc/issues/30164 (linux-x64 prebuilds require BMI2/AVX2)
       - dependency-name: oxlint
         versions: [">=1.95.0"]
-      - dependency-name: oxfmt
-        versions: [">=0.80.0"]
 
   - package-ecosystem: github-actions
     directory: /

@@ -53,7 +53,7 @@ const fieldVariants = cva("group/field flex w-full gap-2", {
     orientation: {
       vertical: "flex-col *:w-full [&>.sr-only]:w-auto",
       horizontal:
-        "flex-row items-center pointer-coarse:min-h-11 has-[>[data-slot=field-content]]:items-start pointer-coarse:*:data-[slot=field-label]:items-center pointer-coarse:*:data-[slot=field-label]:self-stretch *:data-[slot=field-label]:flex-auto has-[>[data-slot=field-content]]:[&>[role=checkbox],[role=radio]]:mt-px",
+        "flex-row items-center has-[>[data-slot=field-content]]:items-start *:data-[slot=field-label]:flex-auto pointer-coarse:min-h-11 pointer-coarse:*:data-[slot=field-label]:items-center pointer-coarse:*:data-[slot=field-label]:self-stretch has-[>[data-slot=field-content]]:[&>[role=checkbox],[role=radio]]:mt-px",
       responsive:
         "flex-col *:w-full @md/field-group:flex-row @md/field-group:items-center @md/field-group:*:w-auto @md/field-group:has-[>[data-slot=field-content]]:items-start @md/field-group:*:data-[slot=field-label]:flex-auto [&>.sr-only]:w-auto @md/field-group:has-[>[data-slot=field-content]]:[&>[role=checkbox],[role=radio]]:mt-px",
     },
@@ -96,8 +96,8 @@ function FieldLabel({ className, variant, ...props }: React.ComponentProps<typeo
       className={cn(
         "group/field-label peer/field-label flex w-fit gap-2 leading-snug group-data-[disabled=true]/field:opacity-50 has-[>[data-slot=field]]:rounded-lg has-[>[data-slot=field]]:border has-[>[data-slot=field]]:has-[:focus-visible]:outline-2 has-[>[data-slot=field]]:has-[:focus-visible]:outline-offset-2 has-[>[data-slot=field]]:has-[:focus-visible]:outline-ring has-[>[data-slot=field]]:has-[:focus-visible]:outline-solid",
         variant === "option"
-          ? "hover:bg-muted/50 active:bg-muted has-data-disabled:pointer-events-none has-data-checked:border-primary has-data-checked:bg-primary/5 has-data-checked:hover:bg-primary/5 has-data-checked:active:bg-primary/10 *:data-[slot=field]:gap-3 *:data-[slot=field]:p-3.5 **:data-[slot=field-content]:gap-1 [&_[data-slot=field-content]>[data-slot=field-label]]:font-bold"
-          : "has-data-checked:border-primary/30 has-data-checked:bg-primary/5 has-[>[data-slot=field]]:not-has-[:disabled,[data-disabled],[data-checked]]:hover:bg-muted/50 has-[>[data-slot=field]]:not-has-[:disabled,[data-disabled],[data-checked]]:active:bg-muted has-data-checked:not-has-[:disabled,[data-disabled]]:active:bg-primary/10 *:data-[slot=field]:p-2.5 dark:has-data-checked:border-primary/20 dark:has-data-checked:bg-primary/10 dark:has-data-checked:not-has-[:disabled,[data-disabled]]:active:bg-primary/15",
+          ? "hover:bg-muted/50 active:bg-muted has-data-checked:border-primary has-data-checked:bg-primary/5 has-data-checked:hover:bg-primary/5 has-data-checked:active:bg-primary/10 has-data-disabled:pointer-events-none *:data-[slot=field]:gap-3 *:data-[slot=field]:p-3.5 **:data-[slot=field-content]:gap-1 [&_[data-slot=field-content]>[data-slot=field-label]]:font-bold"
+          : "has-data-checked:border-primary/30 has-data-checked:bg-primary/5 has-data-checked:not-has-[:disabled,[data-disabled]]:active:bg-primary/10 has-[>[data-slot=field]]:not-has-[:disabled,[data-disabled],[data-checked]]:hover:bg-muted/50 has-[>[data-slot=field]]:not-has-[:disabled,[data-disabled],[data-checked]]:active:bg-muted *:data-[slot=field]:p-2.5 dark:has-data-checked:border-primary/20 dark:has-data-checked:bg-primary/10 dark:has-data-checked:not-has-[:disabled,[data-disabled]]:active:bg-primary/15",
         "has-[>[data-slot=field]]:w-full has-[>[data-slot=field]]:flex-col",
         className,
       )}

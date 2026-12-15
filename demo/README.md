@@ -24,7 +24,7 @@ cd demo
 bun install --frozen-lockfile
 bun x --no-install shadcn add @remocn/soft-blur-in --yes
 python3 scripts/prepare.py Trailer
-bun run check
+bun run verify
 bun x --no-install remotion render src/index.tsx Trailer work/a-trailer.mp4 --color-space=bt709 --crf=16
 ```
 
