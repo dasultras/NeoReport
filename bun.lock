@@ -27,7 +27,7 @@
         "@scalar/hono-api-reference": "^0.12.31",
         "better-auth": "^1.7.30",
         "drizzle-orm": "^0.45.4",
-        "hono": "^4.13.24",
+        "hono": "^5.0.1",
         "pg-boss": "^12.41.0",
       },
     },
@@ -55,7 +55,7 @@
         "better-auth": "^1.7.30",
         "class-variance-authority": "^0.7.1",
         "cn": "^0.5.2",
-        "hono": "^4.13.24",
+        "hono": "^5.0.1",
         "lucide-react": "^1.91.0",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
@@ -624,7 +624,7 @@
 
     "graceful-fs": ["graceful-fs@4.2.12", "", {}, "sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw=="],
 
-    "hono": ["hono@4.13.24", "", {}, "sha512-p981GJXImXdtToFBi2P9SiopUeDDqGiFYj/J29F0bNw9QiiTS/pyU5MwA2VhJCOdg0BD9rCamVrxVSv23PxPeg=="],
+    "hono": ["hono@5.0.1", "", {}, "sha512-siurwv4W+0FS3eK2HSrvq01HB3HPC4dQCKtjiKVArZfCFgZldKjAqjrSJwjGTFY3oDjOrholT29hcV/VzMiiWw=="],
 
     "human-signals": ["human-signals@8.0.1", "", {}, "sha512-eKCa6bwnJhvxj14kZk5NCPc6Hb6BdsU9DZcOnmQKSnO1VKrfV0zCvtttPZUsBvjmNDn8rpcJfpwSYnHBjc95MQ=="],
 
