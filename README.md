@@ -9,7 +9,7 @@
 
 ## Entwicklung
 
-Voraussetzungen: Bun, Node.js ≥ 26 (Playwright), Docker, git und [Typst 0.14.2](https://github.com/typst/typst/releases/tag/v0.14.2).
+Voraussetzungen: Bun ≥ 1.4.4, Node.js ≥ 26 (Playwright), Docker, git und [Typst 0.14.2](https://github.com/typst/typst/releases/tag/v0.14.2).
 
 ```sh
 bun install
@@ -25,7 +25,7 @@ Die API klont beim Start die Vorlagen aus `GIT_REPO_URL`, standardmäßig das De
 | Befehl             | Zweck                                                     |
 | ------------------ | --------------------------------------------------------- |
 | `bun run dev`      | startet `compose.dev.yml` und Web-Apps                    |
-| `bun run check`    | TypeScript, Oxlint ohne Warnungen, Oxfmt                  |
+| `bun run verify`   | `bun check`, Oxlint ohne Warnungen, `bun fmt --check`     |
 | `bun run fix`      | Lint- und Format-Fixes                                    |
 | `bun run test`     | Unit-Tests; der Render-Test prüft mit veraPDF in Docker   |
 | `bun run test:e2e` | Playwright-E2E; braucht die Dienste aus `compose.dev.yml` |

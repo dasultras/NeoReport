@@ -12,13 +12,9 @@
     "dev": "docker compose -f compose.dev.yml up -d --wait && bun run dev:apps",
     "dev:apps": "bun run --filter '*' --parallel dev",
     "build": "bun run --filter '*' build",
-    "check": "bun run check:type && bun run check:lint && bun run check:format",
-    "check:type": "bun run --filter '*' typecheck && tsc -p e2e",
-    "check:lint": "oxlint --deny-warnings .",
-    "check:format": "oxfmt --check .",
-    "fix": "bun run fix:lint && bun run fix:format",
-    "fix:lint": "oxlint --fix .",
-    "fix:format": "oxfmt .",
+    "verify": "bun run typecheck && oxlint --deny-warnings . && bun fmt --check .",
+    "typecheck": "bun run --filter '*' typecheck && bun check -p e2e",
+    "fix": "oxlint --fix . && bun fmt .",
     "test": "bun run --filter '*' test && bun test dev",
     "test:e2e": "playwright test -c e2e",
     "db:generate": "bun run --filter @neoreport/shared db:generate",
@@ -26,11 +22,9 @@
     "init-env": "bun dev/init-env.ts"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@types/bun": "^1.4.5",
-    "oxfmt": "0.79.0",
-    "oxlint": "1.94.0",
-    "typescript": "^7.0.2"
+    "oxlint": "1.94.0"
   },
   "engines": {
     "bun": ">=1.4.4",

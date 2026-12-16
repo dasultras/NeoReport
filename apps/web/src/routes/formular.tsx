@@ -552,7 +552,7 @@ function TemplateForm({
                     aria-current={isCurrent ? "step" : undefined}
                     onClick={() => goToStep(index)}
                     className={cn(
-                      "flex h-full w-full flex-col items-start gap-1 rounded-md border p-3 text-left outline-none hover:bg-muted/50 active:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid",
+                      "flex h-full w-full flex-col items-start gap-1 rounded-md border p-3 text-left outline-none hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid active:bg-muted",
                       isCurrent && "border-primary bg-primary/5 hover:bg-primary/5 active:bg-primary/10",
                     )}
                   >

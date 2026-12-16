@@ -1,0 +1,19 @@
+[fmt]
+flavor = "oxfmt"
+printWidth = 120
+endOfLine = "lf"
+ignorePatterns = [
+  "node_modules",
+  "dist",
+  "*lock*",
+  ".agents",
+  ".claude",
+  "/.release-please-manifest.json",
+  "/CHANGELOG.md",
+  ".env*",
+  "**/.env*",
+  "**/drizzle/",
+]
+
+[fmt.sortTailwindcss]
+stylesheet = "./apps/web/src/index.css"

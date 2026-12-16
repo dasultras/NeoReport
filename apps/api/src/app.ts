@@ -1,5 +1,6 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serveStatic } from "@hono/bun";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { createPaperlessAdapter } from "@neoreport/adapter-paperless";
 import { render as renders, renderStatus, renderTarget, user as users } from "@neoreport/shared/db/schema";
@@ -10,7 +11,6 @@ import { Scalar } from "@scalar/hono-api-reference";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Handler } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { serveStatic } from "hono/bun";
 import { PgBoss } from "pg-boss";
 import { adminApiKeyRoutes } from "./admin-api-keys";
 import { adminAuditRoutes } from "./admin-audit";
