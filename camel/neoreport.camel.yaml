@@ -247,6 +247,8 @@
         - idempotentConsumer:
             idempotentRepository: acceptedMessages
             eager: false
+            completionEager: true
+            removeOnFailure: false
             expression:
               simple:
                 expression: "${exchangeProperty.messageId}"
