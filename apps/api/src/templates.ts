@@ -77,7 +77,7 @@ export async function scanTemplateRepo(dir: string): Promise<TemplateRepo> {
     if (!(await Bun.file(join(dir, path, "main.typ")).exists())) continue;
     const schema: RJSFSchema = await Bun.file(join(dir, file)).json();
     const id = Object.hasOwn(schema, "x-template-id") ? schema["x-template-id"] : segments.length === 3 && segments[1];
-    if (typeof id !== "string" || !id.trim() || id === "." || id === ".." || /[/\\]/.test(id)) {
+    if (typeof id !== "string" || !/^[A-Za-z0-9._~-]+$/.test(id) || id === "." || id === "..") {
       throw new Error(`Invalid or missing template ID in ${path}/schema.json`);
     }
     if (templates.has(id)) throw new Error(`Duplicate template ID ${id} in ${path}/schema.json`);

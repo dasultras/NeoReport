@@ -48,6 +48,14 @@ describe("template repository", () => {
     });
   });
 
+  test.each(["brief#2", "brief?2", "brief%20neu"])("rejects URL-ambiguous template ID %s", async (id) => {
+    const dir = await mkdtemp(join(workDir, "invalid-id-"));
+    const path = join(dir, "templates/brief");
+    await Bun.write(join(path, "main.typ"), "Brief");
+    await Bun.write(join(path, "schema.json"), JSON.stringify({ "x-template-id": id }));
+    await expect(scanTemplateRepo(dir)).rejects.toThrow("Invalid or missing template ID");
+  });
+
   test("requires unique explicit IDs for nested templates", async () => {
     const dir = join(workDir, "invalid-catalog");
     const first = join(dir, "templates/50/Erstes Schreiben");
