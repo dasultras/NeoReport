@@ -19,11 +19,11 @@ Teste die Leserechte in einem privaten Browserfenster mit `reader` und dem Passw
 
 ### Betrieb und Tests
 
-`bun run dev:alfresco` startet [Compose](../../compose.alfresco.yml), baut die Web-App und startet [NeoReport](http://localhost:3050/) mit einer temporären Kopie der Demo-Vorlagen. Für die Vorbefüllung startest du in ACA. Nur die Rechnung hat in der Demo ein Feldmapping.
+`bun run dev:alfresco` startet [Compose](../../dev/alfresco/compose.yml), baut die Web-App und startet [NeoReport](http://localhost:3050/) mit einer temporären Kopie der Demo-Vorlagen. Für die Vorbefüllung startest du in ACA. Nur die Rechnung hat in der Demo ein Feldmapping.
 
 Für den Browser-Test lässt du den Prozess laufen und führst in einem zweiten Terminal `bun run test:alfresco` aus. Bei der ersten Verwendung installiert `bunx playwright install chromium` den benötigten Browser.
 
-Mit Strg+C stoppst du NeoReport. `docker compose -f compose.alfresco.yml down` beendet die Container und erhält die Daten in den Volumes. Um nur die Dienste samt ACA zu starten, nutze `docker compose -f compose.alfresco.yml up --build -d --wait`.
+Mit Strg+C stoppst du NeoReport. `docker compose -f dev/alfresco/compose.yml down` beendet die Container und erhält die Daten in den Volumes. Um nur die Dienste samt ACA zu starten, nutze `docker compose -f dev/alfresco/compose.yml up --build -d --wait`.
 
 Die lokale Demo nutzt ACS Community 25.2.0 mit Solr, Keycloak auf Port 8180 und getrennten PostgreSQL-Datenbanken für ACS und NeoReport. Das Provisioning richtet die Benutzer und die Kundenakte mit den Rollen `Collaborator` und `Consumer` ein. Die Demo-Zugangsdaten sind öffentlich und nur für lokale Tests gedacht. Share, Office-Konvertierung, Events und Stapelverarbeitung gehören nicht zu diesem interaktiven Ablauf.
 

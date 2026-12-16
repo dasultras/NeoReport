@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { $ } from "bun";
-import realm from "./alfresco/neoreport-realm.json";
+import realm from "./neoreport-realm.json";
 
 const client = realm.clients.find((item) => item.clientId === "neoreport");
 if (!client?.secret) throw new Error("Missing NeoReport demo client");
