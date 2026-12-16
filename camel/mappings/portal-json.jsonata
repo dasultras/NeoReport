@@ -1,0 +1,22 @@
+{
+  "kunde": {
+    "name": customer.company,
+    "strasse": customer.address.street,
+    "plz": customer.address.postalCode,
+    "ort": customer.address.city,
+    "kundennummer": customer.id
+  },
+  "rechnung": {
+    "nummer": invoice.number,
+    "datum": invoice.date,
+    "bestellung": orderId
+  },
+  "positionen": [lines.{
+    "beschreibung": title,
+    "details": description,
+    "menge": quantity,
+    "einheit": $lookup({ "piece": "Stk.", "hour": "Std.", "flat": "Pauschal", "month": "Monat", "km": "km" }, unit),
+    "einzelpreis": unitPrice,
+    "ust": vatRate
+  }]
+}

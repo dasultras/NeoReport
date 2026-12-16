@@ -1,0 +1,4 @@
+Rechnungsnummer;Rechnungsdatum;Kundennummer;Kunde;Strasse;PLZ;Ort;Bestellung;Artikel;Menge;Einheit;Einzelpreis;USt
+RE-2026-0101;10.12.2026;K-10233;Hofmann Bau GmbH;Am Werkhof 7;54321;Beispielstadt;PO-88412;Wartung Lüftungsanlage;1;Pauschal;480,00;19
+RE-2026-0101;10.12.2026;K-10233;Hofmann Bau GmbH;Am Werkhof 7;54321;Beispielstadt;PO-88412;Techniker vor Ort;6,5;Std.;78,50;19
+RE-2026-0101;10.12.2026;K-10233;Hofmann Bau GmbH;Am Werkhof 7;54321;Beispielstadt;PO-88412;Fachbuch Raumlufttechnik;2;Stk.;39,90;7
