@@ -1,6 +1,6 @@
 import { chmod, copyFile, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import type { Environment } from "@neoreport/shared/env";
 import { findSchemaDefinition, type RJSFSchema } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
@@ -72,11 +72,10 @@ export async function gitEnv(env: Environment, baseDir: string): Promise<Record<
 export async function scanTemplateRepo(dir: string): Promise<TemplateRepo> {
   const templates = new Map<string, Template>();
   for await (const file of new Bun.Glob("templates/**/schema.json").scan(dir)) {
-    const segments = file.split(sep).join("/").split("/");
-    const path = segments.slice(0, -1).join("/");
+    const path = dirname(file).split(sep).join("/");
     if (!(await Bun.file(join(dir, path, "main.typ")).exists())) continue;
     const schema: RJSFSchema = await Bun.file(join(dir, file)).json();
-    const id = Object.hasOwn(schema, "x-template-id") ? schema["x-template-id"] : segments.length === 3 && segments[1];
+    const id = schema["x-template-id"];
     if (typeof id !== "string" || !/^[A-Za-z0-9._~-]+$/.test(id) || id === "." || id === "..") {
       throw new Error(`Invalid or missing template ID in ${path}/schema.json`);
     }

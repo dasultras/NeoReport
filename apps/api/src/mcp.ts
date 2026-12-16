@@ -36,7 +36,7 @@ const listLimit = 200;
 
 const instructions = `NeoReport renders documents from Typst templates kept in a git repository:
 - list_templates returns each template's stable id and directory path under templates/.
-- Each template directory contains main.typ (Typst source that reads sys.inputs.payload), schema.json (JSON Schema of the form data), and optionally example.json (sample form data for previews).
+- Each template directory contains main.typ (Typst source that reads sys.inputs.payload), schema.json (JSON Schema of the form data with a unique, stable x-template-id), and optionally example.json (sample form data for previews).
 - packages/<namespace>/<name>/<version>/: shared Typst packages, imported as @<namespace>/<name>:<version>
 Without branch, tools read the published templates. Changes go through a project branch:
 create_project_branch → list_repo_files / get_template / read_repo_file → write_template_file / edit_template_file → preview_template → diff_project_branch → commit_project_branch.`;

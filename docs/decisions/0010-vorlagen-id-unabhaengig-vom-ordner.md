@@ -16,9 +16,9 @@ Fachbereiche organisieren ihre Vorlagen in verschachtelten Ordnern. DMS-Verknüp
 
 ## Entscheidung
 
-Verschachtelte Vorlagen geben ihre ID als `x-template-id` in `schema.json` an. Beim Laden ordnet NeoReport die ID dem gefundenen Ordner zu. Für direkte Vorlagenordner ist der Ordnername die Standard-ID.
+Jede Vorlage gibt ihre ID als `x-template-id` in `schema.json` an. Beim Laden ordnet NeoReport die ID dem gefundenen Ordner zu.
 
 ## Konsequenzen
 
 - Fachliche Ordner lassen sich umbenennen, ohne bestehende Zuordnungen zu ändern.
-- Die Vorlagensuche meldet doppelte IDs als Fehler.
+- Die Vorlagensuche meldet fehlende, ungültige oder doppelte IDs als Fehler.

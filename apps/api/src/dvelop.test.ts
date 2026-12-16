@@ -107,8 +107,6 @@ beforeAll(async () => {
   await $`git clone --quiet --depth 1 ${parseEnv({}).GIT_REPO_URL} ${source}`;
   await mkdir(join(source, invoiceParent), { recursive: true });
   await rename(join(source, "templates/rechnung"), join(source, invoicePath));
-  const schema = Bun.file(join(source, invoicePath, "schema.json"));
-  await Bun.write(schema, JSON.stringify({ ...(await schema.json()), "x-template-id": "rechnung" }));
   await Bun.write(join(source, invoicePath, "dms-bindings.json"), JSON.stringify(fakeBindings));
   await $`git -C ${source} add -A`;
   await $`git -C ${source} -c user.name=Test -c user.email=test@neoreport.local commit --quiet -m ${"test: bind invoices"}`;
