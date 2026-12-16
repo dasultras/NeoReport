@@ -10,6 +10,8 @@
       - onException:
           exception:
             - org.apache.camel.http.base.HttpOperationFailedException
+          redeliveryPolicy:
+            logExhausted: false
           steps:
             - log:
                 message: "source=${exchangeProperty.source} file=${file:name} result=failed status=${exception.statusCode}"
@@ -28,9 +30,11 @@
       - onException:
           exception:
             - java.lang.Exception
+          redeliveryPolicy:
+            logExhausted: false
           steps:
             - log:
-                message: "source=${exchangeProperty.source} file=${file:name} result=failed reason=${exception.message}"
+                message: "source=${exchangeProperty.source} file=${file:name} result=failed error=${exception.class.simpleName}"
                 loggingLevel: WARN
             - setBody:
                 expression:
@@ -79,7 +83,7 @@
               expression: "true"
           steps:
             - log:
-                message: "source=${exchangeProperty.source} result=failed reason=${exception.message}"
+                message: "source=${exchangeProperty.source} result=failed error=${exception.class.simpleName}"
                 loggingLevel: WARN
             - removeHeaders:
                 pattern: "*"
@@ -242,6 +246,7 @@
       steps:
         - idempotentConsumer:
             idempotentRepository: acceptedMessages
+            eager: false
             expression:
               simple:
                 expression: "${exchangeProperty.messageId}"

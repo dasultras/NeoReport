@@ -22,6 +22,13 @@
     </xsl:if>
   </xsl:function>
 
+  <!-- The net price applies to the base quantity, which defaults to 1 -->
+  <xsl:function name="nr:einzelpreis" as="element()?">
+    <xsl:param name="amount" as="xs:decimal?"/>
+    <xsl:param name="base" as="xs:decimal?"/>
+    <xsl:sequence select="nr:number('einzelpreis', string($amount div ($base, 1)[1]))"/>
+  </xsl:function>
+
   <!-- UN/ECE Rec 20/21 unit codes to the units of the invoice template; unknown codes fail its schema -->
   <xsl:function name="nr:einheit" as="element()?">
     <xsl:param name="code" as="xs:string?"/>

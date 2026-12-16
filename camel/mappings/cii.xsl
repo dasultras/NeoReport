@@ -32,12 +32,13 @@
         <array key="positionen">
           <xsl:for-each select="$transaction/ram:IncludedSupplyChainTradeLineItem">
             <xsl:variable name="quantity" select="ram:SpecifiedLineTradeDelivery/ram:BilledQuantity"/>
+            <xsl:variable name="price" select="ram:SpecifiedLineTradeAgreement/ram:NetPriceProductTradePrice"/>
             <map>
               <xsl:sequence select="nr:string('beschreibung', ram:SpecifiedTradeProduct/ram:Name)"/>
               <xsl:sequence select="nr:string('details', ram:SpecifiedTradeProduct/ram:Description)"/>
               <xsl:sequence select="nr:number('menge', $quantity)"/>
               <xsl:sequence select="nr:einheit($quantity/@unitCode)"/>
-              <xsl:sequence select="nr:number('einzelpreis', ram:SpecifiedLineTradeAgreement/ram:NetPriceProductTradePrice/ram:ChargeAmount)"/>
+              <xsl:sequence select="nr:einzelpreis($price/ram:ChargeAmount, $price/ram:BasisQuantity)"/>
               <xsl:sequence select="nr:number('ust', ram:SpecifiedLineTradeSettlement/ram:ApplicableTradeTax/ram:RateApplicablePercent)"/>
             </map>
           </xsl:for-each>

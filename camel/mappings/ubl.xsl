@@ -32,7 +32,7 @@
               <xsl:sequence select="nr:string('details', cac:Item/cbc:Description[1])"/>
               <xsl:sequence select="nr:number('menge', cbc:InvoicedQuantity)"/>
               <xsl:sequence select="nr:einheit(cbc:InvoicedQuantity/@unitCode)"/>
-              <xsl:sequence select="nr:number('einzelpreis', cac:Price/cbc:PriceAmount)"/>
+              <xsl:sequence select="nr:einzelpreis(cac:Price/cbc:PriceAmount, cac:Price/cbc:BaseQuantity)"/>
               <xsl:sequence select="nr:number('ust', cac:Item/cac:ClassifiedTaxCategory/cbc:Percent)"/>
             </map>
           </xsl:for-each>
