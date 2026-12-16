@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { migrateDatabase } from "@neoreport/shared/db";
 import { parseEnv } from "@neoreport/shared/env";
 import { pruneAudit } from "./admin-audit";
-import { app, boss, dms, pdfs } from "./app";
+import { app, boss, batchDms, pdfs } from "./app";
 import { startBatchWorker } from "./batch";
 import { database } from "./db";
 import { loadTemplateRepo } from "./templates";
@@ -24,7 +24,7 @@ const templates = await loadTemplateRepo(env, templatesDir);
 console.log(`Templates ${[...templates.templates.keys()].join(", ")} at ${templates.commitSha}`);
 await pdfs.prune();
 setInterval(() => pdfs.prune().catch(console.error), 60 * 60 * 1000);
-await startBatchWorker({ boss, database, dms, pdfs });
+await startBatchWorker({ boss, database, dms: batchDms, pdfs });
 const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : undefined;
 const server = Bun.serve({
   hostname: env.HOST,

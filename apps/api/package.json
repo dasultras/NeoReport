@@ -19,6 +19,7 @@
     "@hono/bun": "1.0.1",
     "@hono/zod-openapi": "^1.6.4",
     "@modelcontextprotocol/server": "2.5.0",
+    "@neoreport/adapter-alfresco": "workspace:*",
     "@neoreport/adapter-dvelop": "workspace:*",
     "@neoreport/adapter-paperless": "workspace:*",
     "@neoreport/shared": "workspace:*",

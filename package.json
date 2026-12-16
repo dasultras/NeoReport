@@ -11,6 +11,8 @@
   "scripts": {
     "dev": "docker compose -f compose.dev.yml up -d --wait && bun run dev:apps",
     "dev:apps": "bun run --filter '*' --parallel dev",
+    "dev:alfresco": "docker compose -f compose.alfresco.yml up --build -d --wait && bun run --cwd apps/web build && bun --no-env-file dev/alfresco.ts",
+    "test:alfresco": "playwright test -c e2e/alfresco.config.ts",
     "build": "bun run --filter '*' build",
     "verify": "bun run typecheck && oxlint --deny-warnings . && bun fmt --check .",
     "typecheck": "bun run --filter '*' typecheck && bun check -p e2e",
