@@ -12,6 +12,7 @@ describe("HTTP API", () => {
   test.each([
     ["GET", "/api/v1/me"],
     ["GET", "/api/v1/templates"],
+    ["GET", "/api/v1/templates/rechnung"],
     ["GET", "/api/v1/templates/rechnung/schema"],
     ["POST", "/api/v1/render"],
     ["GET", "/api/v1/fonts"],
@@ -45,6 +46,7 @@ describe("HTTP API", () => {
         "/health": expect.any(Object),
         "/api/v1/me": expect.any(Object),
         "/api/v1/templates": expect.any(Object),
+        "/api/v1/templates/{templateId}": expect.any(Object),
         "/api/v1/templates/{templateId}/schema": expect.any(Object),
         "/api/v1/render": expect.any(Object),
         "/api/v1/fonts": expect.any(Object),

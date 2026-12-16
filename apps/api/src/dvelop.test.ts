@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -45,6 +45,8 @@ const invoice = {
   positionen: [{ beschreibung: "Wartung", menge: 1, einheit: "Pauschal", einzelpreis: 480, ust: 19 }],
 };
 const objects = `/api/v1/dms/dvelop/${fakeRepoId}/objects`;
+const invoiceParent = "templates/50/Hilfe zur Pflege";
+const invoicePath = `${invoiceParent}/Rechnung #1`;
 let workDir: string;
 
 type Stored = { renderId: string; objectId: string; versionId?: string; href?: string; linked?: boolean };
@@ -103,7 +105,9 @@ beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), "neoreport-dvelop-"));
   const source = join(workDir, "source");
   await $`git clone --quiet --depth 1 ${parseEnv({}).GIT_REPO_URL} ${source}`;
-  await Bun.write(join(source, "templates/rechnung/dms-bindings.json"), JSON.stringify(fakeBindings));
+  await mkdir(join(source, invoiceParent), { recursive: true });
+  await rename(join(source, "templates/rechnung"), join(source, invoicePath));
+  await Bun.write(join(source, invoicePath, "dms-bindings.json"), JSON.stringify(fakeBindings));
   await $`git -C ${source} add -A`;
   await $`git -C ${source} -c user.name=Test -c user.email=test@neoreport.local commit --quiet -m ${"test: bind invoices"}`;
   await loadTemplateRepo(parseEnv({ GIT_REPO_URL: source }), join(workDir, "repo"));
@@ -122,6 +126,21 @@ afterAll(async () => {
 });
 
 describe("gateway and silent SSO", () => {
+  test("finds the moved template and serves its example and Typst source", async () => {
+    const response = await call(fakeSessions.writer, "/api/v1/templates/rechnung");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      path: invoicePath,
+      schema: { "x-template-id": "rechnung" },
+      example: { kunde: expect.any(Object) },
+    });
+
+    const path = invoicePath.split("/").map(encodeURIComponent).join("/");
+    const source = await call(fakeSessions.writer, `/api/v1/repo/${path}/main.typ`);
+    expect(source.status).toBe(200);
+    expect(await source.text()).toBe(await Bun.file(join(workDir, "source", invoicePath, "main.typ")).text());
+  });
+
   test("a valid AuthSessionId signs in the d.velop user with the role of their IdP group", async () => {
     const response = await call(fakeSessions.writer, "/api/v1/me");
 

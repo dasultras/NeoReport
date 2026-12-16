@@ -35,4 +35,16 @@ test("serves repository files and fonts for the browser preview", async ({ page 
   expect(await main.text()).toContain("@corp/design");
   expect((await page.request.get("/api/v1/repo/.github/workflows/ci.yml")).status()).toBe(404);
   expect((await page.request.get("/api/v1/repo/templates/../.git/config")).status()).toBe(404);
+
+  const letter = await page.request.get("/api/v1/templates/brief");
+  expect(letter.status()).toBe(200);
+  const detail = await letter.json();
+  expect(detail).toMatchObject({
+    path: "templates/50/Übungen/Geschäftsbrief",
+    schema: { "x-template-id": "brief" },
+    example: expect.any(Object),
+  });
+  const pdf = await page.request.post("/api/v1/render", { data: { templateId: "brief", payload: detail.example } });
+  expect(pdf.status()).toBe(200);
+  expect((await pdf.body()).subarray(0, 5).toString()).toBe("%PDF-");
 });

@@ -138,14 +138,13 @@ const formularRoute = createRoute({
     version,
   }),
   loader: async ({ params: { templateId }, deps: { dmsObjectId, dokument, repoId, docId, bindingId, version } }) => {
-    const [schema, example, dms, document] = await Promise.all([
-      api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } }).catch(() => undefined),
-      fetch(`${appBase}api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`).catch(() => undefined),
+    const [template, dms, document] = await Promise.all([
+      api.api.v1.templates[":templateId"].$get({ param: { templateId } }).catch(() => undefined),
       api.api.v1.dms.status.$get().catch(() => undefined),
       dokument ? (findDocument(dokument) ?? loadDocument(dokument)) : undefined,
     ]);
-    if (schema?.status === 404) return undefined;
-    if (!schema?.ok || !dms?.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
+    if (template?.status === 404) return undefined;
+    if (!template?.ok || !dms?.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
     if (dokument && typeof document !== "object") {
       throw redirect({ to: "/fertig/$documentId", params: { documentId: dokument } });
     }
@@ -163,9 +162,11 @@ const formularRoute = createRoute({
             })
             .catch(() => undefined)
         : undefined;
+    const { path, schema, example } = await template.json();
     return {
-      schema: (await schema.json()) as RJSFSchema,
-      example: example?.ok ? ((await example.json()) as unknown) : undefined,
+      templatePath: path,
+      schema: schema as RJSFSchema,
+      example,
       documentPayload:
         typeof document === "object" && document.templateId === templateId ? document.payload : undefined,
       dms: dmsStatus,

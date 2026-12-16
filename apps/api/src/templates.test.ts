@@ -5,7 +5,14 @@ import { join } from "node:path";
 import { extractEnvelope } from "@neoreport/shared/envelope";
 import { parseEnv } from "@neoreport/shared/env";
 import { $ } from "bun";
-import { type TemplateRepo, loadTemplateRepo, render, templateRepo, validatePayload } from "./templates";
+import {
+  type TemplateRepo,
+  loadTemplateRepo,
+  render,
+  scanTemplateRepo,
+  templateRepo,
+  validatePayload,
+} from "./templates";
 
 let workDir: string;
 let repo: TemplateRepo;
@@ -39,6 +46,32 @@ describe("template repository", () => {
       property: ".kunde.name",
       message: "must have required property 'Firma oder Name'",
     });
+  });
+
+  test.each([{}, { "x-template-id": "brief#2" }, { "x-template-id": "brief?2" }, { "x-template-id": "brief%20neu" }])(
+    "rejects missing or invalid IDs in direct template folders: %j",
+    async (schema) => {
+      const dir = await mkdtemp(join(workDir, "invalid-id-"));
+      const path = join(dir, "templates/brief");
+      await Bun.write(join(path, "main.typ"), "Brief");
+      await Bun.write(join(path, "schema.json"), JSON.stringify(schema));
+      await expect(scanTemplateRepo(dir)).rejects.toThrow("Invalid or missing template ID");
+    },
+  );
+
+  test("requires unique explicit IDs for nested templates", async () => {
+    const dir = join(workDir, "invalid-catalog");
+    const first = join(dir, "templates/50/Erstes Schreiben");
+    const second = join(dir, "templates/50/Zweites Schreiben");
+    await Bun.write(join(first, "main.typ"), "Erstes Schreiben");
+    await Bun.write(join(first, "schema.json"), "{}");
+    await expect(scanTemplateRepo(dir)).rejects.toThrow("Invalid or missing template ID");
+
+    const schema = JSON.stringify({ "x-template-id": "schreiben" });
+    await Bun.write(join(first, "schema.json"), schema);
+    await Bun.write(join(second, "main.typ"), "Zweites Schreiben");
+    await Bun.write(join(second, "schema.json"), schema);
+    await expect(scanTemplateRepo(dir)).rejects.toThrow("Duplicate template ID schreiben");
   });
 
   test("keeps referenced internal values out of the PDF envelope", async () => {
