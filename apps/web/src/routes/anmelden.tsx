@@ -18,11 +18,19 @@ export function AnmeldenPage() {
     const search = new URLSearchParams(window.location.search);
     search.delete("error");
     search.delete("error_description");
-    if (search.has("sig")) errorCallbackURL.search = search.toString();
+    const folder = search.get("alfrescoFolder");
+    const documentId = search.get("alfrescoDocument");
+    const callbackURL =
+      documentId && /^[a-f0-9-]{36}$/i.test(documentId)
+        ? `${appBase}alfresco/${documentId}`
+        : folder
+          ? `${appBase}?${new URLSearchParams({ alfrescoFolder: folder })}`
+          : appBase;
+    if (search.has("sig") || folder || documentId) errorCallbackURL.search = search.toString();
     try {
       const { error } = await authClient.signIn.social({
         provider: "oidc",
-        callbackURL: appBase,
+        callbackURL,
         errorCallbackURL: errorCallbackURL.href,
         // WHY: Better Auth resumes a pending MCP authorization after sign-in when it gets the signed query back
         ...(search.has("sig") && { oauth_query: search.toString() }),

@@ -19,6 +19,14 @@ describe("environment", () => {
     expect(env.AUDIT_RETENTION_DAYS).toBe(0);
   });
 
+  test("requires both Alfresco URLs", () => {
+    const source = { DMS_ADAPTER: "alfresco", ALFRESCO_URL: "https://dms.example.com/alfresco" };
+    expect(() => parseEnv(source)).toThrow();
+    expect(() => parseEnv({ ...source, ALFRESCO_APP_URL: "file:///aca" })).toThrow();
+    const env = { ...source, ALFRESCO_APP_URL: "https://aca.example.com" };
+    expect(parseEnv(env)).toMatchObject(env);
+  });
+
   test("accepts a Paperless-ngx DMS adapter", () => {
     const source = { DMS_ADAPTER: "paperless", PAPERLESS_URL: "http://127.0.0.1:8000", PAPERLESS_TOKEN: "token" };
     expect(parseEnv(source)).toMatchObject(source);

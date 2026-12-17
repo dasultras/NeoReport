@@ -18,7 +18,7 @@ import { objectParam, repos } from "@/lib/dvelop";
 import { dvelopExpired, errorToast } from "@/lib/error-texts";
 import { formatFileSize } from "@/lib/format";
 
-const adapterLabels: Record<string, string> = { dvelop: "d.velop", paperless: "Paperless-ngx" };
+const adapterLabels: Record<string, string> = { alfresco: "Alfresco", dvelop: "d.velop", paperless: "Paperless-ngx" };
 
 function LinkRepair({
   dms,
@@ -214,7 +214,7 @@ export function FertigPage() {
             <Link
               to="/vorlagen/$templateId"
               params={{ templateId: doc.templateId }}
-              search={{ dokument: doc.id }}
+              search={doc.dms?.adapter === "alfresco" ? { dmsObjectId: doc.dms.objectId } : { dokument: doc.id }}
               className={buttonVariants({ variant: "outline" })}
             >
               <Pencil data-icon="inline-start" />

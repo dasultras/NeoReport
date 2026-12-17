@@ -1,5 +1,5 @@
-import { open, readdir, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { open, unlink } from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
 import { findSchemaDefinition, retrieveSchema, type RJSFSchema } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
 
@@ -136,10 +136,12 @@ async function main() {
     throw new Error("Usage: bun --no-env-file scripts/xential/generate-examples.ts <templates-checkout>");
 
   const templatesDir = join(checkout, "templates");
-  const entries = (await readdir(templatesDir, { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-    .map((entry) => entry.name)
-    .toSorted();
+  const dirs = new Set<string>();
+  for await (const path of new Bun.Glob("**/{schema.json,main.typ}").scan(templatesDir)) {
+    const dir = dirname(path).split(sep).join("/");
+    if (dir !== ".") dirs.add(dir);
+  }
+  const entries = [...dirs].toSorted();
   if (!entries.length) throw new Error("No template directories found");
 
   for (const id of entries) {

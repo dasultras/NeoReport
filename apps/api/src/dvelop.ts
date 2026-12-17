@@ -29,7 +29,8 @@ import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { database } from "./db";
-import { failure, fieldErrors, fieldsOf, versionEnvelope, versionPayload, writeDocument } from "./dvelop-documents";
+import { failure, fieldErrors, fieldsOf, versionEnvelope, writeDocument } from "./dvelop-documents";
+import { versionPayload } from "./dms-documents";
 import { errorSchema } from "./errors";
 import { type AppEnv, groupRole, provisionMembership, requireAdmin, requireWriter } from "./rbac";
 import { type TemplateRepo, payloadMaxBytes, templateRepo } from "./templates";
@@ -118,16 +119,16 @@ export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
 const bindingCache = new WeakMap<TemplateRepo, Promise<Binding[]>>();
 
 async function readBindings(repo: TemplateRepo): Promise<Binding[]> {
-  const files = [...repo.files].filter(
-    (path) => path === "dms-bindings.json" || /^templates\/[^/]+\/dms-bindings\.json$/.test(path),
-  );
+  const files = [
+    { path: "dms-bindings.json", id: undefined },
+    ...[...repo.templates.values()].map(({ path, id }) => ({ path: `${path}/dms-bindings.json`, id })),
+  ].filter(({ path }) => repo.files.has(path));
   const lists = await Promise.all(
-    files.map(async (path) => {
-      const folder = path === "dms-bindings.json" ? undefined : path.split("/")[1];
+    files.map(async ({ path, id }) => {
       return bindingsSchema.parse(await Bun.file(join(repo.dir, path)).json()).map((binding) => {
-        const templateId = folder ?? binding.templateId;
-        if (!templateId || (folder && binding.templateId && binding.templateId !== folder)) {
-          throw new Error(`${path}: binding ${binding.bindingId} needs the templateId of its folder`);
+        const templateId = id ?? binding.templateId;
+        if (!templateId || (id && binding.templateId && binding.templateId !== id)) {
+          throw new Error(`${path}: binding ${binding.bindingId} needs the template ID`);
         }
         return { ...binding, templateId };
       });

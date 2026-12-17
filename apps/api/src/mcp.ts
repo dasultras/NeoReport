@@ -29,13 +29,14 @@ const branch = projectBranch
   );
 const templateId = z.string().describe("Template id from list_templates");
 const payload = z.record(z.string(), z.unknown()).describe("Form data matching the template's schema.json");
-const filePath = z.string().describe("Path relative to the repository root, e.g. templates/rechnung/main.typ");
+const filePath = z
+  .string()
+  .describe("Path relative to the repository root, e.g. templates/50/Hilfe zur Pflege/Bußgeldbescheid/main.typ");
 const listLimit = 200;
 
 const instructions = `NeoReport renders documents from Typst templates kept in a git repository:
-- templates/<id>/main.typ: Typst source, reads the form data from sys.inputs.payload
-- templates/<id>/schema.json: JSON Schema of the form data
-- templates/<id>/example.json: sample form data for previews
+- list_templates returns each template's stable id and directory path under templates/.
+- Each template directory contains main.typ (Typst source that reads sys.inputs.payload), schema.json (JSON Schema of the form data with a unique, stable x-template-id), and optionally example.json (sample form data for previews).
 - packages/<namespace>/<name>/<version>/: shared Typst packages, imported as @<namespace>/<name>:<version>
 Without branch, tools read the published templates. Changes go through a project branch:
 create_project_branch → list_repo_files / get_template / read_repo_file → write_template_file / edit_template_file → preview_template → diff_project_branch → commit_project_branch.`;
@@ -74,7 +75,7 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
       {
         title: "List templates",
         description:
-          "List the templates with id, title and description, plus the repository commit and the Typst version that renders them. Fits when a templateId is needed for get_template, validate_payload or preview_template. Returns JSON { commitSha, typstVersion, templates }. For file paths outside the template catalog use list_repo_files.",
+          "List the templates with stable id, repository-relative directory path, title and description, plus the repository commit and Typst version. Use the id for get_template, validate_payload or preview_template. Returns JSON { commitSha, typstVersion, templates }. For file paths outside the template catalog use list_repo_files.",
         inputSchema: z.object({ branch }),
         annotations: { readOnlyHint: true },
       },
@@ -84,7 +85,7 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
           commitSha: repo.commitSha,
           typstVersion: repo.typstVersion,
           templates: [...repo.templates.values()]
-            .map(({ id, title, description }) => ({ id, title, description }))
+            .map(({ id, path, title, description }) => ({ id, path, title, description }))
             .toSorted((a, b) => a.title.localeCompare(b.title, "de")),
         });
       },
@@ -101,16 +102,16 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
       },
       async (args) => {
         const repo = await repoFor(actor().userId, args.branch);
-        const { id } = templateOf(repo, args.templateId);
+        const { path } = templateOf(repo, args.templateId);
         const block = (name: string, text: string) => ({
           type: "text" as const,
-          text: `templates/${id}/${name}\n${text}`,
+          text: `${path}/${name}\n${text}`,
         });
-        const example = await readText(repo, `templates/${id}/example.json`).catch(() => "(file does not exist)");
+        const example = await readText(repo, `${path}/example.json`).catch(() => "(file does not exist)");
         return {
           content: [
-            block("schema.json", await readText(repo, `templates/${id}/schema.json`)),
-            block("main.typ", await readText(repo, `templates/${id}/main.typ`)),
+            block("schema.json", await readText(repo, `${path}/schema.json`)),
+            block("main.typ", await readText(repo, `${path}/main.typ`)),
             block("example.json", example),
           ],
         };
@@ -127,7 +128,7 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
           path: z
             .string()
             .optional()
-            .describe("Directory to list, e.g. templates/rechnung; omit for the whole repository"),
+            .describe("Directory to list, e.g. templates/50/Hilfe zur Pflege; omit for the whole repository"),
         }),
         annotations: { readOnlyHint: true },
       },
@@ -193,7 +194,7 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
       async (args) => {
         const repo = await repoFor(actor().userId, args.branch);
         const template = templateOf(repo, args.templateId);
-        const data = args.payload ?? JSON.parse(await readText(repo, `templates/${template.id}/example.json`));
+        const data = args.payload ?? JSON.parse(await readText(repo, `${template.path}/example.json`));
         const errors = validatePayload(template, data, repo.validator);
         if (errors.length > 0) return { ...json({ valid: false, errors }), isError: true };
         const pages = await preview(repo, template, data, args.pdfStandardCheck ?? false);
@@ -237,7 +238,7 @@ export function mcpHandler(env: Environment, audit?: typeof recordAudit) {
       {
         title: "Write file",
         description:
-          "Write a UTF-8 text file into a project branch, e.g. templates/angebot/main.typ, creating directories as needed and replacing any existing content; JSON files must parse. Returns JSON { branch, path }. Fits new files and complete rewrites; edit_template_file changes one passage, delete_template_file removes a file. Changes stay in the working copy until commit_project_branch.",
+          "Write a UTF-8 text file into a project branch, creating directories as needed and replacing any existing content; JSON files must parse. Returns JSON { branch, path }. Fits new files and complete rewrites; edit_template_file changes one passage, delete_template_file removes a file. Changes stay in the working copy until commit_project_branch.",
         inputSchema: z.object({ branch: projectBranch, path: filePath, content: z.string() }),
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       },

@@ -89,8 +89,16 @@ const zugriffRoute = createRoute({
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
-  beforeLoad: async () => {
-    if (!(await me)) throw redirect({ to: "/anmelden", replace: true });
+  beforeLoad: async ({ location }) => {
+    if (await me) return;
+    const search = new URLSearchParams(location.searchStr);
+    const folder = search.get("alfrescoFolder");
+    const document = location.pathname.match(/^\/alfresco\/([a-f0-9-]+)$/i)?.[1];
+    throw redirect({
+      to: "/anmelden",
+      search: { alfrescoFolder: folder ?? undefined, alfrescoDocument: document },
+      replace: true,
+    });
   },
   component: () => (
     <AppShell>
@@ -99,14 +107,44 @@ const appRoute = createRoute({
   ),
 });
 
+async function alfrescoNode(objectId: string) {
+  const response = await api.api.v1.dms.alfresco[":objectId"].$get({
+    param: { objectId: encodeURIComponent(objectId) },
+  });
+  if (!response.ok) throw new Error("Das Alfresco-Objekt fehlt oder du hast keinen Zugriff darauf.");
+  return response.json();
+}
+
+const alfrescoRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "alfresco/$objectId",
+  pendingComponent: FormularPending,
+  loader: async ({ params: { objectId } }) => {
+    const { templateId, isFolder } = await alfrescoNode(objectId);
+    if (isFolder || !templateId) throw new Error("Das ist kein NeoReport-Dokument.");
+    throw redirect({
+      to: "/vorlagen/$templateId",
+      params: { templateId },
+      search: { dmsObjectId: objectId },
+      replace: true,
+    });
+  },
+});
+
 const startRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/",
-  validateSearch: (search: Record<string, unknown>): { q?: string } => ({ q: text(search.q) }),
-  loader: async () => {
+  validateSearch: (search: Record<string, unknown>): { q?: string; alfrescoFolder?: string } => ({
+    q: text(search.q),
+    alfrescoFolder: text(search.alfrescoFolder),
+  }),
+  loaderDeps: ({ search }) => ({ alfrescoFolder: search.alfrescoFolder }),
+  loader: async ({ deps: { alfrescoFolder } }) => {
+    const folder = alfrescoFolder ? await alfrescoNode(alfrescoFolder) : undefined;
+    if (folder && !folder.isFolder) throw new Error("Das Ziel ist kein Alfresco-Ordner.");
     const response = await api.api.v1.templates.$get().catch(() => undefined);
     if (!response?.ok) throw new Error("Die Vorlagen konnten nicht geladen werden.");
-    return response.json();
+    return { templates: await response.json(), folderName: folder?.name };
   },
   pendingComponent: StartPending,
   component: lazyRouteComponent(() => import("@/routes/start"), "StartPage"),
@@ -138,14 +176,13 @@ const formularRoute = createRoute({
     version,
   }),
   loader: async ({ params: { templateId }, deps: { dmsObjectId, dokument, repoId, docId, bindingId, version } }) => {
-    const [schema, example, dms, document] = await Promise.all([
-      api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } }).catch(() => undefined),
-      fetch(`${appBase}api/v1/repo/templates/${encodeURIComponent(templateId)}/example.json`).catch(() => undefined),
+    const [template, dms, document] = await Promise.all([
+      api.api.v1.templates[":templateId"].$get({ param: { templateId } }).catch(() => undefined),
       api.api.v1.dms.status.$get().catch(() => undefined),
       dokument ? (findDocument(dokument) ?? loadDocument(dokument)) : undefined,
     ]);
-    if (schema?.status === 404) return undefined;
-    if (!schema?.ok || !dms?.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
+    if (template?.status === 404) return undefined;
+    if (!template?.ok || !dms?.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
     if (dokument && typeof document !== "object") {
       throw redirect({ to: "/fertig/$documentId", params: { documentId: dokument } });
     }
@@ -158,14 +195,18 @@ const formularRoute = createRoute({
       dmsObjectId && dmsStatus.enabled && dmsStatus.adapter !== "dvelop"
         ? await api.api.v1.dms.objects[":objectId"].prefill
             .$get({
-              param: { objectId: dmsObjectId },
+              param: { objectId: encodeURIComponent(dmsObjectId) },
               query: { templateId },
             })
             .catch(() => undefined)
         : undefined;
+    if (dmsObjectId && dmsStatus.adapter === "alfresco" && !prefill?.ok)
+      throw new Error("Das Dokument oder der Ordner konnte nicht aus Alfresco geladen werden.");
+    const { path, schema, example } = await template.json();
     return {
-      schema: (await schema.json()) as RJSFSchema,
-      example: example?.ok ? ((await example.json()) as unknown) : undefined,
+      templatePath: path,
+      schema: schema as RJSFSchema,
+      example,
       documentPayload:
         typeof document === "object" && document.templateId === templateId ? document.payload : undefined,
       dms: dmsStatus,
@@ -408,6 +449,7 @@ const routeTree = rootRoute.addChildren([
   dvelopRoute.addChildren([dvelopPageRoute]),
   appRoute.addChildren([
     startRoute,
+    alfrescoRoute,
     formularRoute,
     fertigRoute,
     importRoute,

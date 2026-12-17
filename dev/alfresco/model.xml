@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model name="nr:neoreport" xmlns="http://www.alfresco.org/model/dictionary/1.0">
+  <imports>
+    <import uri="http://www.alfresco.org/model/dictionary/1.0" prefix="d"/>
+  </imports>
+  <namespaces>
+    <namespace uri="https://neoreport.example/model/1.0" prefix="nr"/>
+  </namespaces>
+  <aspects>
+    <aspect name="nr:data">
+      <title>Kundendaten</title>
+      <properties>
+        <property name="nr:customer">
+          <title>Kunde</title>
+          <type>d:text</type>
+        </property>
+        <property name="nr:customerNumber">
+          <title>Kundennummer</title>
+          <type>d:text</type>
+        </property>
+        <property name="nr:costCenter">
+          <title>Kostenstelle</title>
+          <type>d:text</type>
+        </property>
+      </properties>
+    </aspect>
+    <aspect name="nr:customerFolder">
+      <title>Kundenordner</title>
+      <parent>nr:data</parent>
+    </aspect>
+    <aspect name="nr:managed">
+      <title>NeoReport</title>
+      <parent>nr:data</parent>
+      <properties>
+        <property name="nr:renderId">
+          <title>Render-ID</title>
+          <type>d:text</type>
+          <index enabled="true"><tokenised>false</tokenised></index>
+        </property>
+        <property name="nr:templateId">
+          <title>Vorlagen-ID</title>
+          <type>d:text</type>
+        </property>
+        <property name="nr:invoiceNumber">
+          <title>Rechnungsnummer</title>
+          <type>d:text</type>
+        </property>
+        <property name="nr:invoiceDate">
+          <title>Rechnungsdatum</title>
+          <type>d:text</type>
+        </property>
+      </properties>
+    </aspect>
+  </aspects>
+</model>

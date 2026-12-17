@@ -228,7 +228,11 @@ export function schemaFromWizard(capture: unknown): { templateId: string; schema
   }
   return {
     templateId: capture.templateId,
-    schema: { $schema: "http://json-schema.org/draft-07/schema#", ...objectSchema(pages, required) },
+    schema: {
+      $schema: "http://json-schema.org/draft-07/schema#",
+      "x-template-id": capture.templateId,
+      ...objectSchema(pages, required),
+    },
   };
 }
 

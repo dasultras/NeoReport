@@ -1,12 +1,12 @@
 import { chmod, copyFile, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import type { Environment } from "@neoreport/shared/env";
 import { findSchemaDefinition, type RJSFSchema } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
 import { $ } from "bun";
 
-export type Template = { id: string; title: string; description?: string; schema: RJSFSchema };
+export type Template = { id: string; path: string; title: string; description?: string; schema: RJSFSchema };
 export type TemplateRepo = {
   dir: string;
   commitSha: string;
@@ -22,7 +22,7 @@ export const payloadMaxBytes = 100 * 1024;
 
 // WHY: Typst attaches files only from source, so this wrapper adds the envelope and keeps templates unaware of it
 const envelope = `
-#let template = "/templates/" + sys.inputs.template
+#let template = sys.inputs.template
 #pdf.attach("payload.json", bytes(sys.inputs.payload), relationship: "data", mime-type: "application/json", description: "Formulardaten")
 #pdf.attach("schema.json", read(template + "/schema.json", encoding: none), relationship: "supplement", mime-type: "application/schema+json", description: "Formularschema")
 #pdf.attach("manifest.json", bytes(sys.inputs.manifest), relationship: "source", mime-type: "application/json", description: "Herkunft")
@@ -71,10 +71,16 @@ export async function gitEnv(env: Environment, baseDir: string): Promise<Record<
 
 export async function scanTemplateRepo(dir: string): Promise<TemplateRepo> {
   const templates = new Map<string, Template>();
-  for await (const path of new Bun.Glob("templates/*/schema.json").scan(dir)) {
-    const id = path.split("/")[1]!;
-    const schema: RJSFSchema = await Bun.file(join(dir, path)).json();
-    templates.set(id, { id, title: schema.title ?? id, description: schema.description, schema });
+  for await (const file of new Bun.Glob("templates/**/schema.json").scan(dir)) {
+    const path = dirname(file).split(sep).join("/");
+    if (!(await Bun.file(join(dir, path, "main.typ")).exists())) continue;
+    const schema: RJSFSchema = await Bun.file(join(dir, file)).json();
+    const id = schema["x-template-id"];
+    if (typeof id !== "string" || !/^[A-Za-z0-9._~-]+$/.test(id) || id === "." || id === "..") {
+      throw new Error(`Invalid or missing template ID in ${path}/schema.json`);
+    }
+    if (templates.has(id)) throw new Error(`Duplicate template ID ${id} in ${path}/schema.json`);
+    templates.set(id, { id, path, title: schema.title ?? id, description: schema.description, schema });
   }
   return {
     dir,
@@ -156,7 +162,7 @@ async function compile(
       "--ignore-embedded-fonts",
       ...format,
       "--input",
-      `template=${template.id}`,
+      `template=/${template.path}`,
       "--input",
       `payload=${encodedPayload}`,
       "--input",

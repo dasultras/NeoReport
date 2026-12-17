@@ -6,7 +6,9 @@ import { gitEnv, templateRepo } from "./templates";
 
 // INVARIANT: agents only ever write branches under mcp/, so GIT_BRANCH and human branches stay untouched
 const branchPattern = /^mcp\/[a-z0-9][a-z0-9-]*(?:[./][a-z0-9][a-z0-9-]*)*$/;
-const segmentPattern = /^[\w-][\w.-]*$/;
+// Trailing dots/spaces and 8.3 aliases can resolve to a different file on Windows.
+const invalidSegmentPattern = /^[.\s]|[.\s]$|[<>:"\\|?*~\p{Cc}]/u;
+const devicePattern = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/i;
 
 type Author = { name: string; email: string };
 
@@ -30,9 +32,13 @@ export async function projectBranchDir(userId: string, branch: string): Promise<
   return dir;
 }
 
+function validSegment(segment: string): boolean {
+  return segment.length > 0 && !invalidSegmentPattern.test(segment) && !devicePattern.test(segment);
+}
+
 export async function repoPath(dir: string, path: string): Promise<string> {
   const segments = path.split("/");
-  if (!segments.every((segment) => segmentPattern.test(segment))) throw new Error(`Invalid path ${path}`);
+  if (!segments.every(validSegment)) throw new Error(`Invalid path ${path}`);
   const prefixes = segments.map((_, index) => join(dir, ...segments.slice(0, index + 1)));
   const stats = await Promise.all(prefixes.map((prefix) => lstat(prefix).catch(() => undefined)));
   if (stats.some((entry) => entry?.isSymbolicLink())) throw new Error(`Invalid path ${path}`);
@@ -134,15 +140,14 @@ export async function deleteProjectFile(userId: string, branch: string, path: st
 }
 
 export async function listRepoFiles(dir: string, prefix = ""): Promise<string[]> {
+  const directory = prefix.replace(/^\/+|\/+$/g, "");
+  if (directory) await repoPath(dir, directory);
   const list = async (...flags: string[]) => (await git(dir, ["ls-files", "-z", ...flags])).split("\0").filter(Boolean);
   const deleted = new Set(await list("--deleted"));
-  const directory = prefix.replace(/^\/+|\/+$/g, "");
   return (await list("--cached", "--others", "--exclude-standard"))
     .filter(
       (path) =>
-        !deleted.has(path) &&
-        (!directory || path.startsWith(`${directory}/`)) &&
-        path.split("/").every((segment) => segmentPattern.test(segment)),
+        !deleted.has(path) && (!directory || path.startsWith(`${directory}/`)) && path.split("/").every(validSegment),
     )
     .toSorted();
 }

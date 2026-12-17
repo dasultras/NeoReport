@@ -29,6 +29,7 @@ Nicht rein gehören Fachregeln und Abläufe (sie stehen in [APP.md](../APP.md)),
 | [0007](0007-envelope-per-wrapper.md)                | Ein Wrapper des Servers hängt den Envelope an                        |
 | [0008](0008-dms-mapping-im-schema.md)               | DMS-Feldzuordnung über `x-dms-property` im `schema.json`             |
 | [0009](0009-pdf-ablage-im-volume.md)                | Erzeugte PDFs liegen befristet in einem Volume                       |
+| [0010](0010-vorlagen-id-unabhaengig-vom-ordner.md)  | Verschachtelte Vorlagen haben eine pfadunabhängige ID                |
 
 ## Vorlage
 

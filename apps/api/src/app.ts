@@ -2,13 +2,22 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/bun";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
+import { AlfrescoPermissionError, AlfrescoPartialWriteError, createAlfrescoAdapter } from "@neoreport/adapter-alfresco";
 import { createPaperlessAdapter } from "@neoreport/adapter-paperless";
 import { render as renders, renderStatus, renderTarget, user as users } from "@neoreport/shared/db/schema";
-import { DmsConflictError, DmsNotFoundError, extractDmsProperties, prefillFromDms } from "@neoreport/shared/dms";
+import {
+  DmsConflictError,
+  DmsNotFoundError,
+  DmsSessionExpiredError,
+  DmsValidationError,
+  extractDmsProperties,
+  prefillFromDms,
+  schemaMappings,
+} from "@neoreport/shared/dms";
 import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
 import { Scalar } from "@scalar/hono-api-reference";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import type { Handler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { PgBoss } from "pg-boss";
@@ -19,6 +28,7 @@ import { auditV1Requests, recordAudit } from "./audit-request";
 import { auth, handleAuthRequest, machineKeyConfigIds } from "./auth";
 import { batchRoutes } from "./batch";
 import { database } from "./db";
+import { hashOperation, versionPayload } from "./dms-documents";
 import { errorMessage, errorSchema } from "./errors";
 import { dvelopRoutes, dvelopUser } from "./dvelop";
 import { mcpRoute } from "./mcp";
@@ -39,10 +49,26 @@ const appOrigin = new URL(env.BETTER_AUTH_URL).origin;
 const mcp = mcpRoute(env);
 export const boss = new PgBoss(env.DATABASE_URL);
 export const pdfs = createPdfStore(env);
-export const dms =
+const alfresco =
+  env.DMS_ADAPTER === "alfresco"
+    ? createAlfrescoAdapter({
+        baseUrl: env.ALFRESCO_URL,
+        appUrl: env.ALFRESCO_APP_URL,
+        accessToken: async (headers: Headers) => {
+          const accounts = await auth.api.listUserAccounts({ headers });
+          const account = accounts.find(({ providerId }) => providerId === "oidc");
+          if (!account) throw new Error("Missing OIDC account");
+          const { accessToken } = await auth.api.getAccessToken({ headers, body: { accountId: account.id } });
+          if (!accessToken) throw new Error("Missing Alfresco access token");
+          return accessToken;
+        },
+      })
+    : undefined;
+export const batchDms =
   env.DMS_ADAPTER === "paperless"
     ? createPaperlessAdapter({ baseUrl: env.PAPERLESS_URL, token: env.PAPERLESS_TOKEN })
     : undefined;
+const adapter = alfresco ?? batchDms;
 const webDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
 const webIndex = Bun.file(join(webDist, "index.html"));
 const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : "";
@@ -85,15 +111,19 @@ const payloadLimit = bodyLimit({ maxSize: payloadMaxBytes });
 const invalidPayloadSchema = errorSchema.extend({
   details: z.array(z.object({ property: z.string().optional(), message: z.string().optional() })),
 });
-const dmsFailureSchema = errorSchema.extend({ renderId: z.uuid() });
+const dmsFailureSchema = errorSchema.extend({ renderId: z.uuid(), partial: z.boolean().optional() });
 const dmsScalar = z.union([z.string(), z.number(), z.boolean()]);
 const dmsContextSchema = z.object({
   objectId: z.string(),
   versionId: z.string().optional(),
   href: z.string().optional(),
+  name: z.string().optional(),
+  canWrite: z.boolean().optional(),
+  isFolder: z.boolean().optional(),
   properties: z.record(z.string(), z.union([dmsScalar, z.array(dmsScalar)])),
 });
 const dmsStoredSchema = z.object({
+  fileName: z.string().optional(),
   renderId: z.uuid(),
   objectId: z.string(),
   versionId: z.string().optional(),
@@ -160,6 +190,27 @@ const schemaRoute = createRoute({
     },
     401: { description: "No session" },
     404: { description: "Unknown template", content: { "application/json": { schema: errorSchema } } },
+  },
+});
+
+const templateRoute = createRoute({
+  method: "get",
+  path: "/api/v1/templates/{templateId}",
+  request: schemaRoute.request,
+  responses: {
+    ...schemaRoute.responses,
+    200: {
+      description: "Template directory, payload schema and optional example",
+      content: {
+        "application/json": {
+          schema: z.object({
+            path: z.string(),
+            schema: z.record(z.string(), z.unknown()),
+            example: z.unknown().optional(),
+          }),
+        },
+      },
+    },
   },
 });
 
@@ -260,6 +311,26 @@ const dmsStatusRoute = createRoute({
   },
 });
 
+const alfrescoRoute = createRoute({
+  method: "get",
+  path: "/api/v1/dms/alfresco/{objectId}",
+  request: { params: z.object({ objectId: z.guid() }) },
+  responses: {
+    200: {
+      description: "Alfresco launch context",
+      content: {
+        "application/json": {
+          schema: z.object({ name: z.string(), isFolder: z.boolean(), templateId: z.string().optional() }),
+        },
+      },
+    },
+    401: { description: "No session" },
+    403: { description: "No access" },
+    404: { description: "Unknown Alfresco object" },
+    502: { description: "Alfresco request failed" },
+  },
+});
+
 const dmsPrefillRoute = createRoute({
   method: "get",
   path: "/api/v1/dms/objects/{objectId}/prefill",
@@ -277,6 +348,7 @@ const dmsPrefillRoute = createRoute({
       },
     },
     401: { description: "No session" },
+    403: { description: "No access" },
     404: {
       description: "No DMS configured, unknown template or unknown DMS object",
       content: { "application/json": { schema: errorSchema } },
@@ -308,6 +380,7 @@ const dmsEnvelopeRoute = createRoute({
       },
     },
     401: { description: "No session" },
+    403: { description: "No access" },
     404: {
       description: "No DMS configured or unknown DMS object",
       content: { "application/json": { schema: errorSchema } },
@@ -340,7 +413,8 @@ const dmsStoreRoute = createRoute({
             expectedVersion: z.string().optional(),
             bindingId: z.string().optional(),
             renderId: z.uuid().optional().openapi({
-              description: "Retry of an earlier render; returns the DMS object stored under its uniqueTag, if any",
+              description:
+                "Reuse the same ID for retries. Alfresco also accepts a client-generated ID on the first request.",
             }),
           }),
         },
@@ -517,6 +591,17 @@ const routes = app
     if (!template) return c.json({ error: "Unknown template" }, 404);
     return c.json(template.schema, 200);
   })
+  .openapi(templateRoute, async (c) => {
+    const repo = templateRepo();
+    const template = repo.templates.get(c.req.valid("param").templateId);
+    if (!template) return c.json({ error: "Unknown template" }, 404);
+    const { path, schema } = template;
+    const examplePath = `${path}/example.json`;
+    const example: unknown = repo.files.has(examplePath)
+      ? await Bun.file(join(repo.dir, examplePath)).json()
+      : undefined;
+    return c.json({ path, schema, example }, 200);
+  })
   .openapi(fontsRoute, (c) =>
     c.json(
       [...templateRepo().files].filter((path) => path.startsWith("fonts/") && /\.(otf|ttf|ttc)$/i.test(path)),
@@ -599,25 +684,74 @@ const routes = app
   .openapi(dmsStatusRoute, (c) =>
     c.json(env.DMS_ADAPTER ? { enabled: true, adapter: env.DMS_ADAPTER } : { enabled: false }, 200),
   )
+  .openapi(alfrescoRoute, async (c) => {
+    if (!alfresco) return c.body(null, 404);
+    try {
+      const node = await alfresco.getContext(c.req.raw.headers, c.req.valid("param").objectId);
+      const templateId = node.properties["nr:templateId"];
+      return c.json(
+        {
+          name: node.name,
+          isFolder: node.isFolder,
+          templateId: node.managed && typeof templateId === "string" ? templateId : undefined,
+        },
+        200,
+      );
+    } catch (error) {
+      if (error instanceof DmsSessionExpiredError) return c.body(null, 401);
+      return c.body(
+        null,
+        error instanceof AlfrescoPermissionError ? 403 : error instanceof DmsNotFoundError ? 404 : 502,
+      );
+    }
+  })
   .openapi(dmsPrefillRoute, async (c) => {
-    if (!dms) return c.json({ error: "No DMS configured" }, 404);
+    if (!adapter) return c.json({ error: "No DMS configured" }, 404);
     const { templateId, repositoryId } = c.req.valid("query");
-    const template = templateRepo().templates.get(templateId);
+    const repo = templateRepo();
+    const template = repo.templates.get(templateId);
     if (!template) return c.json({ error: "Unknown template" }, 404);
     try {
-      const context = await dms.getContext(c.req.raw.headers, c.req.valid("param").objectId, repositoryId);
+      const headers = c.req.raw.headers;
+      const { objectId } = c.req.valid("param");
+      if (alfresco) {
+        const context = await alfresco.getContext(headers, objectId);
+        if (!context.isFolder) {
+          if (!context.managed || !context.versionId || context.properties["nr:templateId"] !== templateId)
+            return c.json({ error: "Not a matching NeoReport document" }, 404);
+          const pdf = await alfresco.getDocumentPdf(headers, objectId, { versionId: context.versionId });
+          const envelope = await extractEnvelope(pdf);
+          if (
+            !isRecord(envelope?.manifest) ||
+            envelope.manifest.templateId !== templateId ||
+            !isRecord(envelope.payload)
+          )
+            return c.json({ error: "Invalid NeoReport document" }, 404);
+          const payload = versionPayload(repo, template, envelope.payload);
+          return c.json(
+            { context, payload: prefillFromDms(template.schema, context.properties, { payload, internalOnly: true }) },
+            200,
+          );
+        }
+        return c.json({ context, payload: prefillFromDms(template.schema, context.properties) }, 200);
+      }
+      const context = await adapter.getContext(headers, objectId, repositoryId);
       return c.json({ context, payload: prefillFromDms(template.schema, context.properties) }, 200);
     } catch (error) {
+      if (error instanceof AlfrescoPermissionError) return c.body(null, 403);
+      if (error instanceof DmsSessionExpiredError) return c.body(null, 401);
       return c.json({ error: errorMessage(error) }, error instanceof DmsNotFoundError ? 404 : 502);
     }
   })
   .openapi(dmsEnvelopeRoute, async (c) => {
-    if (!dms) return c.json({ error: "No DMS configured" }, 404);
+    if (!adapter) return c.json({ error: "No DMS configured" }, 404);
     const { repositoryId, versionId } = c.req.valid("query");
     let pdf: ArrayBuffer;
     try {
-      pdf = await dms.getDocumentPdf(c.req.raw.headers, c.req.valid("param").objectId, { repositoryId, versionId });
+      pdf = await adapter.getDocumentPdf(c.req.raw.headers, c.req.valid("param").objectId, { repositoryId, versionId });
     } catch (error) {
+      if (error instanceof AlfrescoPermissionError) return c.body(null, 403);
+      if (error instanceof DmsSessionExpiredError) return c.body(null, 401);
       return c.json({ error: errorMessage(error) }, error instanceof DmsNotFoundError ? 404 : 502);
     }
     const envelope = await extractEnvelope(pdf).catch(() => undefined);
@@ -634,7 +768,7 @@ const routes = app
     return c.json({ templateId: manifest.templateId, payload, schema, manifest, versionId }, 200);
   })
   .openapi(dmsStoreRoute, async (c) => {
-    if (!dms) return c.json({ error: "No DMS configured" }, 404);
+    if (!adapter) return c.json({ error: "No DMS configured" }, 404);
     const { templateId, payload, renderId, fileName = `${templateId}.pdf`, ...request } = c.req.valid("json");
     c.set("auditDmsVersion", request.target === "version");
     const { target, repositoryId, parentId, objectId, bindingId } = request;
@@ -646,41 +780,67 @@ const routes = app
     const userId = c.get("user").id;
     const headers = c.req.raw.headers;
 
-    const [row] = renderId
-      ? await database
-          .select({ id: renders.id })
-          .from(renders)
-          .where(
-            and(
-              eq(renders.id, renderId),
-              eq(renders.userId, userId),
-              eq(renders.templateId, templateId),
-              eq(renders.dms, dms.name),
-              isNull(renders.batchId),
-            ),
-          )
-      : await database
-          .insert(renders)
-          .values({
-            userId,
-            templateId,
-            commitSha: repo.commitSha,
-            fileName,
-            target,
-            dms: dms.name,
-            bindingId,
-            dmsRepositoryId: repositoryId,
-            dmsParentId: parentId,
-            dmsObjectId: objectId,
-          })
-          .returning({ id: renders.id });
+    const receipt = {
+      id: renders.id,
+      status: renders.status,
+      objectId: renders.dmsObjectId,
+      versionId: renders.dmsVersionId,
+    };
+    const operationHash = alfresco ? hashOperation({ templateId, payload, fileName, ...request }) : undefined;
+    const [created] =
+      !renderId || alfresco
+        ? await database
+            .insert(renders)
+            .values({
+              id: renderId,
+              userId,
+              templateId,
+              commitSha: repo.commitSha,
+              fileName,
+              target,
+              dms: adapter.name,
+              dmsOperationHash: operationHash,
+              bindingId,
+              dmsRepositoryId: repositoryId,
+              dmsParentId: parentId,
+              dmsObjectId: objectId,
+            })
+            .onConflictDoNothing({ target: renders.id })
+            .returning(receipt)
+        : [];
+    const [row] =
+      !created && renderId
+        ? await database
+            .select(receipt)
+            .from(renders)
+            .where(
+              and(
+                eq(renders.id, renderId),
+                eq(renders.userId, userId),
+                eq(renders.templateId, templateId),
+                eq(renders.dms, adapter.name),
+                operationHash ? eq(renders.dmsOperationHash, operationHash) : undefined,
+                isNull(renders.batchId),
+              ),
+            )
+        : [created];
     if (!row) return c.json({ error: "Unknown render" }, 404);
     const finish = (values: Partial<typeof renders.$inferInsert>) =>
-      database.update(renders).set(values).where(eq(renders.id, row.id));
+      database
+        .update(renders)
+        .set(values)
+        .where(and(eq(renders.id, row.id), ne(renders.status, "succeeded")));
 
-    if (renderId) {
+    if (!created && renderId) {
       try {
-        const stored = await dms.findByUniqueTag(headers, row.id, repositoryId);
+        if (alfresco && row.status === "succeeded" && row.objectId) {
+          const { href, name } = await alfresco.getContext(headers, row.objectId);
+          return c.json(
+            { renderId, fileName: name, objectId: row.objectId, versionId: row.versionId ?? undefined, href },
+            200,
+          );
+        }
+        const stored = await adapter.findByUniqueTag(headers, row.id, repositoryId);
         if (stored) {
           await finish({
             status: "succeeded",
@@ -691,6 +851,8 @@ const routes = app
           return c.json({ renderId: row.id, ...stored }, 200);
         }
       } catch (error) {
+        if (error instanceof AlfrescoPermissionError) return c.body(null, 403);
+        if (error instanceof DmsSessionExpiredError) return c.body(null, 401);
         return c.json({ error: errorMessage(error), renderId: row.id }, 502);
       }
     }
@@ -698,15 +860,40 @@ const routes = app
     try {
       const pdf = await render(repo, template, payload);
       const properties = extractDmsProperties(template.schema, payload);
-      const stored = await dms.store(headers, { ...request, renderId: row.id, fileName, pdf, properties });
+      if (alfresco) {
+        properties["nr:templateId"] = templateId;
+        if (target === "version") {
+          for (const { read, write } of schemaMappings(template.schema)) {
+            if (write && read === write) properties[write] ??= "";
+          }
+        }
+      }
+      const stored = await adapter.store(headers, { ...request, renderId: row.id, fileName, pdf, properties });
       await finish({ status: "succeeded", error: null, dmsObjectId: stored.objectId, dmsVersionId: stored.versionId });
       return c.json({ renderId: row.id, ...stored }, 201);
     } catch (error) {
+      if (error instanceof AlfrescoPartialWriteError) {
+        await finish({
+          status: "failed",
+          error: errorMessage(error),
+          dmsObjectId: error.stored.objectId,
+          dmsVersionId: error.stored.versionId,
+        });
+        return c.json(
+          { error: "Alfresco saved the PDF but did not complete the update", renderId: row.id, partial: true },
+          502,
+        );
+      }
       await finish({ status: "failed", error: errorMessage(error) });
+      if (error instanceof DmsValidationError)
+        return c.json({ error: "Invalid DMS properties", details: error.fields }, 422);
+      if (error instanceof AlfrescoPermissionError) return c.body(null, 403);
+      if (error instanceof DmsSessionExpiredError) return c.body(null, 401);
+      if (error instanceof DmsNotFoundError) return c.json({ error: "Unknown DMS object" }, 404);
       return c.json({ error: errorMessage(error), renderId: row.id }, error instanceof DmsConflictError ? 409 : 502);
     }
   })
-  .route("/", batchRoutes({ boss, database, dms, pdfs }))
+  .route("/", batchRoutes({ boss, database, dms: batchDms, pdfs }))
   .route("/", adminApiKeyRoutes)
   .route("/", adminAuditRoutes(database))
   .route("/", adminMcpRoutes)
