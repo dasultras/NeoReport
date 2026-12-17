@@ -54,6 +54,11 @@ export async function readRule(dir: string, path: string): Promise<Grants> {
   }
 }
 
+export async function localGroupKeys(db: Pick<AppDatabase, "select">) {
+  const groups = await db.select({ key: localGroup.key }).from(localGroup);
+  return new Set(groups.map(({ key }) => key));
+}
+
 export function validateGroups(rules: AccessRules, groups: ReadonlySet<string>): void {
   for (const [path, grants] of rules) {
     for (const key of Object.keys(grants)) {

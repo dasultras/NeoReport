@@ -16,6 +16,10 @@ export const labels = { use: "Nutzen", edit: "Bearbeiten", publish: "Veröffentl
   string
 >;
 
+export function actionNames(list: readonly Action[] = []) {
+  return list.map((action) => labels[action]).join(", ") || "–";
+}
+
 export function membershipSources(group: Directory["groups"][number], userId: string) {
   const sources = group.members.includes(userId) ? ["Manuell"] : [];
   for (const mapping of group.external) {
@@ -53,13 +57,14 @@ export function accessRows(repo: Repository, changes: Changes) {
 }
 export type Row = ReturnType<typeof accessRows>[number];
 
-export function groupActions(grants: Grants, key: string) {
-  return Object.hasOwn(grants, key) ? grants[key] : undefined;
+export function groupActions(grants: Grants | null, key: string) {
+  return grants && Object.hasOwn(grants, key) ? grants[key] : undefined;
 }
 
 export function setGrant(grants: Grants, group: string, action: Action, allow: boolean) {
   const result = { ...grants };
-  const selected = actions.filter((item) => (item === action ? allow : groupActions(grants, group)?.includes(item)));
+  const current = groupActions(grants, group);
+  const selected = actions.filter((item) => (item === action ? allow : current?.includes(item)));
   if (selected.length) result[group] = selected;
   else delete result[group];
   return result;

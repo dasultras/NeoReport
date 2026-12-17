@@ -18,6 +18,7 @@ import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import {
   accessRows,
+  actionNames,
   groupActions,
   membershipSources,
   impact,
@@ -33,7 +34,6 @@ import {
 const endpoint = api.api.v1.admin.access[":repository"];
 type Request = InferRequestType<typeof endpoint.$post>["json"];
 const views = ["Ordner", "Gruppenmatrix", "Details"] as const;
-const actionNames = (list: readonly Action[]) => list.map((a) => labels[a]).join(", ");
 function dmsSource(groups: "all" | string[]) {
   return groups === "all" ? "Alle angemeldeten d.velop-Benutzer" : "d.velop · " + groups.join(", ");
 }
@@ -54,15 +54,15 @@ function PersonRights({ directory, id, rows }: { directory: Directory; id: strin
             <span className="block text-muted-foreground">{actionNames(userActions(row.before.grants, keys))}</span>
           </summary>
           <code className="text-xs wrap-anywhere">{row.before.path}</code>
-          {groups.map(
-            (g) =>
-              groupActions(row.before.grants, g.key) && (
-                <p key={g.id}>
-                  {g.name} · {membershipSources(g, id).join(", ")} ·{" "}
-                  {actionNames(groupActions(row.before.grants, g.key)!)}
-                </p>
-              ),
-          )}
+          {groups.map((group) => {
+            const granted = groupActions(row.before.grants, group.key);
+            if (!granted) return null;
+            return (
+              <p key={group.id}>
+                {group.name} · {membershipSources(group, id).join(", ")} · {actionNames(granted)}
+              </p>
+            );
+          })}
         </details>
       ))}
     </div>
@@ -215,13 +215,13 @@ export function AccessView({ directory }: { directory: Directory }) {
     return { repo, changes, stale, rows: accessRows(repo, stale ? new Map() : changes) };
   });
   const rows = projects.flatMap((p) => p.rows);
-  const visible = rows.filter(
-    (row) =>
-      (!repoId || repoId === row.repo.id) &&
-      matches([row.repo.name, row.path, row.template?.title].join(" "), query) &&
-      (!filter ||
-        (filter === "changed" ? row.changed : filter === (row.own ? "own" : row.after.path ? "inherited" : "missing"))),
-  );
+  const visible = rows.filter((row) => {
+    if (repoId && repoId !== row.repo.id) return false;
+    if (!matches([row.repo.name, row.path, row.template?.title].join(" "), query)) return false;
+    if (!filter) return true;
+    if (filter === "changed") return row.changed;
+    return filter === (row.own ? "own" : row.after.path ? "inherited" : "missing");
+  });
   const focused = visible.find((row) => row.key === focus) ?? visible[0];
   const group = groups.find((g) => g.key === groupKey);
   const matrixGroup = matrix || groups[0]?.key;
@@ -476,7 +476,7 @@ export function AccessView({ directory }: { directory: Directory }) {
                                 >
                                   {g.name}
                                   <span className="block text-xs">
-                                    {actionNames(groupActions(row.after.grants, g.key)!)}
+                                    {actionNames(groupActions(row.after.grants, g.key))}
                                   </span>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent>
@@ -654,8 +654,8 @@ export function AccessView({ directory }: { directory: Directory }) {
                             .filter((g) => groupActions(r.before.grants, g.key) || groupActions(r.after.grants, g.key))
                             .map((g) => (
                               <p key={g.id}>
-                                {g.name} · {actionNames(groupActions(r.before.grants, g.key) ?? []) || "–"} →{" "}
-                                {actionNames(groupActions(r.after.grants, g.key) ?? []) || "–"}
+                                {g.name} · {actionNames(groupActions(r.before.grants, g.key))} →{" "}
+                                {actionNames(groupActions(r.after.grants, g.key))}
                               </p>
                             ))}
                         </div>

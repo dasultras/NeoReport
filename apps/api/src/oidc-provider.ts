@@ -53,12 +53,13 @@ export async function pendingProvider(db: Pick<AppDatabase, "select">) {
 export async function authProvider(settings: Awaited<ReturnType<typeof oidcProvider>>) {
   const { issuer, clientId, discoveryUrl, encryptedSecret, revision } = settings;
   const env = parseEnv(process.env);
-  if (!revision) return { issuer, clientId, discoveryUrl, revision, clientSecret: env.OIDC_CLIENT_SECRET };
-  if (settings.locked) return { issuer, clientId, discoveryUrl, revision, clientSecret: env.OIDC_NEXT_CLIENT_SECRET };
+  const provider = { issuer, clientId, discoveryUrl, revision };
+  if (!revision) return { ...provider, clientSecret: env.OIDC_CLIENT_SECRET };
+  if (settings.locked) return { ...provider, clientSecret: env.OIDC_NEXT_CLIENT_SECRET };
   const key = env.BETTER_AUTH_SECRET;
   if (encryptedSecret && !key) throw new Error("Missing BETTER_AUTH_SECRET");
   const clientSecret = encryptedSecret && key ? await symmetricDecrypt({ key, data: encryptedSecret }) : undefined;
-  return { issuer, clientId, discoveryUrl, revision, clientSecret };
+  return { ...provider, clientSecret };
 }
 
 export async function invalidateOidc(db: Pick<AppDatabase, "delete" | "update" | "insert">) {
@@ -123,15 +124,13 @@ export async function applyOidcLinks(
   adminSession?: string,
 ) {
   const links = await verifiedLinks(tx, revision);
-  if (
-    !links.some(
-      ({ sessionId, roles }) =>
-        sessionId &&
-        (!adminSession || sessionId === adminSession) &&
-        roles.split(",").some((role) => role.trim() === "admin"),
-    )
-  )
-    return false;
+  const verifiedAdmin = links.some(
+    ({ sessionId, roles }) =>
+      sessionId &&
+      (!adminSession || sessionId === adminSession) &&
+      roles.split(",").some((role) => role.trim() === "admin"),
+  );
+  if (!verifiedAdmin) return false;
   await tx.execute(sql`LOCK TABLE ${account} IN SHARE ROW EXCLUSIVE MODE`);
   const existing = await tx
     .select({ identity: account.accountId, userId: account.userId })

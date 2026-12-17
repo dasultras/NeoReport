@@ -1,4 +1,3 @@
-import type { Grants } from "@neoreport/shared/access";
 import { useLoaderData, useRouter } from "@tanstack/react-router";
 import type { InferResponseType } from "hono/client";
 import { ExternalLink } from "lucide-react";
@@ -10,20 +9,12 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { toast } from "@/components/ui/toast";
-import { groupActions, labels, syncPending } from "@/lib/access";
+import { actionNames, groupActions, syncPending } from "@/lib/access";
 import { api, appBase } from "@/lib/api";
 import { useDocumentTitle } from "@/lib/document-title";
 
 const endpoint = api.api.v1["template-reviews"];
 type Review = InferResponseType<typeof endpoint.$get, 200>["reviews"][number];
-
-function rights(grants: Grants | null, group: string) {
-  return (
-    groupActions(grants ?? {}, group)
-      ?.map((action) => labels[action])
-      .join(", ") || "–"
-  );
-}
 
 function Submission({ review }: { review: Review }) {
   const { repository, name, sha, stale, own } = review;
@@ -123,8 +114,8 @@ function Submission({ review }: { review: Review }) {
                             <th scope="row" className="font-mono font-normal">
                               {key}
                             </th>
-                            <td>{rights(before, key)}</td>
-                            <td>{rights(after, key)}</td>
+                            <td>{actionNames(groupActions(before, key))}</td>
+                            <td>{actionNames(groupActions(after, key))}</td>
                           </tr>
                         ))}
                       </tbody>

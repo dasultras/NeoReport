@@ -51,13 +51,6 @@ export function renderOwner(c: Context<AppEnv>) {
   );
 }
 
-// WHY: Better Auth stores several roles comma-separated; unknown roles get the least privilege
-function strongest(roles: string): Role {
-  const list = new Set(roles.split(",").map((role) => role.trim()));
-  if (list.has("admin")) return "admin";
-  return list.has("member") ? "member" : "reader";
-}
-
 export async function provisionMembership(
   db: Pick<typeof database, "insert" | "select">,
   userId: string,
@@ -88,7 +81,9 @@ export async function membership(
     .where(and(eq(member.userId, userId), eq(organization.slug, defaultOrganization.slug)));
   if (!row) return undefined;
   const { role, ...rest } = row;
-  return { role: strongest(role), roles: role.split(",").map((key) => key.trim()), organization: rest };
+  const roles = role.split(",").map((key) => key.trim());
+  const strongest = roles.includes("admin") ? "admin" : roles.includes("member") ? "member" : "reader";
+  return { role: strongest, roles, organization: rest };
 }
 
 export const requireWriter = createMiddleware<AppEnv>(async (c, next) => {

@@ -5,7 +5,6 @@ import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { AlfrescoPermissionError, AlfrescoPartialWriteError, createAlfrescoAdapter } from "@neoreport/adapter-alfresco";
 import { createPaperlessAdapter } from "@neoreport/adapter-paperless";
 import {
-  localGroup,
   templateRepository,
   render as renders,
   renderStatus,
@@ -59,7 +58,7 @@ import {
   validatePayload,
 } from "./templates";
 import { auditAccess } from "./admin-audit";
-import { activeGroups, hasGrant, permitted, usableTemplate, canReadResource } from "./template-access";
+import { activeGroups, hasGrant, localGroupKeys, permitted, usableTemplate, canReadResource } from "./template-access";
 import { verifyWebhook } from "./webhook";
 
 const env = parseEnv(process.env);
@@ -571,8 +570,7 @@ function templateCatalog(repo: TemplateRepo, groups: ReadonlySet<string>) {
 }
 
 export async function syncSource(source: TemplateSource) {
-  const groups = await database.select({ key: localGroup.key }).from(localGroup);
-  const repo = await loadTemplateRepo(source, templatesDir, new Set(groups.map((row) => row.key)));
+  const repo = await loadTemplateRepo(source, templatesDir, await localGroupKeys(database));
   await reconcilePublished(database, repo);
   return repo;
 }

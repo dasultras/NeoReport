@@ -26,7 +26,7 @@ import { dmsOrigin, dmsMappings, loginPolicy } from "./dms-access";
 import { oidcProvider } from "./oidc-provider";
 import { externalMemberships } from "./oidc-groups";
 import { decideReview, reviewResponses, validChanges } from "./reviews";
-import { groupKey } from "./template-access";
+import { groupKey, localGroupKeys } from "./template-access";
 
 const groupPath = "/api/v1/admin/groups";
 const groupManager = { middleware: requireAction("groups") };
@@ -266,7 +266,7 @@ export function adminGroupRoutes(db: AppDatabase) {
         await writeAudit(db, event("failed", input.base));
         return c.body(null, 409);
       }
-      const groups = new Set((await db.select({ key: localGroup.key }).from(localGroup)).map((g) => g.key));
+      const groups = await localGroupKeys(db);
       const { source, commitSha: base } = repo;
       const key = eq(accessReview.repository, repository);
       const dir = await mkdtemp(join(tmpdir(), "neoreport-access-"));

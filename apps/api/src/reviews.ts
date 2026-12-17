@@ -6,12 +6,12 @@ import { z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { rulePath } from "@neoreport/shared/access";
 import type { AppDatabase } from "@neoreport/shared/db";
-import { accessReview, localGroup, templateReview } from "@neoreport/shared/db/schema";
+import { accessReview, templateReview } from "@neoreport/shared/db/schema";
 import { and, eq } from "drizzle-orm";
 import { auditAccess, writeAudit } from "./admin-audit";
 import { allowedPaths } from "./mcp-branch";
 import type { AppEnv } from "./rbac";
-import { activeGroups, validRule } from "./template-access";
+import { activeGroups, localGroupKeys, validRule } from "./template-access";
 import {
   accessFolders,
   discardReview,
@@ -37,14 +37,11 @@ export function validChanges(
   groups: ReadonlySet<string>,
 ) {
   const paths = new Set(accessFolders(repo).map((folder) => folder.path));
-  return changes.every(
-    ({ path, grants }) =>
-      paths.delete(path) &&
-      !path.split("/").some((part) => part.startsWith(".")) &&
-      (grants === null
-        ? repo.access.has(rulePath(path))
-        : validRule({ grants }) && Object.keys(grants).every((group) => groups.has(group))),
-  );
+  return changes.every(({ path, grants }) => {
+    if (!paths.delete(path) || path.split("/").some((part) => part.startsWith("."))) return false;
+    if (grants === null) return repo.access.has(rulePath(path));
+    return validRule({ grants }) && Object.keys(grants).every((group) => groups.has(group));
+  });
 }
 
 async function remoteState(repo: TemplateRepo, sha: string, env: Awaited<ReturnType<typeof gitEnv>>) {
@@ -105,19 +102,17 @@ export async function decideReview(
   const table = kind === "template" ? templateReview : accessReview;
   const key = and(eq(table.repository, repository), eq(table.sha, sha));
   const dir = await mkdtemp(join(tmpdir(), "neoreport-review-"));
-  let published = false;
-  let reconciled = false;
+  let publication: { groups: Set<string>; action: typeof event.action | "repo.sync" } | undefined;
   let pending = false;
   const finish = async (tx: Pick<AppDatabase, "delete" | "insert">) => {
     const deleted = await tx.delete(table).where(key).returning({ sha: table.sha });
     if (deleted.length)
       await writeAudit(tx, {
         ...event,
-        action: reconciled ? "repo.sync" : event.action,
+        action: publication?.action ?? event.action,
         outcome: "succeeded",
       });
   };
-  const groups = new Set<string>();
   try {
     const error = await db.transaction(async (tx) => {
       if (!repo) return 409;
@@ -139,11 +134,11 @@ export async function decideReview(
         return;
       }
 
-      for (const group of await tx.select({ key: localGroup.key }).from(localGroup)) groups.add(group.key);
+      const groups = await localGroupKeys(tx);
       const env = await gitEnv(source, dir);
       const state = await remoteState(repo, sha, env);
       if (state === "published") {
-        reconciled = published = true;
+        publication = { groups, action: "repo.sync" };
         await finish(tx);
         return;
       }
@@ -169,8 +164,8 @@ export async function decideReview(
           .env(env)
           .quiet()
           .nothrow();
-      published = pushed.exitCode === 0 || (await remoteState(repo, sha, env)) === "published";
-      if (!published) return 409;
+      if (pushed.exitCode !== 0 && (await remoteState(repo, sha, env)) !== "published") return 409;
+      publication = { groups, action: event.action };
       await finish(tx);
     });
     if (error) {
@@ -178,7 +173,7 @@ export async function decideReview(
       return c.body(null, error);
     }
   } catch {
-    if (!published) {
+    if (!publication) {
       await writeAudit(db, { ...event, outcome: "failed" });
       return c.body(null, 502);
     }
@@ -193,9 +188,9 @@ export async function decideReview(
       console.error("Could not remove review directory", dir),
     );
   }
-  if (published && repo && templateRepos.get(repository) === repo) {
+  if (publication && repo && templateRepos.get(repository) === repo) {
     try {
-      await loadTemplateRepo(repo.source, dirname(dirname(repo.dir)), groups);
+      await loadTemplateRepo(repo.source, dirname(dirname(repo.dir)), publication.groups);
     } catch {
       pending = true;
     }
