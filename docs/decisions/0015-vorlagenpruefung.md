@@ -16,7 +16,7 @@ Eine Fachabteilung soll die Vorlage anhand einer PDF-Vorschau prüfen können. E
 
 ## Entscheidung
 
-NeoReport bindet die Prüfung an Repository, Ausgangsstand und eingereichten Commit. Eine zweite berechtigte Person entscheidet in der Web-App. Ein atomarer Git-Push prüft beide Referenzen, aktualisiert den Zielbranch und entfernt die Review-Referenz.
+NeoReport bindet die Prüfung an Repository, Ausgangsstand und eingereichten Commit. Eine zweite berechtigte Person entscheidet in der Web-App. Ein atomarer Git-Push prüft beide Referenzen, aktualisiert den Zielbranch und entfernt die Review-Referenz. Git und PostgreSQL haben keine gemeinsame Transaktion. Steht der Zielbranch beim erneuten Abgleich auf dem geprüften Commit und fehlt die Review-Referenz, schließt NeoReport die offene Prüfung ohne weiteren Push ab.
 
 ## Konsequenzen
 

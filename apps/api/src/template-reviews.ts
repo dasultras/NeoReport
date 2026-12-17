@@ -1,25 +1,23 @@
 import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, posix } from "node:path";
+import { join, posix } from "node:path";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { actions, resolveAccess, rulePath } from "@neoreport/shared/access";
 import type { AppDatabase } from "@neoreport/shared/db";
-import { localGroup, templateReview, user } from "@neoreport/shared/db/schema";
+import { templateReview, user } from "@neoreport/shared/db/schema";
 import { templateSourceSchema } from "@neoreport/shared/env";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { auditAccess, writeAudit } from "./admin-audit";
 import { allowedPaths, projectBranchDir } from "./mcp-branch";
+import { decideReview, reviewResponses } from "./reviews";
 import type { AppEnv } from "./rbac";
-import { activeGroups, permitted } from "./template-access";
+import { activeGroups, hasGrant, permitted } from "./template-access";
 import {
-  discardReview,
   fetchReview,
   gitEnv,
-  publishReview,
   reviewRef,
   reviewSha,
-  loadTemplateRepo,
   render,
   scanTemplateRepo,
   sourceHash,
@@ -49,7 +47,7 @@ const reviewSchema = z.object({
       path: z.string(),
       previousPath: z.string().nullable(),
       before: grants.nullable(),
-      after: grants,
+      after: grants.nullable(),
     }),
   ),
 });
@@ -97,10 +95,8 @@ const changeRoute = createRoute({
     },
   },
   responses: {
-    200: {
-      description: "Reviewed Git commit",
-      content: { "application/json": { schema: z.object({ sha: reviewSha }) } },
-    },
+    ...reviewResponses,
+    400: { description: "Invalid change" },
     ...failures,
   },
 });
@@ -184,10 +180,13 @@ export async function submitProjectBranch(
         if (candidate.access.has(rulePath(folder))) break;
       }
     }
-    const templates = [...affected].map((path) => {
+    const templates: Review["templates"] = [...affected].map((path) => {
       const { id, title } = templatesByPath.get(path)!;
       return { id, path, title };
     });
+    for (const { id, path, title } of repo.templates.values()) {
+      if (!candidate.templates.has(id)) templates.push({ id, path, title, deleted: true });
+    }
     await db.transaction(async (tx) => {
       await tx
         .insert(templateReview)
@@ -212,16 +211,20 @@ export function templateReviewRoutes(db: AppDatabase) {
     .openapi(listRoute, async (c) => {
       const actor = c.get("user").id;
       const groups = c.get("templateGroups");
+      const repositories = [...templateRepos.values()]
+        .filter((repo) => hasGrant(repo, groups, "edit") || hasGrant(repo, groups, "publish"))
+        .map((repo) => repo.source.id);
       const rows = await db
         .select({ review: templateReview, authorName: user.name })
         .from(templateReview)
-        .leftJoin(user, eq(user.id, templateReview.authorId));
+        .leftJoin(user, eq(user.id, templateReview.authorId))
+        .where(inArray(templateReview.repository, repositories));
       const reviews: z.infer<typeof reviewSchema>[] = [];
       for (const { review, authorName } of rows) {
         const { repository, sha, base, branch, authorId, paths } = review;
         const repo = templateRepos.get(repository);
-        if (!repo || !visible(repo, review, actor, groups)) continue;
-        const stale = !current(repo, review);
+        if (!repo || sourceHash(repo.source) !== review.sourceHash || !visible(repo, review, actor, groups)) continue;
+        const stale = repo.commitSha !== base;
         reviews.push({
           repository,
           name: repo.source.name,
@@ -235,13 +238,15 @@ export function templateReviewRoutes(db: AppDatabase) {
           stale,
           templates: stale
             ? []
-            : review.templates.map((template) => {
-                const previousPath = repo.templates.get(template.id)?.path ?? null;
+            : review.templates.map(({ id, path, title, deleted }) => {
+                const previousPath = repo.templates.get(id)?.path ?? null;
                 return {
-                  ...template,
+                  id,
+                  path,
+                  title,
                   previousPath,
                   before: previousPath ? resolveAccess(repo.access, previousPath).grants : null,
-                  after: resolveAccess(repo.access, template.path).grants,
+                  after: deleted ? null : resolveAccess(repo.access, path).grants,
                 };
               }),
         });
@@ -259,7 +264,7 @@ export function templateReviewRoutes(db: AppDatabase) {
       let outcome: "failed" | "succeeded" = "failed";
       try {
         if (!repo || !review || !current(repo, review)) return c.body(null, 409);
-        if (!visible(repo, review, actorId, groups) || !review.templates.some((t) => t.id === templateId))
+        if (!visible(repo, review, actorId, groups) || !review.templates.some((t) => t.id === templateId && !t.deleted))
           return c.body(null, 403);
         const work = await fetchReview(repo, sha, root, await gitEnv(repo.source, root));
         if (!work) return c.body(null, 409);
@@ -291,57 +296,5 @@ export function templateReviewRoutes(db: AppDatabase) {
         });
       }
     })
-    .openapi(changeRoute, async (c) => {
-      const { repository } = c.req.valid("param");
-      const input = c.req.valid("json");
-      const publish = "publish" in input;
-      const sha = publish ? input.publish : input.discard;
-      const actorId = c.get("user").id;
-      const event = {
-        actorId,
-        channel: c.get("dvelopHeaders") ? "develop" : "browser",
-        action: publish ? "template.publish" : "template.discard",
-        objectId: repository + "/" + sha,
-      } as const;
-      const repo = templateRepos.get(repository);
-      const root = await mkdtemp(join(tmpdir(), "neoreport-publish-"));
-      const filter = key(repository, sha);
-      try {
-        const result = await db.transaction(async (tx) => {
-          const [review] = await tx.select().from(templateReview).where(filter).for("update");
-          if (!review || !repo) return 409;
-          if (!visible(repo, review, actorId, c.get("templateGroups"))) return 403;
-          const { source } = repo;
-          if (publish) {
-            if (actorId === review.authorId) return 403;
-            if (!current(repo, review)) return 409;
-            const env = await gitEnv(source, root);
-            const work = await fetchReview(repo, sha, root, env);
-            if (!work) return 409;
-            const author = await activeGroups(tx, review.authorId);
-            const allowed = allowedPaths(repo, review.paths, author, "edit");
-            await auditAccess(tx, author, review.authorId, event.channel);
-            if (!allowed) return 403;
-            if (!(await publishReview(repo, sha, work, env))) return 409;
-          } else if (review.sourceHash === sourceHash(source)) await discardReview(repo, sha, root);
-          await tx.delete(templateReview).where(filter);
-          await writeAudit(tx, { ...event, outcome: "succeeded" });
-          return 200;
-        });
-        if (result !== 200) {
-          await writeAudit(db, { ...event, outcome: "failed" });
-          return c.body(null, result);
-        }
-        if (publish && repo) {
-          const groups = await db.select({ key: localGroup.key }).from(localGroup);
-          await loadTemplateRepo(repo.source, dirname(dirname(repo.dir)), new Set(groups.map((g) => g.key)));
-        }
-        return c.json({ sha }, 200);
-      } catch {
-        await writeAudit(db, { ...event, outcome: "failed" });
-        return c.body(null, 502);
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    });
+    .openapi(changeRoute, (c) => decideReview(db, c, "template", c.req.valid("param").repository, c.req.valid("json")));
 }

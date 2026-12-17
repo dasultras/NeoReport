@@ -123,7 +123,7 @@ export const templateReview = pgTable(
     authorId: text("author_id").notNull(),
     branch: text("branch").notNull(),
     paths: jsonb("paths").$type<string[]>().notNull(),
-    templates: jsonb("templates").$type<{ id: string; path: string; title: string }[]>().notNull(),
+    templates: jsonb("templates").$type<{ id: string; path: string; title: string; deleted?: true }[]>().notNull(),
   },
   (table) => [primaryKey({ columns: [table.repository, table.sha] })],
 );

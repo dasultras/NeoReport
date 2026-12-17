@@ -2,6 +2,12 @@ import { actions, resolveAccess, rulePath, type Grants, type Action, type Access
 import type { InferResponseType } from "hono/client";
 import type { api } from "./api";
 
+export const syncPending = {
+  type: "info",
+  title: "In Git veröffentlicht. Der Abgleich mit NeoReport steht noch aus.",
+  timeout: 0,
+};
+
 export type Directory = InferResponseType<typeof api.api.v1.admin.groups.$get, 200>;
 type Repository = Directory["repositories"][number];
 export type Changes = Map<string, Grants | null>;

@@ -23,6 +23,7 @@ import {
   impact,
   labels,
   setGrant,
+  syncPending,
   userActions,
   type Changes,
   type Directory,
@@ -266,15 +267,17 @@ export function AccessView({ directory }: { directory: Directory }) {
       } else {
         reset(repository);
         setSelected([]);
-        toast.add({
-          type: "success",
-          title:
-            "publish" in json
-              ? "Freigaben veröffentlicht"
-              : "discard" in json
-                ? "Entwurf verworfen"
-                : "Zur Prüfung eingereicht",
-        });
+        if (response.status === 202) toast.add(syncPending);
+        else
+          toast.add({
+            type: "success",
+            title:
+              "publish" in json
+                ? "Freigaben veröffentlicht"
+                : "discard" in json
+                  ? "Entwurf verworfen"
+                  : "Zur Prüfung eingereicht",
+          });
       }
       await router.invalidate();
     } catch {

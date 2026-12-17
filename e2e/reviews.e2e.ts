@@ -38,7 +38,7 @@ test("a publisher reviews changed access and cannot publish an outdated submissi
         path: "templates/brief",
         previousPath: "templates/brief",
         before: { team: ["use"] },
-        after: { team: ["use"] },
+        after: null,
       },
     ],
   };
@@ -53,7 +53,7 @@ test("a publisher reviews changed access and cannot publish an outdated submissi
     }
     if (publish !== next.sha) return route.fulfill({ status: 400 });
     reviews = [review];
-    return route.fulfill({ json: { sha: publish } });
+    return route.fulfill({ status: 202, json: { sha: publish } });
   });
 
   await page.goto("/");
@@ -76,7 +76,11 @@ test("a publisher reviews changed access and cannot publish an outdated submissi
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await capturePrMedia(page, "vorlagen-pruefung-mobil");
   const intern = page.getByRole("region", { name: "Intern" });
+  await expect(intern.getByText("Wird gelöscht")).toBeVisible();
+  await expect(intern.getByRole("row", { name: /team/ }).getByRole("cell")).toHaveText(["Nutzen", "–"]);
+  await expect(intern.getByRole("link", { name: /Beispiel-PDF/ })).toHaveCount(0);
   await intern.getByRole("button", { name: "Veröffentlichen" }).click();
+  await expect(page.getByText(/In Git veröffentlicht/)).toBeVisible();
   await expect(intern).toHaveCount(0);
   await expect(demo).toBeVisible();
 });

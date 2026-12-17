@@ -10,7 +10,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { toast } from "@/components/ui/toast";
-import { groupActions, labels } from "@/lib/access";
+import { groupActions, labels, syncPending } from "@/lib/access";
 import { api, appBase } from "@/lib/api";
 import { useDocumentTitle } from "@/lib/document-title";
 
@@ -39,7 +39,8 @@ function Submission({ review }: { review: Review }) {
           json: action === "publish" ? { publish: sha } : { discard: sha },
         })
         .catch(() => undefined);
-      if (result?.ok) {
+      if (result?.status === 202) toast.add(syncPending);
+      else if (result?.ok) {
         toast.add({ type: "success", title: action === "publish" ? "Änderungen veröffentlicht" : "Prüfung verworfen" });
       } else {
         toast.add({
@@ -82,7 +83,7 @@ function Submission({ review }: { review: Review }) {
           </div>
           <div className="space-y-6">
             {review.templates.map(({ id, title, path, previousPath, before, after }) => {
-              const groups = new Set([...Object.keys(before ?? {}), ...Object.keys(after)]);
+              const groups = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
               return (
                 <div key={id} className="space-y-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -93,7 +94,9 @@ function Submission({ review }: { review: Review }) {
                         {path}
                       </p>
                     </div>
-                    {!stale && (
+                    {after === null ? (
+                      <Badge variant="destructive">Wird gelöscht</Badge>
+                    ) : (
                       <a
                         className={buttonVariants({ variant: "outline" })}
                         href={`${appBase}api/v1/template-reviews/${repository}/${sha}/${encodeURIComponent(id)}/preview`}

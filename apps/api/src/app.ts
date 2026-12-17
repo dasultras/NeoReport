@@ -34,6 +34,7 @@ import { roleRoutes, permissionsFor } from "./admin-roles";
 import { adminGroupRoutes } from "./admin-groups";
 import { adminMcpRoutes } from "./admin-mcp";
 import { auditV1Requests, recordAudit } from "./audit-request";
+import { reconcilePublished } from "./reviews";
 import { templateReviewRoutes } from "./template-reviews";
 import { adminOidcRoutes } from "./admin-oidc";
 import { currentOidcIdentity } from "./oidc-groups";
@@ -571,7 +572,9 @@ function templateCatalog(repo: TemplateRepo, groups: ReadonlySet<string>) {
 
 export async function syncSource(source: TemplateSource) {
   const groups = await database.select({ key: localGroup.key }).from(localGroup);
-  return loadTemplateRepo(source, templatesDir, new Set(groups.map((row) => row.key)));
+  const repo = await loadTemplateRepo(source, templatesDir, new Set(groups.map((row) => row.key)));
+  await reconcilePublished(database, repo);
+  return repo;
 }
 
 export async function configuredSources() {

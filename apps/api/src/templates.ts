@@ -130,26 +130,6 @@ export async function fetchReview(
   return work;
 }
 
-export async function publishReview(
-  repo: TemplateRepo,
-  sha: string,
-  work: string,
-  env: Awaited<ReturnType<typeof gitEnv>>,
-) {
-  const { source, commitSha } = repo;
-  const target = "refs/heads/" + source.branch;
-  const ref = reviewRef(sha);
-  const remote = await $`git ls-remote --refs ${source.url} ${target}`.env(env).quiet().text();
-  if (remote.split("\t")[0] !== commitSha || templateRepos.get(source.id) !== repo) return false;
-  // INVARIANT: both refs must still match at the instant Git updates them.
-  const pushed =
-    await $`git -C ${work} push --quiet --atomic --force-with-lease=${target + ":" + commitSha} --force-with-lease=${ref + ":" + sha} ${source.url} ${sha + ":" + target} ${":" + ref}`
-      .env(env)
-      .quiet()
-      .nothrow();
-  return pushed.exitCode === 0;
-}
-
 export async function discardReview(repo: TemplateRepo, sha: string, dir: string) {
   const { source } = repo;
   const ref = reviewRef(sha);

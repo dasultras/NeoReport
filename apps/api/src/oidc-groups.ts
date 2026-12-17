@@ -66,7 +66,7 @@ export function externalMemberships(db: Pick<AppDatabase, "select">, userId?: st
       and(
         eq(account.providerId, "oidc"),
         eq(groupProof.issuer, locked ? issuer : sql`coalesce((${active}),${issuer})`),
-        gt(groupProof.expiresAt, sql`now()`),
+        gt(groupProof.expiresAt, sql`clock_timestamp()`),
         userId !== undefined ? eq(account.userId, userId) : undefined,
       ),
     );

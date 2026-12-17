@@ -8,8 +8,10 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
 import { account, auditEvent, groupProof, user } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
+import { eq } from "drizzle-orm";
 import { activeGroups } from "./template-access";
 import { oidcIdentity, confirmGroups, pruneGroupProofs } from "./oidc-groups";
+import { reconcilePublished } from "./reviews";
 import { adminGroupRoutes } from "./admin-groups";
 import { provisionMembership, type AppEnv } from "./rbac";
 
@@ -132,7 +134,18 @@ test("requires a different admin, the reviewed commit and an unchanged repositor
     expect(templateRepos.get("hr")!.access.size).toBe(0);
     expect((await request({ publish: sha })).status).toBe(403);
     expect((await request({ publish: "0".repeat(40) }, true)).status).toBe(409);
+    await db.$client.query(`
+      CREATE SEQUENCE attempts START WITH 2;
+      CREATE FUNCTION fail_after_push() RETURNS trigger AS $$
+      BEGIN
+        IF nextval('attempts') <= 2 THEN RAISE EXCEPTION 'database unavailable after push'; END IF;
+        RETURN OLD;
+      END;
+      $$ LANGUAGE plpgsql;
+      CREATE TRIGGER after_push BEFORE DELETE ON access_review FOR EACH ROW EXECUTE FUNCTION fail_after_push();
+    `);
     expect((await request({ publish: sha }, true)).status).toBe(200);
+    expect(await db.query.accessReview.findFirst()).toBeUndefined();
     const events = await db.select().from(auditEvent);
     expect(events.filter((event) => event.objectId === "hr/" + sha)).toEqual(
       expect.arrayContaining([
@@ -151,6 +164,23 @@ test("requires a different admin, the reviewed commit and an unchanged repositor
     expect((await request({ publish: second.sha }, true)).status).toBe(409);
     expect((await request({ discard: second.sha }, true)).status).toBe(200);
     expect(await $`git ls-remote --heads ${source.url} 'refs/heads/neoreport/reviews/*'`.text()).toBe("");
+
+    const current = await loadTemplateRepo(source, dir, new Set(["lead"]));
+    const retry = await request({ base: current.commitSha, changes: [{ path: "templates/hr", grants: null }] });
+    const { sha: published } = (await retry.json()) as { sha: string };
+    await db.$client.query("ALTER SEQUENCE attempts RESTART WITH 1");
+    expect((await request({ publish: published }, true)).status).toBe(202);
+    expect(templateRepos.get("hr")!.access.size).toBe(0);
+    expect(await db.query.accessReview.findFirst()).toMatchObject({ sha: published });
+    await db.$client.query("DROP TRIGGER after_push ON access_review");
+    await reconcilePublished(db, templateRepos.get("hr")!);
+    expect(
+      await db
+        .select()
+        .from(auditEvent)
+        .where(eq(auditEvent.objectId, "hr/" + published)),
+    ).toEqual(expect.arrayContaining([expect.objectContaining({ action: "repo.sync", outcome: "succeeded" })]));
+    expect(await db.query.accessReview.findFirst()).toBeUndefined();
   } finally {
     templateRepos.delete("hr");
     await rm(dir, { recursive: true, force: true });

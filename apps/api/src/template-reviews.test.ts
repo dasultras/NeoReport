@@ -1,12 +1,12 @@
 import { $ } from "bun";
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
-import { auditEvent, groupMember, localGroup, user } from "@neoreport/shared/db/schema";
+import { auditEvent, groupMember, localGroup, templateReview, user } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
 import { eq } from "drizzle-orm";
 import {
@@ -73,6 +73,7 @@ beforeAll(async () => {
     access.include("lead", "dms");
     c.set("templateGroups", access);
     await next();
+    c.header("X-Checked-Repositories", [...access.decisions.values()].map(({ repository }) => repository).join(","));
   });
   app.route("/", templateReviewRoutes(db));
   const seed = join(root, "seed");
@@ -199,6 +200,84 @@ test("reviews only the submitted commit, checks both sides of moves and requires
   );
 }, 30000);
 
+test("refuses publication when the publisher loses access after request authentication", async () => {
+  const branch = "mcp/revoked";
+  await createProjectBranch(repo, author.id, branch);
+  await writeProjectFile(repo, author.id, branch, from + "/example.json", "{}");
+  const { commitSha: sha } = await commitProjectBranch(repo, groups, author.id, branch, "edit", author, false);
+  await submitProjectBranch(db, repo, author.id, branch, sha);
+  const publisher = await activeGroups(db, "mira");
+  const suspended = new OpenAPIHono<AppEnv>();
+  suspended.use(async (c, next) => {
+    c.set("user", { ...author, id: "mira" });
+    c.set("templateGroups", publisher);
+    await next();
+  });
+  suspended.route("/", templateReviewRoutes(db));
+  const removed = await db.delete(groupMember).where(eq(groupMember.userId, "mira")).returning();
+  try {
+    const response = await suspended.request(path + "/hr", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ publish: sha }),
+    });
+    expect(response.status).toBe(403);
+    expect((await $`git ls-remote --heads ${repo.source.url} main`.text()).split("\t")[0]).toBe(repo.commitSha);
+  } finally {
+    await db.insert(groupMember).values(removed);
+    await request("jan", { discard: sha });
+  }
+});
+
+test("distinguishes a successful push from a failed reload without recording a failed publication", async () => {
+  const branch = "mcp/offline";
+  await createProjectBranch(repo, author.id, branch);
+  await writeProjectFile(repo, author.id, branch, from + "/example.json", "{}");
+  const { commitSha: sha } = await commitProjectBranch(repo, groups, author.id, branch, "offline", author, false);
+  await submitProjectBranch(db, repo, author.id, branch, sha);
+  const remote = fileURLToPath(repo.source.url);
+  const hook = join(remote, "hooks/post-receive");
+  await Bun.write(hook, '#!/bin/sh\nmv "$PWD" "$PWD.offline"\n');
+  await chmod(hook, 0o755);
+  const response = await request("mira", { publish: sha });
+  expect((await $`git -C ${remote + ".offline"} rev-parse main`.text()).trim()).toBe(sha);
+  expect(response.status).toBe(202);
+  expect(await response.json()).toEqual({ sha });
+  expect(templateRepos.has("hr")).toBe(false);
+  const events = await db
+    .select()
+    .from(auditEvent)
+    .where(eq(auditEvent.objectId, "hr/" + sha));
+  expect(events.filter((event) => event.action === "template.publish").map((event) => event.outcome)).toEqual([
+    "succeeded",
+  ]);
+});
+
+test("settles an interrupted publication only when git has the exact commit and no remaining review ref", async () => {
+  const branch = "mcp/interrupted";
+  await createProjectBranch(repo, author.id, branch);
+  await writeProjectFile(repo, author.id, branch, from + "/example.json", "{}");
+  const { commitSha: sha } = await commitProjectBranch(repo, groups, author.id, branch, "interrupted", author, false);
+  await submitProjectBranch(db, repo, author.id, branch, sha);
+  const dir = await projectBranchDir(repo, author.id, branch);
+  await $`git -C ${dir} push --quiet ${repo.source.url} HEAD:main`;
+  expect((await request("mira", { publish: sha })).status).toBe(409);
+  await $`git -C ${dir} push --quiet ${repo.source.url} ${":refs/heads/neoreport/reviews/" + sha}`;
+  expect((await request("mira", { publish: sha })).status).toBe(200);
+  expect(templateRepos.get("hr")!.commitSha).toBe(sha);
+  expect(await (await request("mira")).json()).toEqual({ reviews: [] });
+  const events = await db
+    .select()
+    .from(auditEvent)
+    .where(eq(auditEvent.objectId, "hr/" + sha));
+  expect(
+    events
+      .filter((event) => event.outcome === "succeeded")
+      .map((event) => event.action)
+      .toSorted(),
+  ).toEqual(["repo.sync", "template.submit"]);
+});
+
 test("refuses a stale target and discards the review without advancing it", async () => {
   const branch = "mcp/stale";
   await createProjectBranch(repo, author.id, branch);
@@ -241,4 +320,41 @@ test("does not expose the parent template to a publisher of a nested template", 
   expect(result).toMatchObject({ reviews: [{ templates: [{ id: "nested" }] }] });
   expect((await request("sam", undefined, sha)).status).toBe(403);
   expect((await request("jan", { discard: sha })).status).toBe(200);
+});
+
+test("shows the former grants of a deleted template without offering a preview", async () => {
+  const branch = "mcp/delete";
+  await createProjectBranch(repo, author.id, branch);
+  await deleteProjectFile(repo, author.id, branch, from + "/main.typ");
+  const { commitSha: sha } = await commitProjectBranch(repo, groups, author.id, branch, "delete", author, false);
+  await submitProjectBranch(db, repo, author.id, branch, sha);
+  expect(await (await request("mira")).json()).toMatchObject({
+    reviews: [{ templates: [{ id: "letter", title: "Brief", path: from, previousPath: from, before, after: null }] }],
+  });
+  expect((await request("mira", undefined, sha)).status).toBe(403);
+  expect((await request("jan", { discard: sha })).status).toBe(200);
+});
+
+test("skips unrelated repositories and hides submissions when a repository ID is reused", async () => {
+  const branch = "mcp/related";
+  await createProjectBranch(repo, author.id, branch);
+  await writeProjectFile(repo, author.id, branch, from + "/example.json", "{}");
+  const { commitSha: sha } = await commitProjectBranch(repo, groups, author.id, branch, "edit", author, false);
+  await submitProjectBranch(db, repo, author.id, branch, sha);
+  const [submitted] = await db.select().from(templateReview).where(eq(templateReview.sha, sha));
+  await db.insert(templateReview).values({ ...submitted!, repository: "private" });
+  templateRepos.set("private", { ...repo, source: { ...repo.source, id: "private" }, access: new Map() });
+  try {
+    const response = await request("mira");
+    expect(await response.json()).toMatchObject({ reviews: [{ repository: "hr", sha }] });
+    expect(response.headers.get("X-Checked-Repositories")).toBe("hr");
+    templateRepos.set("hr", { ...repo, source: { ...repo.source, branch: "other" } });
+    expect(await (await request("mira")).json()).toEqual({ reviews: [] });
+    expect((await request("mira", { discard: sha })).status).toBe(409);
+  } finally {
+    templateRepos.delete("private");
+    templateRepos.set("hr", repo);
+    await db.delete(templateReview).where(eq(templateReview.repository, "private"));
+    await request("jan", { discard: sha });
+  }
 });

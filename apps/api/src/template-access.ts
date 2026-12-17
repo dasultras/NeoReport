@@ -75,15 +75,17 @@ export class AccessGroups extends Set<string> {
   }
 }
 
-export async function activeGroups(database: Pick<AppDatabase, "select">, userId: string) {
+export async function activeGroups(database: Pick<AppDatabase, "select">, userId: string, lock = false) {
+  const manual = database
+    .select({ key: localGroup.key })
+    .from(groupMember)
+    .innerJoin(localGroup, eq(groupMember.groupId, localGroup.id))
+    .innerJoin(member, eq(groupMember.userId, member.userId))
+    .where(eq(groupMember.userId, userId));
+  const mapped = externalMemberships(database, userId);
   const [memberships, external] = await Promise.all([
-    database
-      .select({ key: localGroup.key })
-      .from(groupMember)
-      .innerJoin(localGroup, eq(groupMember.groupId, localGroup.id))
-      .innerJoin(member, eq(groupMember.userId, member.userId))
-      .where(eq(groupMember.userId, userId)),
-    externalMemberships(database, userId),
+    lock ? manual.for("share") : manual,
+    lock ? mapped.for("share") : mapped,
   ]);
   const groups = new AccessGroups();
   for (const { key } of memberships) groups.include(key, "manual");

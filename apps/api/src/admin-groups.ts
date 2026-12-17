@@ -1,5 +1,5 @@
 import { $ } from "bun";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { mkdtemp, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
@@ -21,22 +21,12 @@ import { and, eq, sql } from "drizzle-orm";
 import { writeAudit, type AuditAction } from "./admin-audit";
 import { type AppEnv, requireAdmin, requireAction } from "./rbac";
 import { actions, rulePath } from "@neoreport/shared/access";
-import {
-  accessFolders,
-  discardReview,
-  fetchReview,
-  gitEnv,
-  loadTemplateRepo,
-  publishReview,
-  reviewRef,
-  reviewSha as hash,
-  sourceHash,
-  templateRepos,
-} from "./templates";
+import { accessFolders, gitEnv, reviewRef, reviewSha as hash, sourceHash, templateRepos } from "./templates";
 import { dmsOrigin, dmsMappings, loginPolicy } from "./dms-access";
 import { oidcProvider } from "./oidc-provider";
 import { externalMemberships } from "./oidc-groups";
-import { groupKey, validRule } from "./template-access";
+import { decideReview, reviewResponses, validChanges } from "./reviews";
+import { groupKey } from "./template-access";
 
 const groupPath = "/api/v1/admin/groups";
 const groupManager = { middleware: requireAction("groups") };
@@ -79,7 +69,7 @@ const reviewRoute = createRoute({
     },
   },
   responses: {
-    200: { description: "Reviewed Git commit", content: { "application/json": { schema: z.object({ sha: hash }) } } },
+    ...reviewResponses,
     400: { description: "Invalid access change" },
     403: { description: "Independent administrator required" },
     409: { description: "Review or repository changed" },
@@ -262,23 +252,18 @@ export function adminGroupRoutes(db: AppDatabase) {
       const { repository } = c.req.valid("param");
       const input = c.req.valid("json");
       const actor = c.get("user");
-      const [action, attempted]: [AuditAction, string] =
-        "publish" in input
-          ? ["access.publish", input.publish]
-          : "discard" in input
-            ? ["access.discard", input.discard]
-            : ["access.submit", input.base];
+      if (!("changes" in input)) return decideReview(db, c, "access", repository, input);
       const event = (outcome: "succeeded" | "failed", sha: string) =>
         ({
           actorId: actor.id,
-          action,
+          action: "access.submit",
           channel: c.get("dvelopHeaders") ? "develop" : "browser",
           outcome,
           objectId: repository + "/" + sha,
         }) as const;
       const repo = templateRepos.get(repository);
       if (!repo) {
-        await writeAudit(db, event("failed", attempted));
+        await writeAudit(db, event("failed", input.base));
         return c.body(null, 409);
       }
       const groups = new Set((await db.select({ key: localGroup.key }).from(localGroup)).map((g) => g.key));
@@ -288,42 +273,10 @@ export function adminGroupRoutes(db: AppDatabase) {
       try {
         const result = await db.transaction(async (tx) => {
           const [current] = await tx.select().from(accessReview).where(key).for("update");
-          if ("discard" in input) {
-            if (current?.sha !== input.discard) return 409;
-            if (current.sourceHash === sourceHash(source)) await discardReview(repo, current.sha, dir);
-            await tx.delete(accessReview).where(key);
-            await writeAudit(tx, event("succeeded", current.sha));
-            return current.sha;
-          }
-          if ("publish" in input) {
-            if (
-              !current ||
-              current.sha !== input.publish ||
-              current.base !== base ||
-              current.sourceHash !== sourceHash(source)
-            )
-              return 409;
-            if (current.authorId === actor.id) return 403;
-          } else if (current || input.base !== base) return 409;
-          const changes = "changes" in input ? input.changes : current!.changes;
-          const paths = new Set(accessFolders(repo).map((folder) => folder.path));
-          for (const { path, grants } of changes) {
-            if (!paths.delete(path) || path.split("/").some((part) => part.startsWith("."))) return 400;
-            if (
-              grants === null
-                ? !repo.access.has(rulePath(path))
-                : !validRule({ grants }) || Object.keys(grants).some((group) => !groups.has(group))
-            )
-              return 400;
-          }
+          if (current || input.base !== base) return 409;
+          const { changes } = input;
+          if (!validChanges(repo, changes, groups)) return 400;
           const env = await gitEnv(source, dir);
-          if ("publish" in input) {
-            const work = await fetchReview(repo, input.publish, dir, env);
-            if (!work || !(await publishReview(repo, input.publish, work, env))) return 409;
-            await tx.delete(accessReview).where(key);
-            await writeAudit(tx, event("succeeded", input.publish));
-            return input.publish;
-          }
           const target = "refs/heads/" + source.branch;
           const remote = await $`git ls-remote --exit-code --refs ${source.url} ${target}`.env(env).quiet().text();
           if (remote.split("\t")[0] !== base || templateRepos.get(repository) !== repo) return 409;
@@ -363,10 +316,9 @@ export function adminGroupRoutes(db: AppDatabase) {
           return sha;
         });
         if (typeof result === "number") {
-          await writeAudit(db, event("failed", attempted));
+          await writeAudit(db, event("failed", input.base));
           return c.body(null, result);
         }
-        if ("publish" in input) await loadTemplateRepo(source, dirname(dirname(repo.dir)), groups);
         return c.json({ sha: result }, 200);
       } catch {
         return c.body(null, 502);
