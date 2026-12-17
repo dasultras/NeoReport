@@ -21,7 +21,18 @@ import { and, eq, sql } from "drizzle-orm";
 import { writeAudit, type AuditAction } from "./admin-audit";
 import { type AppEnv, requireAdmin, requireAction } from "./rbac";
 import { actions, rulePath } from "@neoreport/shared/access";
-import { accessFolders, gitEnv, loadTemplateRepo, templateRepos } from "./templates";
+import {
+  accessFolders,
+  discardReview,
+  fetchReview,
+  gitEnv,
+  loadTemplateRepo,
+  publishReview,
+  reviewRef,
+  reviewSha as hash,
+  sourceHash,
+  templateRepos,
+} from "./templates";
 import { dmsOrigin, dmsMappings, loginPolicy } from "./dms-access";
 import { oidcProvider } from "./oidc-provider";
 import { externalMemberships } from "./oidc-groups";
@@ -48,7 +59,6 @@ const update = z.union([
 ]);
 const grantsSchema = z.record(z.string().regex(groupKey), z.array(z.enum(actions))).nullable();
 const changesSchema = z.array(z.strictObject({ path: z.string(), grants: grantsSchema })).min(1);
-const hash = z.string().regex(/^[a-f0-9]{40}$/);
 const reviewRoute = createRoute({
   method: "post",
   path: "/api/v1/admin/access/{repository}",
@@ -170,10 +180,6 @@ const changeGroup = createRoute({
   responses: { 200: groupResult, 404: { description: "Group or user not found" }, 403: { description: "Forbidden" } },
 });
 
-function sourceHash(source: { url: string; branch: string }) {
-  return new Bun.CryptoHasher("sha256").update(JSON.stringify([source.url, source.branch])).digest("hex");
-}
-
 export function adminGroupRoutes(db: AppDatabase) {
   return new OpenAPIHono<AppEnv>()
     .openapi(listRoute, async (c) => {
@@ -284,13 +290,7 @@ export function adminGroupRoutes(db: AppDatabase) {
           const [current] = await tx.select().from(accessReview).where(key).for("update");
           if ("discard" in input) {
             if (current?.sha !== input.discard) return 409;
-            if (current.sourceHash === sourceHash(source)) {
-              const ref = "refs/heads/neoreport/reviews/" + current.sha;
-              const env = await gitEnv(source, dir);
-              const remote = await $`git ls-remote --refs ${source.url} ${ref}`.env(env).quiet().text();
-              if (remote.split("\t")[0] === current.sha)
-                await $`git -C ${repo.dir} push --quiet ${source.url} ${":" + ref}`.env(env).quiet();
-            }
+            if (current.sourceHash === sourceHash(source)) await discardReview(repo, current.sha, dir);
             await tx.delete(accessReview).where(key);
             await writeAudit(tx, event("succeeded", current.sha));
             return current.sha;
@@ -317,23 +317,18 @@ export function adminGroupRoutes(db: AppDatabase) {
               return 400;
           }
           const env = await gitEnv(source, dir);
+          if ("publish" in input) {
+            const work = await fetchReview(repo, input.publish, dir, env);
+            if (!work || !(await publishReview(repo, input.publish, work, env))) return 409;
+            await tx.delete(accessReview).where(key);
+            await writeAudit(tx, event("succeeded", input.publish));
+            return input.publish;
+          }
           const target = "refs/heads/" + source.branch;
           const remote = await $`git ls-remote --exit-code --refs ${source.url} ${target}`.env(env).quiet().text();
           if (remote.split("\t")[0] !== base || templateRepos.get(repository) !== repo) return 409;
           const work = join(dir, "review");
           await $`git clone --quiet --no-hardlinks -- ${repo.dir} ${work}`.quiet();
-          if ("publish" in input) {
-            const ref = "refs/heads/neoreport/reviews/" + input.publish;
-            await $`git -C ${work} fetch --quiet --no-tags ${source.url} ${ref}`.env(env).quiet();
-            if ((await $`git -C ${work} rev-parse FETCH_HEAD`.text()).trim() !== input.publish) return 409;
-            if (templateRepos.get(repository) !== repo) return 409;
-            await $`git -C ${work} push --quiet --atomic ${source.url} ${input.publish + ":" + target} ${":" + ref}`
-              .env(env)
-              .quiet();
-            await tx.delete(accessReview).where(key);
-            await writeAudit(tx, event("succeeded", input.publish));
-            return input.publish;
-          }
           await Promise.all(
             changes.map(async ({ path, grants }) => {
               const file = join(work, rulePath(path));
@@ -363,9 +358,7 @@ export function adminGroupRoutes(db: AppDatabase) {
             .onConflictDoNothing()
             .returning();
           if (!created) return 409;
-          await $`git -C ${work} push --quiet ${source.url} ${sha + ":refs/heads/neoreport/reviews/" + sha}`
-            .env(env)
-            .quiet();
+          await $`git -C ${work} push --quiet ${source.url} ${sha + ":" + reviewRef(sha)}`.env(env).quiet();
           await writeAudit(tx, event("succeeded", sha));
           return sha;
         });

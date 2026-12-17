@@ -34,6 +34,7 @@ import { roleRoutes, permissionsFor } from "./admin-roles";
 import { adminGroupRoutes } from "./admin-groups";
 import { adminMcpRoutes } from "./admin-mcp";
 import { auditV1Requests, recordAudit } from "./audit-request";
+import { templateReviewRoutes } from "./template-reviews";
 import { adminOidcRoutes } from "./admin-oidc";
 import { currentOidcIdentity } from "./oidc-groups";
 import { oidcProvider } from "./oidc-provider";
@@ -57,7 +58,7 @@ import {
   validatePayload,
 } from "./templates";
 import { auditAccess } from "./admin-audit";
-import { activeGroups, permitted, usableTemplate, canReadResource } from "./template-access";
+import { activeGroups, hasGrant, permitted, usableTemplate, canReadResource } from "./template-access";
 import { verifyWebhook } from "./webhook";
 
 const env = parseEnv(process.env);
@@ -116,6 +117,7 @@ const meRoute = createRoute({
             name: z.string(),
             email: z.email(),
             sessionSource: z.enum(["dvelop", "oidc"]),
+            canReview: z.boolean(),
             dmsLink: pendingLink.optional(),
             role: z.enum(["admin", "member", "reader"]),
             roles: z.array(z.string()),
@@ -630,7 +632,9 @@ app.use("/api/v1/*", async (c, next) => {
   const { method, path } = c.req;
   const origin = c.req.header("Origin");
   if (
-    (path.startsWith("/api/v1/admin/") || path === "/api/v1/dms-link") &&
+    (path.startsWith("/api/v1/admin/") ||
+      path.startsWith("/api/v1/template-reviews/") ||
+      path === "/api/v1/dms-link") &&
     method !== "GET" &&
     method !== "HEAD" &&
     origin &&
@@ -641,6 +645,7 @@ app.use("/api/v1/*", async (c, next) => {
   if (dvelop instanceof Response) return dvelop;
   const user = dvelop?.user ?? session?.user;
   if (!user) return c.json({ error: "Unauthorized" }, 401);
+  if (!session && path.startsWith("/api/v1/template-reviews")) return c.json({ error: "OIDC sign-in required" }, 403);
   const access = await membership(user.id);
   if (!access) return c.json({ error: "Forbidden" }, 403);
   c.set("user", user);
@@ -716,6 +721,12 @@ const routes = app
         name,
         email,
         sessionSource,
+        canReview:
+          sessionSource === "oidc" &&
+          [...templateRepos.values()].some(
+            (repo) =>
+              hasGrant(repo, c.get("templateGroups"), "edit") || hasGrant(repo, c.get("templateGroups"), "publish"),
+          ),
         dmsLink: c.get("dmsLink"),
         ...access,
         roles,
@@ -1128,6 +1139,7 @@ const routes = app
     }
   })
   .route("/", batchRoutes({ boss, database, dms: batchDms, pdfs }))
+  .route("/", templateReviewRoutes(database))
   .route("/", adminOidcRoutes)
   .route("/", adminApiKeyRoutes)
   .route("/", adminAuditRoutes(database))

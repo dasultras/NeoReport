@@ -6,6 +6,7 @@ import { basename, join } from "node:path";
 import { $ } from "bun";
 import { app } from "./app";
 import { mcpResource } from "./auth";
+import { AccessGroups } from "./template-access";
 import { mcpHandler } from "./mcp";
 import { projectBranchDir } from "./mcp-branch";
 import { type TemplateRepo, loadTemplateRepo } from "./templates";
@@ -22,6 +23,8 @@ const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 let workDir: string;
 let remote: string;
 let repo: TemplateRepo;
+const access = new AccessGroups();
+access.include("hr", "manual");
 let handler: ReturnType<typeof mcpHandler>;
 
 async function rpc(method: string, params: Record<string, unknown> = {}, user = alice) {
@@ -32,7 +35,7 @@ async function rpc(method: string, params: Record<string, unknown> = {}, user = 
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     }),
     {
-      authInfo: { token: "test", clientId: "test", scopes: [], extra: { ...user, groups: ["hr"] } },
+      authInfo: { token: "test", clientId: "test", scopes: [], extra: { ...user, groups: access } },
     },
   );
   expect(response.status).toBe(200);
@@ -132,6 +135,7 @@ describe("MCP tools", () => {
       "list_templates",
       "preview_template",
       "read_repo_file",
+      "submit_project_branch",
       "validate_payload",
       "write_template_file",
     ]);
@@ -155,6 +159,7 @@ describe("MCP tools", () => {
       write_template_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       edit_template_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
       delete_template_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+      submit_project_branch: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
       commit_project_branch: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     });
   });
@@ -290,6 +295,25 @@ describe("MCP tools", () => {
       "templates/rechnung/example.json",
     ]);
     expect(result.content[2]!.text).toBe("templates/rechnung/example.json\n(file does not exist)");
+  }, 60_000);
+
+  test("audits draft access against the published commit", async () => {
+    const branch = "mcp/audit";
+    await callJson("create_project_branch", { branch });
+    await callJson("write_template_file", { branch, path: "templates/rechnung/notiz.md", content: "Draft" });
+    await callJson("commit_project_branch", { branch, message: "Add note" });
+    access.decisions.clear();
+    await callJson("list_templates", { branch });
+    expect([...access.decisions.values()]).toMatchObject([{ folder: null, commit: repo.commitSha }]);
+    await call("get_template", { branch, templateId: "rechnung" });
+    expect([...access.decisions.values()]).toContainEqual(
+      expect.objectContaining({
+        commit: repo.commitSha,
+        folder: "templates/rechnung",
+        action: "edit",
+        sources: { hr: ["manual"] },
+      }),
+    );
   }, 60_000);
 
   test("create_project_branch resumes an existing working copy unchanged", async () => {

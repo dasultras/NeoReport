@@ -324,6 +324,21 @@ const serienbriefBatchRoute = createRoute({
   component: lazyRouteComponent(() => import("@/routes/serienbrief"), "SerienbriefBatchPage"),
 });
 
+const pruefungRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "pruefung",
+  gcTime: 0,
+  beforeLoad: async () => {
+    if (!(await me)?.canReview) throw redirect({ to: "/", replace: true });
+  },
+  loader: async ({ abortController }) => {
+    const response = await api.api.v1["template-reviews"].$get({}, { init: { signal: abortController.signal } });
+    if (!response.ok) throw new Error("Die offenen Prüfungen konnten nicht geladen werden.");
+    return response.json();
+  },
+  component: lazyRouteComponent(() => import("@/routes/pruefung"), "PruefungPage"),
+});
+
 const verwaltungRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "verwaltung",
@@ -497,6 +512,7 @@ const routeTree = rootRoute.addChildren([
     importRoute,
     serienbriefRoute,
     serienbriefBatchRoute,
+    pruefungRoute,
     verwaltungRoute.addChildren([
       verwaltungIndexRoute,
       verwaltungVorlagenRoute,

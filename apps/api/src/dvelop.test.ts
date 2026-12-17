@@ -174,8 +174,13 @@ describe("gateway and silent SSO", () => {
       roles: ["member"],
       permissions: [],
       sessionSource: "dvelop",
+      canReview: false,
       organization: { id: expect.any(String), name: "NeoReport", slug: "neoreport" },
     });
+  });
+
+  test("requires an OIDC session for template review, even when the DMS account is linked", async () => {
+    expect((await call(fakeSessions.writer, "/api/v1/template-reviews")).status).toBe(403);
   });
 
   test("an expired session answers 401 with a local login URL, the context entry redirects to it", async () => {

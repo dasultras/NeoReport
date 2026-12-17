@@ -26,6 +26,7 @@ test("signs in via single sign-on and signs out again", async ({ page }) => {
     roles: ["member"],
     permissions: [],
     sessionSource: "oidc",
+    canReview: true,
     organization: expect.objectContaining({ slug: "neoreport" }),
   });
 

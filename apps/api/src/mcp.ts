@@ -1,5 +1,6 @@
 import { posix } from "node:path";
-import { activeGroups, permitted } from "./template-access";
+import { auditAccess } from "./admin-audit";
+import { AccessGroups, activeGroups, hasGrant, permitted } from "./template-access";
 import { database } from "./db";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { z } from "@hono/zod-openapi";
@@ -19,7 +20,8 @@ import {
   repoPath,
   writeProjectFile,
 } from "./mcp-branch";
-import { preview, scanTemplateRepo, type TemplateRepo, templateRepos, validatePayload } from "./templates";
+import { submitProjectBranch } from "./template-reviews";
+import { preview, reviewSha, scanTemplateRepo, type TemplateRepo, templateRepos, validatePayload } from "./templates";
 
 const projectBranch = z
   .string()
@@ -42,10 +44,10 @@ const instructions = `NeoReport renders documents from Typst templates kept in G
 - Each template directory contains main.typ (Typst source that reads sys.inputs.payload), schema.json (JSON Schema of the form data with a unique, stable x-template-id), and optionally example.json (sample form data for previews).
 - packages/<namespace>/<name>/<version>/: shared Typst packages, imported as @<namespace>/<name>:<version>
 Without branch, tools read the published templates. Changes go through a project branch:
-create_project_branch → list_repo_files / get_template / read_repo_file → write_template_file / edit_template_file → preview_template → diff_project_branch → commit_project_branch.`;
+create_project_branch → list_repo_files / get_template / read_repo_file → write_template_file / edit_template_file → preview_template → diff_project_branch → commit_project_branch → submit_project_branch. Submit only when ready for a second person to review and publish in NeoReport.`;
 
 const actorSchema = z.object({
-  groups: z.array(z.string()),
+  groups: z.instanceof(AccessGroups),
   userId: z.string().min(1),
   name: z.string(),
   email: z.string(),
@@ -71,12 +73,9 @@ async function readText(repo: TemplateRepo, path: string): Promise<string> {
 
 export function mcpHandler(audit?: typeof recordAudit) {
   return createMcpHandler(({ authInfo }) => {
-    const actor = () => actorSchema.parse(authInfo?.extra);
-    const groups = new Set(actor().groups);
-    const editable = (repo: TemplateRepo) =>
-      [...repo.access.values()].some((rule) =>
-        Object.entries(rule).some(([key, actions]) => groups.has(key) && actions.includes("edit")),
-      );
+    const actor = actorSchema.parse(authInfo?.extra);
+    const { groups } = actor;
+    const editable = (repo: TemplateRepo) => hasGrant(repo, groups, "edit");
     function project(id: string, path?: string) {
       const repo = published(id);
       if (!editable(repo)) throw new Error("Forbidden");
@@ -88,17 +87,18 @@ export function mcpHandler(audit?: typeof recordAudit) {
     async function repoFor(id: string, branchName?: string) {
       const repo = project(id);
       const draft = branchName
-        ? await scanTemplateRepo(await projectBranchDir(repo, actor().userId, branchName), repo.source)
+        ? await scanTemplateRepo(await projectBranchDir(repo, actor.userId, branchName), repo.source)
         : repo;
-      return { ...draft, access: repo.access };
+      return draft;
     }
-    function editableTemplate(repo: TemplateRepo, id: string) {
+    function editableTemplate(repo: TemplateRepo, id: string, scope: "catalog" | "direct" = "direct") {
       const template = repo.templates.get(id);
-      const original = published(repo.source.id).templates.get(id);
+      const active = published(repo.source.id);
+      const original = active.templates.get(id);
       if (
         !template ||
-        !permitted(repo, template.path, groups, "edit") ||
-        (original && !permitted(repo, original.path, groups, "edit"))
+        !permitted(active, template.path, groups, "edit", scope) ||
+        (original && original.path !== template.path && !permitted(active, original.path, groups, "edit", scope))
       )
         return;
       return template;
@@ -136,7 +136,7 @@ export function mcpHandler(audit?: typeof recordAudit) {
           commitSha: repo.commitSha,
           typstVersion: repo.typstVersion,
           templates: [...repo.templates.values()]
-            .filter((item) => editableTemplate(repo, item.id))
+            .filter((item) => editableTemplate(repo, item.id, "catalog"))
             .map(({ id, path, title, description }) => ({ id, path, title, description }))
             .toSorted((a, b) => a.title.localeCompare(b.title, "de")),
         });
@@ -187,10 +187,16 @@ export function mcpHandler(audit?: typeof recordAudit) {
       },
       async (args) => {
         const dir = args.branch
-          ? await projectBranchDir(project(args.templateRepoId), actor().userId, args.branch)
+          ? await projectBranchDir(project(args.templateRepoId), actor.userId, args.branch)
           : project(args.templateRepoId).dir;
         const files = (await listRepoFiles(dir, args.path)).filter((path) =>
-          permitted(project(args.templateRepoId), path.includes("/") ? posix.dirname(path) : "", groups, "edit"),
+          permitted(
+            project(args.templateRepoId),
+            path.includes("/") ? posix.dirname(path) : "",
+            groups,
+            "edit",
+            "catalog",
+          ),
         );
         if (files.length === 0 && args.path) {
           return json({ files, total: 0, note: `No files under ${args.path}, list the repository without path` });
@@ -215,7 +221,7 @@ export function mcpHandler(audit?: typeof recordAudit) {
       },
       async (args) => {
         const repo = project(args.templateRepoId);
-        const dir = args.branch ? await projectBranchDir(repo, actor().userId, args.branch) : repo.dir;
+        const dir = args.branch ? await projectBranchDir(repo, actor.userId, args.branch) : repo.dir;
         await repoPath(dir, args.path);
         project(args.templateRepoId, args.path);
         return { content: [{ type: "text", text: await readText({ ...repo, dir }, args.path) }] };
@@ -286,9 +292,9 @@ export function mcpHandler(audit?: typeof recordAudit) {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       },
       async (args) => {
-        const result = await createProjectBranch(project(args.templateRepoId), actor().userId, args.branch);
+        const result = await createProjectBranch(project(args.templateRepoId), actor.userId, args.branch);
         await audit?.({
-          actorId: actor().userId,
+          actorId: actor.userId,
           channel: "mcp",
           action: "mcp.branch",
           outcome: "succeeded",
@@ -310,12 +316,12 @@ export function mcpHandler(audit?: typeof recordAudit) {
       async (args) => {
         await writeProjectFile(
           project(args.templateRepoId, args.path),
-          actor().userId,
+          actor.userId,
           args.branch,
           args.path,
           args.content,
         );
-        await audit?.({ actorId: actor().userId, channel: "mcp", action: "mcp.branch", outcome: "succeeded" });
+        await audit?.({ actorId: actor.userId, channel: "mcp", action: "mcp.branch", outcome: "succeeded" });
         return json({ branch: args.branch, path: args.path });
       },
     );
@@ -338,13 +344,13 @@ export function mcpHandler(audit?: typeof recordAudit) {
       async (args) => {
         await editProjectFile(
           project(args.templateRepoId, args.path),
-          actor().userId,
+          actor.userId,
           args.branch,
           args.path,
           args.old_text,
           args.new_text,
         );
-        await audit?.({ actorId: actor().userId, channel: "mcp", action: "mcp.branch", outcome: "succeeded" });
+        await audit?.({ actorId: actor.userId, channel: "mcp", action: "mcp.branch", outcome: "succeeded" });
         return json({ branch: args.branch, path: args.path });
       },
     );
@@ -354,13 +360,13 @@ export function mcpHandler(audit?: typeof recordAudit) {
       {
         title: "Delete file",
         description:
-          "Delete a file from a project branch, e.g. a test file that must not be committed. Files only, no directories; the published templates stay untouched until commit_project_branch. Returns JSON { branch, path }. list_repo_files shows the existing paths; to replace a file's content use write_template_file.",
+          "Delete a file from a project branch, e.g. a test file that must not be committed. Files only, no directories; published templates stay untouched until publication in NeoReport. Returns JSON { branch, path }. list_repo_files shows the existing paths; to replace a file's content use write_template_file.",
         inputSchema: z.object({ templateRepoId, branch: projectBranch, path: filePath }),
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       },
       async (args) => {
-        await deleteProjectFile(project(args.templateRepoId, args.path), actor().userId, args.branch, args.path);
-        await audit?.({ actorId: actor().userId, channel: "mcp", action: "mcp.branch", outcome: "succeeded" });
+        await deleteProjectFile(project(args.templateRepoId, args.path), actor.userId, args.branch, args.path);
+        await audit?.({ actorId: actor.userId, channel: "mcp", action: "mcp.branch", outcome: "succeeded" });
         return json({ branch: args.branch, path: args.path });
       },
     );
@@ -374,7 +380,7 @@ export function mcpHandler(audit?: typeof recordAudit) {
         inputSchema: z.object({ templateRepoId, branch: projectBranch }),
         annotations: { readOnlyHint: true },
       },
-      async (args) => json(await diffProjectBranch(project(args.templateRepoId), groups, actor().userId, args.branch)),
+      async (args) => json(await diffProjectBranch(project(args.templateRepoId), groups, actor.userId, args.branch)),
     );
 
     server.registerTool(
@@ -392,7 +398,7 @@ export function mcpHandler(audit?: typeof recordAudit) {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
       },
       async (args) => {
-        const { userId, name, email } = actor();
+        const { userId, name, email } = actor;
         const result = await commitProjectBranch(
           project(args.templateRepoId),
           groups,
@@ -411,6 +417,21 @@ export function mcpHandler(audit?: typeof recordAudit) {
         });
         return json(result);
       },
+    );
+
+    server.registerTool(
+      "submit_project_branch",
+      {
+        title: "Submit project branch for review",
+        description:
+          "Submit the exact commitSha from commit_project_branch for independent review in NeoReport. Requires a clean working copy based on the current published branch. A separate push is optional. Returns JSON { sha }. This does not publish.",
+        inputSchema: z.object({ templateRepoId, branch: projectBranch, commitSha: reviewSha }),
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+      },
+      async (args) =>
+        json(
+          await submitProjectBranch(database, project(args.templateRepoId), actor.userId, args.branch, args.commitSha),
+        ),
     );
 
     return server;
@@ -447,19 +468,26 @@ export function mcpRoute() {
       const { internalAdapter } = await auth.$context;
       const [user, access] = await Promise.all([internalAdapter.findUserById(sub), membership(sub)]);
       if (!user || !access) return Response.json({ error: "Forbidden" }, { status: 403 });
-      return handler.fetch(request, {
-        authInfo: {
-          token: authorization?.token ?? "",
-          clientId: azp,
-          scopes: typeof claims.scope === "string" ? claims.scope.split(" ") : [],
-          extra: {
-            groups: [...(await activeGroups(database, user.id))],
-            userId: user.id,
-            name: user.name,
-            email: user.email,
+      const groups = await activeGroups(database, user.id);
+      try {
+        return await handler.fetch(request, {
+          authInfo: {
+            token: authorization?.token ?? "",
+            clientId: azp,
+            scopes: typeof claims.scope === "string" ? claims.scope.split(" ") : [],
+            extra: {
+              groups,
+              userId: user.id,
+              name: user.name,
+              email: user.email,
+            },
           },
-        },
-      });
+        });
+      } finally {
+        await auditAccess(database, groups, user.id, "mcp").catch(() =>
+          console.error("Could not audit MCP template access"),
+        );
+      }
     },
     { resource: mcpResource, requiredScopes: [mcpEditScope] },
   );

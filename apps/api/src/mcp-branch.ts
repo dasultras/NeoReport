@@ -90,7 +90,16 @@ export async function createProjectBranch(
   try {
     await git(
       dirname(dir),
-      ["clone", "--quiet", "--depth", "1", "--single-branch", "--branch", cloneBranch, cloneRemote, staging],
+      [
+        "clone",
+        "--quiet",
+        ...(remoteExists ? [] : ["--depth", "1"]),
+        "--single-branch",
+        "--branch",
+        cloneBranch,
+        cloneRemote,
+        staging,
+      ],
       gitOptions,
       cloneRemote,
     );
@@ -181,16 +190,26 @@ export async function listRepoFiles(dir: string, prefix = ""): Promise<string[]>
     .toSorted();
 }
 
+export function allowedPaths(
+  repo: TemplateRepo,
+  paths: string[],
+  groups: ReadonlySet<string>,
+  action: "edit" | "publish",
+): boolean {
+  return (
+    paths.length > 0 &&
+    paths.every(
+      (path) =>
+        path.split("/").every(validSegment) &&
+        permitted(repo, path.includes("/") ? posix.dirname(path) : "", groups, action),
+    )
+  );
+}
+
 async function stage(repo: TemplateRepo, groups: ReadonlySet<string>, dir: string) {
   await git(dir, ["add", "--all"]);
   const paths = await git(dir, ["diff", "--cached", "--name-only", "--no-renames", "-z", "refs/neoreport/base"]);
-  for (const path of paths.split("\0").filter(Boolean)) {
-    if (
-      !path.split("/").every(validSegment) ||
-      !permitted(repo, path.includes("/") ? posix.dirname(path) : "", groups, "edit")
-    )
-      throw new Error("Forbidden");
-  }
+  if (paths && !allowedPaths(repo, paths.split("\0").filter(Boolean), groups, "edit")) throw new Error("Forbidden");
 }
 
 export async function diffProjectBranch(

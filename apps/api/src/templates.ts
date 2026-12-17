@@ -5,6 +5,7 @@ import type { TemplateSource } from "@neoreport/shared/env";
 import { findSchemaDefinition, type RJSFSchema } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
 import { $ } from "bun";
+import { z } from "@hono/zod-openapi";
 import { rulePath, type AccessRules } from "@neoreport/shared/access";
 import { accessFile, validateGroups, readRule } from "./template-access";
 
@@ -36,6 +37,14 @@ const envelope = `
 export const templatesDir = join(tmpdir(), "neoreport-templates", crypto.randomUUID());
 export const templateRepos = new Map<string, TemplateRepo>();
 const queues = new Map<string, Promise<unknown>>();
+
+export const reviewSha = z.string().regex(/^[a-f0-9]{40}$/);
+const reviewBranch = (sha: string) => "neoreport/reviews/" + sha;
+export const reviewRef = (sha: string) => "refs/heads/" + reviewBranch(sha);
+
+export function sourceHash(source: { url: string; branch: string }) {
+  return new Bun.CryptoHasher("sha256").update(JSON.stringify([source.url, source.branch])).digest("hex");
+}
 
 export function loadTemplateRepo(
   source: TemplateSource,
@@ -103,6 +112,53 @@ export async function gitEnv(source: TemplateSource, baseDir: string): Promise<R
       GIT_SSH_COMMAND: await sshCommand(source.sshKeyFile, source.knownHostsFile, baseDir),
     }),
   };
+}
+
+export async function fetchReview(
+  repo: TemplateRepo,
+  sha: string,
+  dir: string,
+  env: Awaited<ReturnType<typeof gitEnv>>,
+) {
+  const work = join(dir, "review");
+  await $`git clone --quiet --depth 1 --no-checkout --branch ${reviewBranch(sha)} -- ${repo.source.url} ${work}`
+    .env(env)
+    .quiet();
+  await $`git -C ${work} remote remove origin`.quiet();
+  if ((await $`git -C ${work} rev-parse HEAD`.text()).trim() !== sha || templateRepos.get(repo.source.id) !== repo)
+    return;
+  return work;
+}
+
+export async function publishReview(
+  repo: TemplateRepo,
+  sha: string,
+  work: string,
+  env: Awaited<ReturnType<typeof gitEnv>>,
+) {
+  const { source, commitSha } = repo;
+  const target = "refs/heads/" + source.branch;
+  const ref = reviewRef(sha);
+  const remote = await $`git ls-remote --refs ${source.url} ${target}`.env(env).quiet().text();
+  if (remote.split("\t")[0] !== commitSha || templateRepos.get(source.id) !== repo) return false;
+  // INVARIANT: both refs must still match at the instant Git updates them.
+  const pushed =
+    await $`git -C ${work} push --quiet --atomic --force-with-lease=${target + ":" + commitSha} --force-with-lease=${ref + ":" + sha} ${source.url} ${sha + ":" + target} ${":" + ref}`
+      .env(env)
+      .quiet()
+      .nothrow();
+  return pushed.exitCode === 0;
+}
+
+export async function discardReview(repo: TemplateRepo, sha: string, dir: string) {
+  const { source } = repo;
+  const ref = reviewRef(sha);
+  const env = await gitEnv(source, dir);
+  const remote = await $`git ls-remote --refs ${source.url} ${ref}`.env(env).quiet().text();
+  if (remote.split("\t")[0] === sha)
+    await $`git -C ${repo.dir} push --quiet --force-with-lease=${ref + ":" + sha} ${source.url} ${":" + ref}`
+      .env(env)
+      .quiet();
 }
 
 export async function scanTemplateRepo(dir: string, source: TemplateSource): Promise<TemplateRepo> {
