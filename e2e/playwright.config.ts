@@ -1,7 +1,6 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
-import { fakeGroups } from "../packages/adapter-dvelop/src/fake-dvelop";
 import { paperlessUrl } from "./paperless";
 
 const port = Number(process.env.E2E_PORT ?? 3000);
@@ -66,9 +65,6 @@ export default defineConfig({
         DMS_ADAPTER: "dvelop",
         DVELOP_BASE_URL: fakeDvelopUrl,
         DVELOP_APP_PATH: dvelopAppPath,
-        DVELOP_ADMIN_GROUPS: fakeGroups.admin,
-        DVELOP_USER_GROUPS: fakeGroups.writer,
-        DVELOP_READER_GROUPS: fakeGroups.reader,
         PDF_STORAGE_DIR: join(dvelopTmp, "pdfs"),
       },
     },

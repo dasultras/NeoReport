@@ -3,14 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  createFakeDvelop,
-  fakeBindings,
-  fakeGroups,
-  fakeObjects,
-  fakeRepoId,
-  fakeSessions,
-} from "@neoreport/adapter-dvelop/fake";
+import { createFakeDvelop, fakeBindings, fakeObjects, fakeRepoId, fakeSessions } from "@neoreport/adapter-dvelop/fake";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
 import { localGroup, groupMember, account, member, user } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
@@ -27,16 +20,13 @@ const testEnv = {
   DATABASE_URL: Object.assign(new URL(adminUrl), { pathname: `/${databaseName}` }).href,
   DMS_ADAPTER: "dvelop",
   DVELOP_BASE_URL: dms.url.origin,
-  DVELOP_ADMIN_GROUPS: fakeGroups.admin,
-  DVELOP_USER_GROUPS: fakeGroups.writer,
-  DVELOP_READER_GROUPS: fakeGroups.reader,
 };
 const previousEnv = Object.fromEntries(Object.keys(testEnv).map((key) => [key, process.env[key]]));
 const admin = createDatabase(adminUrl);
 await admin.$client.query(`CREATE DATABASE ${databaseName}`);
 Object.assign(process.env, testEnv);
 const { database } = await import("./db");
-const { groupRole } = await import("./rbac");
+let adminSession: string;
 let app: typeof import("./app").app;
 let auth: typeof import("./auth").auth;
 
@@ -94,7 +84,7 @@ function store(token: string, body: Record<string, unknown>) {
 }
 
 function registerContextActions(repoId: string) {
-  return call(fakeSessions.admin, `/api/v1/admin/dvelop/${repoId}/extensions`, { body: {} });
+  return call(fakeSessions.admin, `/api/v1/admin/dvelop/${repoId}/extensions`, { body: {}, session: adminSession });
 }
 
 beforeAll(async () => {
@@ -148,7 +138,7 @@ describe("gateway and silent SSO", () => {
     expect(await source.text()).toBe(await Bun.file(join(workDir, "source", invoicePath, "main.typ")).text());
   });
 
-  test("a valid AuthSessionId signs in the d.velop user with the role of their IdP group", async () => {
+  test("a valid AuthSessionId signs in the d.velop user for template use", async () => {
     const response = await call(fakeSessions.writer, "/api/v1/me");
 
     expect(response.status).toBe(200);
@@ -214,8 +204,9 @@ describe("gateway and silent SSO", () => {
     expect((await call("expired", `${objects}/${fakeObjects.folder}/templates`, { session })).status).toBe(401);
   });
 
-  test("an explicitly linked SCIM principal uses its live role on d.velop routes", async () => {
+  test("an explicitly linked principal keeps local reader restrictions on d.velop routes", async () => {
     const { userId, session } = await platformSession("rita@neoreport.test");
+    await database.update(member).set({ role: "reader" }).where(eq(member.userId, userId));
     await database.insert(account).values({
       id: `${dms.url.origin}/identityprovider/scim/u-rita`,
       accountId: "u-rita",
@@ -231,7 +222,7 @@ describe("gateway and silent SSO", () => {
         (await call(fakeSessions.reader, `/api/v1/dms/dvelop/${fakeRepoId}/documents`, { session, body: {} })).status,
       ).toBe(403);
       expect(await (await call(fakeSessions.reader, "/api/v1/me", { session })).json()).toMatchObject({
-        role: "member",
+        role: "reader",
       });
     } finally {
       await database.delete(user).where(eq(user.id, userId));
@@ -254,17 +245,35 @@ describe("gateway and silent SSO", () => {
 });
 
 describe("roles", () => {
-  test("maps IdP groups to organization roles, the strongest group wins", () => {
-    const groups = { admin: ["a"], user: ["u"], reader: ["r"] };
-
-    expect(groupRole(["r", "a"], groups)).toBe("admin");
-    expect(groupRole(["u", "r"], groups)).toBe("member");
-    expect(groupRole(["r"], groups)).toBe("reader");
-    expect(groupRole(["x"], groups)).toBeUndefined();
+  beforeAll(async () => {
+    const { userId, session } = await platformSession("local-admin@example.test");
+    await database.insert(account).values({
+      id: `${dms.url.origin}/identityprovider/scim/u-ada`,
+      accountId: "u-ada",
+      providerId: "dvelop",
+      userId,
+    });
+    expect((await call(fakeSessions.admin, "/api/v1/admin/groups", { session })).status).toBe(403);
+    await database.update(member).set({ role: "admin" }).where(eq(member.userId, userId));
+    adminSession = session;
+    await call(fakeSessions.reader, "/api/v1/me");
+    const [reader] = await database.select().from(user).where(eq(user.email, "rita@dvelop.test"));
+    await database.update(member).set({ role: "reader" }).where(eq(member.userId, reader!.id));
   });
 
-  test("users without a configured IdP group get no access", async () => {
-    expect((await call(fakeSessions.outsider, "/api/v1/me")).status).toBe(403);
+  test("a d.velop administrator cannot administer NeoReport without an OIDC session", async () => {
+    expect((await call(fakeSessions.admin, "/api/v1/admin/groups", { session: adminSession })).status).toBe(200);
+    expect((await call(fakeSessions.admin, "/api/v1/admin/groups")).status).toBe(403);
+    expect((await call(fakeSessions.admin, `/api/v1/admin/dvelop/${fakeRepoId}/installation-test`)).status).toBe(403);
+    expect(await (await call(fakeSessions.admin, "/api/v1/me")).json()).toMatchObject({
+      role: "member",
+      sessionSource: "dvelop",
+    });
+  });
+
+  test("a verified d.velop account without membership sees no templates", async () => {
+    expect((await call(fakeSessions.outsider, "/api/v1/me")).status).toBe(200);
+    expect(await (await call(fakeSessions.outsider, "/api/v1/templates")).json()).toEqual([]);
   });
 
   test("removing an OIDC membership takes effect on an existing session without reprovisioning", async () => {
@@ -333,7 +342,7 @@ describe("roles", () => {
       values: ["Document"],
     });
 
-    const report = await call(fakeSessions.admin, installation);
+    const report = await call(fakeSessions.admin, installation, { session: adminSession });
     expect(report.status).toBe(200);
     expect(await report.json()).toEqual({
       repository: { id: fakeRepoId, name: "Kundenarchiv" },

@@ -37,16 +37,6 @@ export function renderOwner(c: Context<AppEnv>) {
   );
 }
 
-export function groupRole(
-  groups: string[],
-  config: { admin: string[]; user: string[]; reader: string[] },
-): Role | undefined {
-  const inAny = (configured: string[]) => configured.some((group) => groups.includes(group));
-  if (inAny(config.admin)) return "admin";
-  if (inAny(config.user)) return "member";
-  return inAny(config.reader) ? "reader" : undefined;
-}
-
 // WHY: Better Auth stores several roles comma-separated; unknown roles get the least privilege
 function strongest(roles: string): Role {
   const list = new Set(roles.split(",").map((role) => role.trim()));

@@ -34,7 +34,7 @@ export TEMPLATE_REPOSITORIES='[{"id":"hr","name":"Personal","url":"git@example.o
 
 ### Verwaltung
 
-Die Rolle `admin` gibt Zugriff auf `/verwaltung` und die Admin-Endpunkte. d.velop weist die Rolle über `DVELOP_ADMIN_GROUPS` zu. Bei OIDC vergibt der Betreiber die Rolle in der NeoReport-Organisation.
+Für die Verwaltung brauchst du eine OIDC-Anmeldung und die lokale Rolle `admin` in der NeoReport-Organisation. Wer über [d.velop](integration/dvelop.md) kommt, kann sich im Benutzermenü mit dem Organisationskonto anmelden. Eine reine d.velop-Sitzung erlaubt höchstens die Nutzung freigegebener Vorlagen, auch wenn das verknüpfte Konto in NeoReport die Rolle `admin` hat.
 
 - **Vorlagen** zeigen den geladenen Git-Stand. Ein manueller Sync nutzt denselben Git-Klon wie der Push-Webhook. Im d.velop-Betrieb kann die Administration die Zuordnungen eines Repositorys prüfen.
 - **Aufträge** zeigen den Fortschritt aller Serienbrief-Batches. Der Abbruch stoppt wartende Vorgänge. Bereits übernommene Vorgänge können abschließen. Die Empfängerdateien bleiben über die bestehenden Eigentümer-Endpunkte geschützt.

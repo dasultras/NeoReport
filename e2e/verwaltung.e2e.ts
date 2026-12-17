@@ -5,6 +5,20 @@ import { invoice } from "./fixtures";
 import { dvelopAppPath, fakeDvelopUrl } from "./playwright.config";
 import { capturePrMedia } from "./pr-media";
 
+async function signInAdmin(context: BrowserContext) {
+  await context.addCookies(JSON.parse(process.env.E2E_ADMIN_COOKIES!));
+}
+
+test("requires OIDC before a linked d.velop administrator can open administration", async ({ context, page }) => {
+  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await page.goto(adminBase + "/");
+  await page.getByRole("button", { name: /Benutzermenü/ }).click();
+  await page.getByRole("menuitem", { name: "Mit Organisationskonto anmelden" }).click({ timeout: 5000 });
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await expect(page.getByRole("link", { name: "Verwaltung", exact: true })).toBeVisible();
+  expect((await page.request.get(adminApi + "/groups")).status()).toBe(200);
+});
+
 test("restricts the real template administration to admins and syncs the configured repository", async ({
   context,
   page,
@@ -19,6 +33,8 @@ test("restricts the real template administration to admins and syncs the configu
   await expect(page.getByRole("link", { name: "Verwaltung", exact: true })).toHaveCount(0);
 
   await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  expect((await page.request.get(templatesApi)).status()).toBe(403);
+  await signInAdmin(context);
   const foreign = await page.request.post(`${templatesApi}/demo/sync`, {
     headers: { Origin: "https://elsewhere.example" },
   });
@@ -95,7 +111,7 @@ const repository = {
 
 async function openTemplateAdmin(page: Page, context: BrowserContext, templates: (route: Route) => unknown) {
   await page.route(adminApi + "/templates", templates);
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.goto(adminBase + "/verwaltung/vorlagen");
 }
 
@@ -337,7 +353,7 @@ test("manages a writer's real batch without exposing recipient documents", async
   expect((await writer.get(adminApi + "/batches")).status()).toBe(403);
   await writer.dispose();
 
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.goto(adminBase + "/verwaltung/auftraege?auftrag=" + batchId);
   await expect(page.getByRole("table", { name: "Auftragsvorgänge" })).toBeVisible();
   await expect(page.getByText("vertraulich.pdf")).toHaveCount(0);
@@ -372,7 +388,7 @@ test("keeps status filter matches visible after paging to the end of the batch l
     createdAt: new Date(Date.now() - index * 60_000).toISOString(),
   }));
   await page.route(adminApi + "/batches", (route) => route.fulfill({ json: batches }));
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.goto(adminBase + "/verwaltung/auftraege");
   const next = page.getByRole("button", { name: "Weiter" });
   await next.click();
@@ -433,7 +449,7 @@ async function openBatchAdmin(
 ) {
   await page.route(adminApi + "/batches", list);
   await page.route(adminApi + "/batches/*", detail);
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.goto(adminBase + "/verwaltung/auftraege" + search);
 }
 
@@ -662,7 +678,7 @@ test("shows batch list loading and loader errors next to the navigation", async 
 });
 
 test("shows persisted events and exports the active audit filters", async ({ context, page }) => {
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   const sync = await page.request.post(adminApi + "/templates/demo/sync");
   expect(sync.ok()).toBe(true);
   const { commitSha } = await sync.json();
@@ -683,7 +699,7 @@ test("shows persisted events and exports the active audit filters", async ({ con
 });
 
 test("keeps the audit log in server order and resets paging when filters change", async ({ context, page }) => {
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   const entries = Array.from({ length: 10 }, (_, index) => ({
     id: String(index),
     createdAt: new Date(Date.UTC(2026, 11, 12, 9, 14 - index)).toISOString(),
@@ -737,7 +753,7 @@ test("keeps the audit log in server order and resets paging when filters change"
 });
 
 test("shows audit loading and recoverable loader errors next to the navigation", async ({ context, page }) => {
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   const held = Promise.withResolvers<void>();
   const audit = /\/api\/v1\/admin\/audit\?/;
   await page.route(audit, async (route) => {
@@ -792,7 +808,7 @@ const grantFixture = {
 };
 
 async function openAccessAdmin(page: Page, context: BrowserContext) {
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.route(adminApi + "/api-keys", (route) => route.fulfill({ json: keyFixtures }));
   await page.route(adminApi + "/mcp-access", (route) => route.fulfill({ json: [grantFixture] }));
   await page.goto(adminBase + "/verwaltung/zugaenge");
@@ -857,7 +873,7 @@ test("lays out, searches and sorts the access tables", async ({ context, page })
 test("shows recoverable access loader failures next to the administration navigation", async ({ context, page }) => {
   const held = Promise.withResolvers<void>();
   let state: "server-error" | "abort" | "empty" = "server-error";
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.route(adminApi + "/api-keys", (route) => route.fulfill({ json: [] }));
   await page.route(adminApi + "/mcp-access", async (route) => {
     await held.promise;
@@ -986,7 +1002,7 @@ test("issues a once-visible scoped API key and revokes its real access", async (
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
-    await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+    await signInAdmin(context);
     await page.goto(adminBase + "/verwaltung/zugaenge");
     await expect(page.getByRole("heading", { name: "MCP-Zugänge" })).toBeVisible();
     await expect(page.getByRole("textbox", { name: "MCP-Adresse" })).toHaveValue(adminBase + "/api/mcp");
@@ -1029,7 +1045,7 @@ test("creates a local group and manages its members independently from the repos
   await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
   await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
   await context.clearCookies();
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.goto(adminBase + "/verwaltung/gruppen");
   await page.getByRole("button", { name: "Gruppen", exact: true }).click();
   await page.getByRole("button", { name: "Gruppe hinzufügen" }).click();
@@ -1057,7 +1073,7 @@ test("creates a local group and manages its members independently from the repos
 });
 
 test("keeps provisioned sources locked while creating and editing another repository", async ({ page, context }) => {
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.goto(adminBase + "/verwaltung/vorlagen");
   await expect(page.getByText("Per Environment festgelegt")).toBeVisible();
   await expect(page.getByRole("button", { name: "Bearbeiten", exact: true })).toHaveCount(0);
@@ -1084,7 +1100,7 @@ test("shares one draft across the three access views and separates submission fr
   page,
   context,
 }) => {
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.goto(adminBase + "/verwaltung/gruppen");
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await expect(page.getByLabel("Repository filtern")).toHaveValue("");
@@ -1114,7 +1130,7 @@ test("shares one draft across the three access views and separates submission fr
   await button("Entwurf verwerfen").click();
   await expect(button("Entwurf verwerfen")).toHaveCount(0);
   await button("Benutzer").click();
-  await button("Ada Admin").click();
+  await button("Wim Writer").click();
   await page.locator("summary").filter({ hasText: "Rechnung" }).first().click();
   await expect(page.locator("details[open]").getByText("access.json", { exact: true })).toBeVisible();
 });

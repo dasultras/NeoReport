@@ -42,20 +42,15 @@ describe("environment", () => {
     expect(parseEnv(source)).toMatchObject(source);
   });
 
-  test("accepts a d.velop DMS adapter with IdP group lists", () => {
+  test("accepts a d.velop DMS adapter", () => {
     const env = parseEnv({
       DMS_ADAPTER: "dvelop",
       DVELOP_BASE_URL: "https://dms.example.com",
-      DVELOP_ADMIN_GROUPS: "admins, tm-admins",
-      DVELOP_READER_GROUPS: "readers",
     });
     expect(env).toMatchObject({
       DMS_ADAPTER: "dvelop",
       DVELOP_BASE_URL: "https://dms.example.com",
       DVELOP_APP_PATH: "/neoreport",
-      DVELOP_ADMIN_GROUPS: ["admins", "tm-admins"],
-      DVELOP_USER_GROUPS: [],
-      DVELOP_READER_GROUPS: ["readers"],
     });
   });
 

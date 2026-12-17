@@ -50,11 +50,6 @@ const repositories = z
       ),
   );
 
-const groupsSchema = z
-  .string()
-  .optional()
-  .transform((groups) => groups?.split(",").flatMap((group) => group.trim() || []) ?? []);
-
 const dmsSchema = z.union([
   z.object({ DMS_ADAPTER: z.undefined().optional() }),
   z.object({ DMS_ADAPTER: z.literal("alfresco"), ALFRESCO_URL: httpUrlSchema, ALFRESCO_APP_URL: httpUrlSchema }),
@@ -66,9 +61,6 @@ const dmsSchema = z.union([
       .string()
       .regex(/^\/(?!\.{1,2}$)[\w.~-]+$/)
       .default("/neoreport"),
-    DVELOP_ADMIN_GROUPS: groupsSchema,
-    DVELOP_USER_GROUPS: groupsSchema,
-    DVELOP_READER_GROUPS: groupsSchema,
   }),
 ]);
 

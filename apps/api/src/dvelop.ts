@@ -32,7 +32,7 @@ import { database } from "./db";
 import { failure, fieldErrors, fieldsOf, versionEnvelope, writeDocument } from "./dvelop-documents";
 import { versionPayload } from "./dms-documents";
 import { errorSchema } from "./errors";
-import { type AppEnv, groupRole, provisionMembership, requireAdmin, requireWriter } from "./rbac";
+import { type AppEnv, provisionMembership, requireAdmin, requireWriter } from "./rbac";
 import { usableTemplate } from "./template-access";
 import { type TemplateRepo, payloadMaxBytes, templateRepos } from "./templates";
 
@@ -43,7 +43,6 @@ const dvelop =
         adapter: createDvelopAdapter({ baseUrl: env.DVELOP_BASE_URL, appPath: env.DVELOP_APP_PATH }),
         appPath: env.DVELOP_APP_PATH,
         origin: new URL(env.DVELOP_BASE_URL).origin,
-        groups: { admin: env.DVELOP_ADMIN_GROUPS, user: env.DVELOP_USER_GROUPS, reader: env.DVELOP_READER_GROUPS },
       }
     : undefined;
 const clientPath = "/api/v1/dms/dvelop/client";
@@ -75,9 +74,6 @@ export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
       ? c.redirect(error.loginUrl, 302)
       : c.json({ error: "d.velop session expired", loginUrl: error.loginUrl }, 401);
   }
-  const groupsConfigured = Object.values(dvelop.groups).some((groups) => groups.length > 0);
-  const role = groupsConfigured ? groupRole(identity.groups, dvelop.groups) : "member";
-  if (!role) return c.json({ error: "Forbidden" }, 403);
   const link = {
     id: `${dvelop.origin}/identityprovider/scim/${encodeURIComponent(identity.id)}`,
     accountId: identity.id,
@@ -114,7 +110,7 @@ export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
     [linked] = await findLinkedUser();
   }
   if (!linked || (platformUserId && linked.user.id !== platformUserId)) return c.json({ error: "Forbidden" }, 403);
-  return { user: linked.user, role, headers };
+  return { user: linked.user, headers };
 }
 
 type RepoBinding = Binding & { repo: TemplateRepo };

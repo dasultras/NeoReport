@@ -625,7 +625,7 @@ app.use("/api/v1/*", async (c, next) => {
     return c.json({ error: "Forbidden origin" }, 403);
   }
   c.set("user", user);
-  c.set("membership", dvelop ? { ...access, role: dvelop.role } : access);
+  c.set("membership", !session && access.role === "admin" ? { ...access, role: "member" } : access);
   if (dvelop) c.set("dvelopHeaders", dvelop.headers);
   await next();
 });

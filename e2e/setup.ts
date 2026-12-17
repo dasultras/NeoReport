@@ -24,7 +24,6 @@ export default async function setup(config: FullConfig) {
     ).toBeOK();
   } finally {
     await db.$client.end();
-    await browser.close();
   }
 
   const client = await request.newContext({ baseURL: fakeDvelopUrl + dvelopAppPath + "/api/v1/" });
@@ -36,7 +35,14 @@ export default async function setup(config: FullConfig) {
         ).toBeOK();
       }),
     );
-    const headers = { Cookie: "AuthSessionId=" + encodeURIComponent(fakeSessions.admin) };
+    const admin = await browser.newPage();
+    await admin.goto(fakeDvelopUrl + dvelopAppPath + "/");
+    await admin.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+    await expect(admin.getByRole("banner").getByText("Alice Example")).toBeVisible();
+    await admin.context().addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+    const cookies = await admin.context().cookies(fakeDvelopUrl + dvelopAppPath + "/");
+    process.env.E2E_ADMIN_COOKIES = JSON.stringify(cookies);
+    const headers = { Cookie: cookies.map(({ name, value }) => name + "=" + value).join("; ") };
     const created = await client.post("admin/groups", { headers, data: group });
     await expect(created).toBeOK();
     const { id } = await created.json();
@@ -49,5 +55,6 @@ export default async function setup(config: FullConfig) {
     await expect(await client.post("admin/templates/demo/sync", { headers })).toBeOK();
   } finally {
     await client.dispose();
+    await browser.close();
   }
 }

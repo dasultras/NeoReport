@@ -61,7 +61,7 @@ const anmeldenRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "anmelden",
   beforeLoad: async () => {
-    if (!new URLSearchParams(window.location.search).has("sig") && (await me)) {
+    if (!new URLSearchParams(window.location.search).has("sig") && (await me)?.sessionSource === "oidc") {
       throw redirect({ to: "/", replace: true });
     }
   },
