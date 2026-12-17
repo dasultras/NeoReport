@@ -256,13 +256,19 @@ export function SerienbriefPage() {
             <h2>Neuen Serienbrief starten</h2>
           </CardTitle>
           <CardDescription>
-            {canWrite ? "Bis zu 200 Empfänger pro Serienbrief." : "Mitglieder und Admins können Serienbriefe starten."}
+            {!templates.length
+              ? dms.adapter === "dvelop"
+                ? "Für Serienbriefe brauchst du eine Freigabe über eine manuelle oder bestätigte OIDC-Mitgliedschaft."
+                : "Keine Vorlage für Serienbriefe freigegeben."
+              : canWrite
+                ? "Bis zu 200 Empfänger pro Serienbrief."
+                : "Mitglieder und Admins können Serienbriefe starten."}
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={(event) => void submit(event)}>
             {/* WHY: the fieldset dims the column once like the mock, so its controls opt out of dimming themselves */}
-            <fieldset disabled={!canWrite} className="min-w-0 disabled:opacity-50">
+            <fieldset disabled={!canWrite || !templates.length} className="min-w-0 disabled:opacity-50">
               <FieldGroup className="gap-6">
                 <Field>
                   <FieldLabel htmlFor="serienbrief-vorlage">Vorlage</FieldLabel>

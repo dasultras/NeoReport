@@ -37,7 +37,7 @@ export function findDocument(id: string | undefined): GeneratedDocument | undefi
 export async function loadDocument(renderId: string): Promise<GeneratedDocument | "expired" | undefined> {
   const [response, templates, { extractEnvelope }] = await Promise.all([
     api.api.v1.renders[":renderId"].pdf.$get({ param: { renderId } }).catch(() => undefined),
-    api.api.v1.templates.$get().catch(() => undefined),
+    api.api.v1.templates.$get({ query: {} }).catch(() => undefined),
     import("@neoreport/shared/envelope"),
   ]);
   if (response?.status === 401 && (await me)?.sessionSource === "dvelop") return "expired";

@@ -29,6 +29,7 @@ import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { database } from "./db";
+import { dmsMappings, dmsOrigin, loginPolicy } from "./dms-access";
 import { failure, fieldErrors, fieldsOf, versionEnvelope, writeDocument } from "./dvelop-documents";
 import { versionPayload } from "./dms-documents";
 import { errorSchema } from "./errors";
@@ -38,11 +39,11 @@ import { type TemplateRepo, payloadMaxBytes, templateRepos } from "./templates";
 
 const env = parseEnv(process.env);
 const dvelop =
-  env.DMS_ADAPTER === "dvelop"
+  env.DMS_ADAPTER === "dvelop" && dmsOrigin
     ? {
         adapter: createDvelopAdapter({ baseUrl: env.DVELOP_BASE_URL, appPath: env.DVELOP_APP_PATH }),
         appPath: env.DVELOP_APP_PATH,
-        origin: new URL(env.DVELOP_BASE_URL).origin,
+        origin: dmsOrigin,
       }
     : undefined;
 const clientPath = "/api/v1/dms/dvelop/client";
@@ -63,13 +64,31 @@ export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
   const path = c.req.path;
   const dvelopRoute = path.startsWith("/api/v1/dms/dvelop/") || path.startsWith("/api/v1/admin/dvelop/");
   const headers = new Headers(c.req.raw.headers);
-  if (!dvelopRoute && (platformUserId || !dvelop.adapter.hasSession(headers))) return undefined;
+  if (!dvelopRoute && !dvelop.adapter.hasSession(headers)) return undefined;
   const isClient = path === clientPath;
+  if (!platformUserId && (await loginPolicy(database))?.requireOidc) {
+    if (isClient) {
+      const search = new URLSearchParams({
+        dvelopRepo: c.req.query("repoId") ?? "",
+        dvelopDoc: c.req.query("docId") ?? "",
+        mode: c.req.query("mode") === "edit" ? "edit" : "create",
+      });
+      return c.redirect(`${dvelop.appPath}/anmelden?${search}`, 302);
+    }
+    c.header("X-NeoReport-Login", "oidc");
+    return c.json({ error: "OIDC sign-in required" }, 401);
+  }
+  const supplemental = platformUserId && !dvelopRoute;
+  if (supplemental && (path.startsWith("/api/v1/admin/") || path === "/api/v1/me")) return undefined;
+  const mappings = await dmsMappings(database);
+  if (supplemental && !mappings.length) return undefined;
   let identity;
   try {
     identity = await dvelop.adapter.validateSession(headers, isClient ? clientRedirect(c) : undefined);
   } catch (error) {
+    if (supplemental) return undefined;
     if (!(error instanceof DmsSessionExpiredError)) throw error;
+    c.header("X-NeoReport-Login", "dvelop");
     return isClient
       ? c.redirect(error.loginUrl, 302)
       : c.json({ error: "d.velop session expired", loginUrl: error.loginUrl }, 401);
@@ -109,8 +128,14 @@ export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
     });
     [linked] = await findLinkedUser();
   }
-  if (!linked || (platformUserId && linked.user.id !== platformUserId)) return c.json({ error: "Forbidden" }, 403);
-  return { user: linked.user, headers };
+  if (!linked || (platformUserId && linked.user.id !== platformUserId)) {
+    if (supplemental) return undefined;
+    return c.json({ error: "Forbidden" }, 403);
+  }
+  const useGroups = mappings
+    .filter(({ groups }) => groups === "all" || groups.some((id) => identity.groups.includes(id)))
+    .map(({ key }) => key);
+  return { user: linked.user, headers: supplemental ? undefined : headers, useGroups };
 }
 
 type RepoBinding = Binding & { repo: TemplateRepo };

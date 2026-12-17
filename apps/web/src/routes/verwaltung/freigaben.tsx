@@ -33,6 +33,10 @@ const endpoint = api.api.v1.admin.access[":repository"];
 type Request = InferRequestType<typeof endpoint.$post>["json"];
 const views = ["Ordner", "Gruppenmatrix", "Details"] as const;
 const actionNames = (list: readonly Action[]) => list.map((a) => labels[a]).join(", ");
+function dmsSource(groups: "all" | string[]) {
+  return groups === "all" ? "Alle angemeldeten d.velop-Benutzer" : "d.velop · " + groups.join(", ");
+}
+
 const matches = (name: string, query: string) => name.toLowerCase().includes(query.trim().toLowerCase());
 
 function PersonRights({ directory, id, rows }: { directory: Directory; id: string; rows: Row[] }) {
@@ -507,6 +511,11 @@ export function AccessView({ directory }: { directory: Directory }) {
                       onChange={(e) => setPersonQuery(e.target.value)}
                     />
                     {!group && <p className="text-sm text-muted-foreground">Gruppe auswählen</p>}
+                    {group?.dmsGroups && (
+                      <p className="text-sm wrap-anywhere text-muted-foreground">
+                        {dmsSource(group.dmsGroups)} · nur Nutzen mit aktiver Sitzung
+                      </p>
+                    )}
                     {users
                       .filter(
                         (u) =>
@@ -537,6 +546,15 @@ export function AccessView({ directory }: { directory: Directory }) {
         .map(({ repo, rows: all, changes, stale }) => {
           const review = repo.review;
           const effects = impact(all, directory);
+          const sessionChanges = groups.filter(
+            (g) =>
+              g.dmsGroups &&
+              all.some(
+                (row) =>
+                  !!groupActions(row.before.grants, g.key)?.includes("use") !==
+                  !!groupActions(row.after.grants, g.key)?.includes("use"),
+              ),
+          );
           return (
             <Card key={repo.id}>
               <CardContent className="space-y-3 text-sm">
@@ -563,7 +581,12 @@ export function AccessView({ directory }: { directory: Directory }) {
                             ))}
                         </div>
                       ))}
-                    {effects.length === 0 && <p>Keine Änderung für aktuelle Mitglieder.</p>}
+                    {sessionChanges.map((g) => (
+                      <p key={g.id}>
+                        {g.name} · {dmsSource(g.dmsGroups!)} · Nutzung je Sitzung
+                      </p>
+                    ))}
+                    {!effects.length && !sessionChanges.length && <p>Keine Änderung für aktuelle Mitglieder.</p>}
                     {effects.map(({ row, user, added, lost }) => (
                       <p key={row.key + "/" + user.id}>
                         {row.template?.title} · {user.name} {added.length > 0 && " + " + actionNames(added)}{" "}

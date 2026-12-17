@@ -57,6 +57,10 @@ const dmsSchema = z.union([
   z.object({
     DMS_ADAPTER: z.literal("dvelop"),
     DVELOP_BASE_URL: httpUrlSchema,
+    DVELOP_REQUIRE_OIDC: z
+      .enum(["true", "false"])
+      .transform((value) => value === "true")
+      .optional(),
     DVELOP_APP_PATH: z
       .string()
       .regex(/^\/(?!\.{1,2}$)[\w.~-]+$/)

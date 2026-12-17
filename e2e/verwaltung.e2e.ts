@@ -1,5 +1,5 @@
 import { type BrowserContext, type Page, type Route, expect, test } from "@playwright/test";
-import { fakeRepoId, fakeSessions } from "../packages/adapter-dvelop/src/fake-dvelop";
+import { fakeRepoId, fakeSessions, fakeObjects, fakeGroups } from "../packages/adapter-dvelop/src/fake-dvelop";
 import { demoSource } from "../apps/api/src/test-source";
 import { invoice } from "./fixtures";
 import { dvelopAppPath, fakeDvelopUrl } from "./playwright.config";
@@ -1133,4 +1133,58 @@ test("shares one draft across the three access views and separates submission fr
   await button("Wim Writer").click();
   await page.locator("summary").filter({ hasText: "Rechnung" }).first().click();
   await expect(page.locator("details[open]").getByText("access.json", { exact: true })).toBeVisible();
+});
+
+test("limits d.velop template use by group and returns from OIDC to the original folder", async ({
+  page,
+  context,
+  browser,
+}) => {
+  await signInAdmin(context);
+  await page.goto(adminBase + "/verwaltung/gruppen");
+  await page.getByRole("button", { name: "Gruppen", exact: true }).click();
+  await page.getByRole("button", { name: /^E2E/ }).click();
+  const source = page.getByLabel("d.velop-Zugriff", { exact: true });
+  await source.selectOption("all");
+  const save = page.getByRole("button", { name: "DMS-Zuordnung speichern" });
+  await save.click();
+  await expect(save).toBeDisabled();
+  await expect(source).toBeEnabled();
+  await page.reload();
+  await page.getByRole("button", { name: "Gruppen", exact: true }).click();
+  await expect(source).toHaveValue("all");
+  const guest = await browser.newContext();
+  try {
+    await guest.addCookies([{ name: "AuthSessionId", value: fakeSessions.outsider, url: fakeDvelopUrl }]);
+    const preview = adminBase + "/api/v1/templates/demo/rechnung";
+    expect((await guest.request.get(preview)).status()).toBe(200);
+    await source.selectOption("groups");
+    await page.getByLabel("d.velop-Gruppen-IDs").fill(fakeGroups.admin);
+    await page.getByRole("button", { name: "DMS-Zuordnung speichern" }).click();
+    await expect.poll(async () => (await guest.request.get(preview)).status()).toBe(404);
+    await capturePrMedia(page, "dms-gruppen");
+    const policy = page.getByRole("checkbox", { name: /Zusätzliche OIDC-Anmeldung/ });
+    if (process.env.DVELOP_REQUIRE_OIDC === "false") {
+      await expect(policy).toBeDisabled();
+      await expect(policy).not.toBeChecked();
+      expect(
+        (
+          await page.request.post(adminApi + "/dms-login", { data: { origin: fakeDvelopUrl, requireOidc: true } })
+        ).status(),
+      ).toBe(409);
+      return;
+    }
+    await policy.click();
+    await expect(policy).toBeChecked();
+    expect((await guest.request.get(preview)).status()).toBe(401);
+    await guest.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+    const entry = await guest.newPage();
+    await entry.goto(adminBase + "/api/v1/dms/dvelop/client?repoId=" + fakeRepoId + "&docId=" + fakeObjects.folder);
+    await entry.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+    await expect(entry).toHaveURL(new RegExp("/dms/dvelop[?].*docId=" + fakeObjects.folder));
+    await expect(entry.getByText("KD-2026-0042")).toBeVisible();
+  } finally {
+    await page.request.post(adminApi + "/dms-login", { data: { origin: fakeDvelopUrl, requireOidc: false } });
+    await guest.close();
+  }
 });

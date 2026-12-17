@@ -142,7 +142,7 @@ const startRoute = createRoute({
   loader: async ({ deps: { alfrescoFolder } }) => {
     const folder = alfrescoFolder ? await alfrescoNode(alfrescoFolder) : undefined;
     if (folder && !folder.isFolder) throw new Error("Das Ziel ist kein Alfresco-Ordner.");
-    const response = await api.api.v1.templates.$get().catch(() => undefined);
+    const response = await api.api.v1.templates.$get({ query: {} }).catch(() => undefined);
     if (!response?.ok) throw new Error("Die Vorlagen konnten nicht geladen werden.");
     return { templates: await response.json(), folderName: folder?.name };
   },
@@ -284,7 +284,7 @@ const serienbriefRoute = createRoute({
   path: "serienbrief",
   loader: async () => {
     const [templates, dms, batches] = await Promise.all([
-      api.api.v1.templates.$get().catch(() => undefined),
+      api.api.v1.templates.$get({ query: { usage: "batch" } }).catch(() => undefined),
       api.api.v1.dms.status.$get().catch(() => undefined),
       api.api.v1.batches.$get().catch(() => undefined),
     ]);
@@ -301,7 +301,7 @@ const serienbriefBatchRoute = createRoute({
   loader: async ({ params: { batchId } }) => {
     const [batch, templates] = await Promise.all([
       api.api.v1.batches[":batchId"].$get({ param: { batchId } }).catch(() => undefined),
-      api.api.v1.templates.$get().catch(() => undefined),
+      api.api.v1.templates.$get({ query: {} }).catch(() => undefined),
     ]);
     if (batch && !batch.ok && batch.status < 500) return undefined;
     if (!batch?.ok || !templates?.ok) throw new Error("Der Serienbrief konnte nicht geladen werden.");
@@ -355,7 +355,7 @@ const verwaltungAuftraegeListRoute = createRoute({
     const [list, templates] = await Promise.all([
       api.api.v1.admin.batches.$get().catch(() => undefined),
       api.api.v1.templates
-        .$get()
+        .$get({ query: {} })
         .then(async (response) => (response.ok ? response.json() : []))
         .catch(() => []),
     ]);

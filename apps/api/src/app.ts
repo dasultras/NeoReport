@@ -207,6 +207,7 @@ const saveSourceRoute = createRoute({
 const templatesRoute = createRoute({
   method: "get",
   path: "/api/v1/templates",
+  request: { query: z.object({ usage: z.literal("batch").optional() }) },
   responses: {
     200: {
       description: "Template catalog of the cloned repository",
@@ -626,12 +627,21 @@ app.use("/api/v1/*", async (c, next) => {
   }
   c.set("user", user);
   c.set("membership", !session && access.role === "admin" ? { ...access, role: "member" } : access);
-  if (dvelop) c.set("dvelopHeaders", dvelop.headers);
+  if (dvelop?.headers) c.set("dvelopHeaders", dvelop.headers);
+  if (dvelop?.useGroups.length) c.set("dmsUseGroups", dvelop.useGroups);
   await next();
 });
 app.use("/api/v1/*", auditV1Requests);
 app.use("/api/v1/*", async (c, next) => {
-  c.set("templateGroups", await activeGroups(database, c.get("user").id));
+  const groups = await activeGroups(database, c.get("user").id);
+  // INVARIANT: background jobs cannot revalidate a live DMS session.
+  const batch =
+    c.req.path.startsWith("/api/v1/batches") ||
+    (c.req.path === templatesRoute.path && c.req.query("usage") === "batch");
+  if (!batch) {
+    for (const key of c.get("dmsUseGroups") ?? []) groups.add(key);
+  }
+  c.set("templateGroups", groups);
   await next();
 });
 

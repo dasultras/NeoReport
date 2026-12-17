@@ -50,7 +50,7 @@ async function analyzePdf(file: File): Promise<Analysis> {
   const templateRepoId = typeof manifest.templateRepoId === "string" ? manifest.templateRepoId : undefined;
   const templateId = typeof manifest.templateId === "string" ? manifest.templateId : undefined;
 
-  const templates = await api.api.v1.templates.$get();
+  const templates = await api.api.v1.templates.$get({ query: {} });
   if (!templates.ok) throw new Error("Die Vorlagen konnten nicht geladen werden.");
   if (
     !templateRepoId ||

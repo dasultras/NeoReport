@@ -25,7 +25,7 @@ function failureOf(status: number): DvelopFailure {
     return {
       kind: "failed",
       title: "Kein Zugriff",
-      description: "Deine d.velop-Gruppen geben dir keinen Zugriff auf NeoReport. Wende dich an die Administration.",
+      description: "Prüfe, ob deine Anmeldungen in d.velop und NeoReport demselben Konto zugeordnet sind.",
     };
   }
   if (status === 404) {

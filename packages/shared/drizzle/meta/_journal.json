@@ -78,6 +78,13 @@
       "when": 1797499251076,
       "tag": "0010_unusual_sinister_six",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797500855337,
+      "tag": "0011_first_king_bedlam",
+      "breakpoints": true
     }
   ]
 }

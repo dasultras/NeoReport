@@ -34,6 +34,23 @@ export const groupMember = pgTable(
   (table) => [primaryKey({ columns: [table.groupId, table.userId] }), index("group_member_user_idx").on(table.userId)],
 );
 
+export const dmsLogin = pgTable("dms_login", {
+  origin: text("origin").primaryKey(),
+  requireOidc: boolean("require_oidc").notNull(),
+});
+
+export const dmsGroupMapping = pgTable(
+  "dms_group_mapping",
+  {
+    origin: text("origin").notNull(),
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => localGroup.id, { onDelete: "cascade" }),
+    groups: jsonb("groups").$type<"all" | string[]>().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.origin, table.groupId] })],
+);
+
 export const groupProof = pgTable("group_proof", {
   identity: text("identity").primaryKey(),
   issuer: text("issuer").notNull(),
@@ -127,6 +144,8 @@ export const auditActions = [
   "group.member.remove",
   "group.mapping.add",
   "group.mapping.remove",
+  "group.dms",
+  "dms.login",
 
   "api-key.create",
   "api-key.revoke",

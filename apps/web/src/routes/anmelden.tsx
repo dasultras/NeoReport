@@ -5,6 +5,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { appBase, authClient } from "@/lib/api";
+import { clientUrl } from "@/lib/dvelop";
 
 export function AnmeldenPage() {
   const [status, setStatus] = useState<"idle" | "pending" | "failed">(() =>
@@ -20,13 +21,17 @@ export function AnmeldenPage() {
     search.delete("error_description");
     const folder = search.get("alfrescoFolder");
     const documentId = search.get("alfrescoDocument");
+    const repo = search.get("dvelopRepo");
+    const doc = search.get("dvelopDoc");
     const callbackURL =
-      documentId && /^[a-f0-9-]{36}$/i.test(documentId)
-        ? `${appBase}alfresco/${documentId}`
-        : folder
-          ? `${appBase}?${new URLSearchParams({ alfrescoFolder: folder })}`
-          : appBase;
-    if (search.has("sig") || folder || documentId) errorCallbackURL.search = search.toString();
+      repo && doc
+        ? clientUrl(repo, doc, search.get("mode") === "edit" ? "edit" : "create")
+        : documentId && /^[a-f0-9-]{36}$/i.test(documentId)
+          ? `${appBase}alfresco/${documentId}`
+          : folder
+            ? `${appBase}?${new URLSearchParams({ alfrescoFolder: folder })}`
+            : appBase;
+    if (search.has("sig") || folder || documentId || (repo && doc)) errorCallbackURL.search = search.toString();
     try {
       const { error } = await authClient.signIn.social({
         provider: "oidc",

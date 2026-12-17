@@ -15,6 +15,8 @@ export const auditActionLabels = {
   "group.member.add": "Mitglied hinzugefügt",
   "group.member.remove": "Mitglied entfernt",
   "group.mapping.add": "Externe Gruppe zugeordnet",
+  "group.dms": "DMS-Gruppenzuordnung geändert",
+  "dms.login": "DMS-Anmeldung geändert",
   "group.mapping.remove": "Externe Zuordnung entfernt",
   "access.submit": "Freigaben zur Prüfung eingereicht",
   "access.publish": "Freigaben veröffentlicht",

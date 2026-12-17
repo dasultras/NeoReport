@@ -3,7 +3,14 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFakeDvelop, fakeBindings, fakeObjects, fakeRepoId, fakeSessions } from "@neoreport/adapter-dvelop/fake";
+import {
+  createFakeDvelop,
+  fakeBindings,
+  fakeGroups,
+  fakeObjects,
+  fakeRepoId,
+  fakeSessions,
+} from "@neoreport/adapter-dvelop/fake";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
 import { localGroup, groupMember, account, member, user } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
@@ -201,7 +208,9 @@ describe("gateway and silent SSO", () => {
     expect((await call(fakeSessions.writer, `${objects}/${fakeObjects.folder}/templates`, { session })).status).toBe(
       403,
     );
-    expect((await call("expired", `${objects}/${fakeObjects.folder}/templates`, { session })).status).toBe(401);
+    const expired = await call("expired", `${objects}/${fakeObjects.folder}/templates`, { session });
+    expect(expired.status).toBe(401);
+    expect(expired.headers.get("X-NeoReport-Login")).toBe("dvelop");
   });
 
   test("an explicitly linked principal keeps local reader restrictions on d.velop routes", async () => {
@@ -274,6 +283,71 @@ describe("roles", () => {
   test("a verified d.velop account without membership sees no templates", async () => {
     expect((await call(fakeSessions.outsider, "/api/v1/me")).status).toBe(200);
     expect(await (await call(fakeSessions.outsider, "/api/v1/templates")).json()).toEqual([]);
+  });
+
+  test("only current matching d.velop identities can use a DMS group grant", async () => {
+    const origin = dms.url.origin;
+    const directory = await call(undefined, "/api/v1/admin/groups", { session: adminSession });
+    const { groups } = await read<{ groups: { id: string; key: string }[] }>(directory);
+    const path = "/api/v1/admin/groups/" + groups.find((g) => g.key === "hr")!.id;
+    const map = (dmsGroups: string[] | "all") =>
+      call(undefined, path, { session: adminSession, body: { origin, dmsGroups } });
+    const preview = (token?: string, session?: string) => call(token, "/api/v1/templates/demo/rechnung", { session });
+    expect((await preview(fakeSessions.outsider)).status).toBe(404);
+    expect((await map("all")).status).toBe(200);
+    expect((await preview(fakeSessions.outsider)).status).toBe(200);
+    expect(await (await call(fakeSessions.outsider, "/api/v1/templates?usage=batch")).json()).toEqual([]);
+    expect(await (await call(fakeSessions.writer, "/api/v1/templates?usage=batch")).json()).toContainEqual(
+      expect.objectContaining({ id: "rechnung" }),
+    );
+    expect(
+      (
+        await call(fakeSessions.outsider, "/api/v1/batches", {
+          body: { templateRepoId: "demo", templateId: "rechnung", target: "download", items: [{ payload: invoice }] },
+        })
+      ).status,
+    ).toBe(404);
+    expect((await call(fakeSessions.outsider, "/api/mcp", { body: {} })).status).toBe(401);
+    expect((await preview(undefined, adminSession)).status).toBe(404);
+    expect((await preview(fakeSessions.admin, adminSession)).status).toBe(200);
+    expect((await preview(fakeSessions.outsider, adminSession)).status).toBe(404);
+    expect((await preview("expired")).status).toBe(401);
+    expect((await map([fakeGroups.admin])).status).toBe(200);
+    expect((await preview(fakeSessions.outsider)).status).toBe(404);
+    expect((await preview(fakeSessions.admin)).status).toBe(200);
+    expect((await call(fakeSessions.admin, "/api/v1/admin/groups")).status).toBe(403);
+    expect((await map([])).status).toBe(200);
+    expect((await preview(fakeSessions.admin)).status).toBe(404);
+    expect((await preview(fakeSessions.writer)).status).toBe(200);
+  });
+
+  test("can require OIDC for one d.velop origin, including direct IDs and client redirects", async () => {
+    const update = (requireOidc: boolean, origin = dms.url.origin) =>
+      call(undefined, "/api/v1/admin/dms-login", { session: adminSession, body: { origin, requireOidc } });
+    expect((await update(true, "https://other.example.test")).status).toBe(409);
+    try {
+      expect((await update(true)).status).toBe(204);
+      expect((await call(fakeSessions.writer, "/api/v1/me")).status).toBe(401);
+      expect((await call(fakeSessions.writer, "/api/v1/templates/demo/rechnung")).status).toBe(401);
+      expect((await call(fakeSessions.writer, `${objects}/${fakeObjects.folder}/templates`)).status).toBe(401);
+      const entry = await call(
+        fakeSessions.writer,
+        `/api/v1/dms/dvelop/client?repoId=${fakeRepoId}&docId=${fakeObjects.folder}`,
+      );
+      expect(entry.status).toBe(302);
+      expect(entry.headers.get("location")).toStartWith("/neoreport/anmelden?");
+      expect(
+        (await call(fakeSessions.admin, `${objects}/${fakeObjects.folder}/templates`, { session: adminSession }))
+          .status,
+      ).toBe(200);
+      expect(
+        (await call(fakeSessions.writer, `${objects}/${fakeObjects.folder}/templates`, { session: adminSession }))
+          .status,
+      ).toBe(403);
+    } finally {
+      await update(false);
+    }
+    expect((await call(fakeSessions.writer, "/api/v1/me")).status).toBe(200);
   });
 
   test("removing an OIDC membership takes effect on an existing session without reprovisioning", async () => {

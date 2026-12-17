@@ -13,6 +13,7 @@ export type AppEnv = {
     membership: Membership;
     templateGroups: Set<string>;
     dvelopHeaders: Headers;
+    dmsUseGroups?: string[];
     apiKeyId?: string;
     auditDmsVersion?: boolean;
     auditRepository?: string;

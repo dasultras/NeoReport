@@ -54,6 +54,16 @@ describe("environment", () => {
     });
   });
 
+  test("distinguishes an optional d.velop login policy from a locked false", () => {
+    const source = { DMS_ADAPTER: "dvelop", DVELOP_BASE_URL: "https://dms.example.com" };
+    expect(parseEnv(source)).not.toHaveProperty("DVELOP_REQUIRE_OIDC");
+    for (const value of ["true", "false"])
+      expect(parseEnv({ ...source, DVELOP_REQUIRE_OIDC: value })).toMatchObject({
+        DVELOP_REQUIRE_OIDC: value === "true",
+      });
+    expect(() => parseEnv({ ...source, DVELOP_REQUIRE_OIDC: "nope" })).toThrow();
+  });
+
   test("derives the discovery URL from an issuer with trailing slash", () => {
     expect(parseEnv({ OIDC_ISSUER: "https://login.example.com/tenant/" }).OIDC_DISCOVERY_URL).toBe(
       "https://login.example.com/tenant/.well-known/openid-configuration",

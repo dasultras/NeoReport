@@ -6,6 +6,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
@@ -16,9 +17,70 @@ import { AccessView, UsersView } from "./freigaben";
 const endpoint = api.api.v1.admin.groups;
 type Change = InferRequestType<(typeof endpoint)[":id"]["$post"]>["json"];
 
+function DmsSource({
+  groups,
+  disabled,
+  save,
+}: {
+  groups?: string[] | "all";
+  disabled: boolean;
+  save: (groups: string[] | "all") => void;
+}) {
+  const [mode, setMode] = useState(groups === "all" ? "all" : groups?.length ? "groups" : "none");
+  const [ids, setIds] = useState(Array.isArray(groups) ? groups.join(", ") : "");
+  const groupIds = ids
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const selected = mode === "all" ? "all" : mode === "groups" ? [...new Set(groupIds)] : [];
+  const changed = JSON.stringify(selected) !== JSON.stringify(groups ?? []);
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save(selected);
+      }}
+    >
+      <h3 className="font-semibold">d.velop-Zugriff</h3>
+      <p className="text-sm text-muted-foreground">Gilt nur für „Nutzen“ während einer geprüften d.velop-Sitzung.</p>
+      <div className="flex flex-wrap gap-2">
+        <NativeSelect
+          aria-label="d.velop-Zugriff"
+          value={mode}
+          disabled={disabled}
+          onChange={(e) => setMode(e.target.value)}
+        >
+          <option value="none">Keine Zuordnung</option>
+          <option value="groups">Ausgewählte d.velop-Gruppen</option>
+          <option value="all">Alle angemeldeten Benutzer dieser Verbindung</option>
+        </NativeSelect>
+        {mode === "groups" && (
+          <Input
+            className="min-w-40 flex-1"
+            aria-label="d.velop-Gruppen-IDs"
+            required
+            placeholder="Gruppen-IDs, durch Komma getrennt"
+            value={ids}
+            disabled={disabled}
+            onChange={(e) => setIds(e.target.value)}
+          />
+        )}
+        <Button
+          variant="outline"
+          type="submit"
+          disabled={disabled || !changed || (mode === "groups" && !selected.length)}
+        >
+          DMS-Zuordnung speichern
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 export function VerwaltungGruppenPage() {
   const directory = useLoaderData({ from: "/app/verwaltung/gruppen" });
-  const { groups, users } = directory;
+  const { groups, users, dms } = directory;
   const [section, setSection] = useState("Freigaben");
   const router = useRouter();
   const [selected, setSelected] = useState<string>();
@@ -41,6 +103,20 @@ export function VerwaltungGruppenPage() {
   }, [groups, router]);
   useDocumentTitle("Berechtigungen");
   const current = groups.find((group) => group.id === selected) ?? groups[0];
+
+  async function changeLogin(requireOidc: boolean) {
+    if (!dms || dms.locked) return;
+    setBusy(true);
+    try {
+      const result = await api.api.v1.admin["dms-login"].$post({ json: { origin: dms.origin, requireOidc } });
+      if (!result.ok) throw new Error();
+      await router.invalidate();
+    } catch {
+      toast.add({ type: "error", title: "DMS-Anmeldung konnte nicht geändert werden." });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function save(change: Change | { name: string; key: string }) {
     setBusy(true);
@@ -92,7 +168,23 @@ export function VerwaltungGruppenPage() {
       {section === "Benutzer" && <UsersView directory={directory} />}
       {section === "Gruppen" && (
         <>
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            {dms && (
+              <label className="mr-auto flex min-h-11 items-center gap-3 text-sm">
+                <Checkbox
+                  checked={dms.requireOidc}
+                  disabled={busy || dms.locked}
+                  onCheckedChange={(checked) => void changeLogin(checked)}
+                />
+                <span>
+                  Zusätzliche OIDC-Anmeldung für d.velop verlangen
+                  <span className="block break-all text-muted-foreground">
+                    {dms.origin}
+                    {dms.locked && " · Durch DVELOP_REQUIRE_OIDC festgelegt"}
+                  </span>
+                </span>
+              </label>
+            )}
             <Button disabled={busy || adding} onClick={() => setAdding(true)}>
               Gruppe hinzufügen
             </Button>
@@ -154,6 +246,7 @@ export function VerwaltungGruppenPage() {
                       <span className="truncate">{group.name}</span>
                       <span className="text-muted-foreground">
                         {new Set([...group.members, ...group.external.map((e) => e.userId)]).size}
+                        {group.dmsGroups && " + DMS"}
                       </span>
                     </Button>
                   ))}
@@ -217,6 +310,14 @@ export function VerwaltungGruppenPage() {
                       </Button>
                     </div>
                   ))}
+                  {dms && (
+                    <DmsSource
+                      key={JSON.stringify(current.dmsGroups)}
+                      groups={current.dmsGroups}
+                      disabled={busy || adding}
+                      save={(dmsGroups) => void save({ origin: dms.origin, dmsGroups })}
+                    />
+                  )}
                   <h3 className="font-semibold">Manuelle Mitglieder</h3>
                   <Input
                     type="search"

@@ -4,13 +4,23 @@ import { mkdtemp, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { AppDatabase } from "@neoreport/shared/db";
-import { accessReview, groupMapping, groupMember, localGroup, member, user } from "@neoreport/shared/db/schema";
+import {
+  accessReview,
+  dmsLogin,
+  dmsGroupMapping,
+  groupMapping,
+  groupMember,
+  localGroup,
+  member,
+  user,
+} from "@neoreport/shared/db/schema";
 import { parseEnv, templateSourceSchema } from "@neoreport/shared/env";
 import { and, eq } from "drizzle-orm";
 import { writeAudit, type AuditAction } from "./admin-audit";
 import { type AppEnv, requireAdmin } from "./rbac";
 import { actions, rulePath } from "@neoreport/shared/access";
 import { accessFolders, gitEnv, loadTemplateRepo, templateRepos } from "./templates";
+import { dmsOrigin, dmsMappings, loginPolicy } from "./dms-access";
 import { externalMemberships } from "./oidc-groups";
 import { groupKey, validRule } from "./template-access";
 
@@ -24,7 +34,9 @@ const name = z
   .refine((value) => !value.includes("\0"));
 const groupSchema = z.strictObject({ key: z.string().regex(groupKey), name });
 const mapping = z.object({ issuer: z.string(), externalGroup: name });
+const dmsGroups = z.union([z.literal("all"), z.array(name).max(500)]);
 const update = z.union([
+  z.strictObject({ origin: z.string(), dmsGroups }),
   z.strictObject({ name }),
   z.strictObject({ addUser: z.string().min(1) }),
   z.strictObject({ removeUser: z.string().min(1) }),
@@ -76,6 +88,7 @@ const listRoute = createRoute({
         "application/json": {
           schema: z.object({
             oidcIssuer: z.string(),
+            dms: z.object({ origin: z.string(), requireOidc: z.boolean(), locked: z.boolean() }).optional(),
             repositories: z.array(
               z.object({
                 id: z.string(),
@@ -106,6 +119,7 @@ const listRoute = createRoute({
                 id: z.uuid(),
                 members: z.array(z.string()),
                 mappings: z.array(mapping),
+                dmsGroups: dmsGroups.optional(),
               }),
             ),
             users: z.array(z.object({ id: z.string(), name: z.string(), email: z.string() })),
@@ -114,6 +128,22 @@ const listRoute = createRoute({
       },
     },
     403: { description: "Forbidden" },
+  },
+});
+const changeLogin = createRoute({
+  method: "post",
+  path: "/api/v1/admin/dms-login",
+  ...admin,
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: z.strictObject({ origin: z.string(), requireOidc: z.boolean() }) } },
+    },
+  },
+  responses: {
+    204: { description: "Login policy updated" },
+    403: { description: "Forbidden" },
+    409: { description: "DMS connection changed or provisioned" },
   },
 });
 const createGroup = createRoute({
@@ -141,7 +171,7 @@ function sourceHash(source: { url: string; branch: string }) {
 export function adminGroupRoutes(db: AppDatabase) {
   return new OpenAPIHono<AppEnv>()
     .openapi(listRoute, async (c) => {
-      const [groups, users, members, mappings, reviews, external] = await Promise.all([
+      const [groups, users, members, mappings, reviews, external, dms, sources] = await Promise.all([
         db.select().from(localGroup).orderBy(localGroup.name),
         db
           .select({ id: user.id, name: user.name, email: user.email })
@@ -153,11 +183,14 @@ export function adminGroupRoutes(db: AppDatabase) {
         db.select().from(groupMapping),
         db.select().from(accessReview),
         externalMemberships(db),
+        loginPolicy(db),
+        dmsMappings(db),
       ]);
       c.header("Cache-Control", "private, no-store");
       return c.json(
         {
           oidcIssuer: parseEnv(process.env).OIDC_ISSUER,
+          dms,
           repositories: [...templateRepos.values()].map((repo) => {
             const review = reviews.find((item) => item.repository === repo.source.id);
             return {
@@ -179,6 +212,7 @@ export function adminGroupRoutes(db: AppDatabase) {
           }),
           groups: groups.map((item) => ({
             ...item,
+            dmsGroups: sources.find((source) => source.id === item.id)?.groups,
             external: external
               .filter((row) => row.groupId === item.id)
               .map(({ issuer, externalGroup, userId, expiresAt }) => ({
@@ -326,6 +360,25 @@ export function adminGroupRoutes(db: AppDatabase) {
         await rm(dir, { recursive: true, force: true });
       }
     })
+    .openapi(changeLogin, async (c) => {
+      const current = await loginPolicy(db);
+      const { origin, requireOidc } = c.req.valid("json");
+      if (!current || current.locked || current.origin !== origin) return c.body(null, 409);
+      await db.transaction(async (tx) => {
+        await tx
+          .insert(dmsLogin)
+          .values({ origin, requireOidc })
+          .onConflictDoUpdate({ target: dmsLogin.origin, set: { requireOidc } });
+        await writeAudit(tx, {
+          actorId: c.get("user").id,
+          action: "dms.login",
+          channel: "browser",
+          outcome: "succeeded",
+          objectId: origin + (requireOidc ? "/oidc" : "/dms"),
+        });
+      });
+      return c.body(null, 204);
+    })
     .openapi(createGroup, async (c) => {
       const created = await db.transaction(async (tx) => {
         const [row] = await tx.insert(localGroup).values(c.req.valid("json")).onConflictDoNothing().returning();
@@ -349,7 +402,22 @@ export function adminGroupRoutes(db: AppDatabase) {
         if (!row) return false;
         let action: AuditAction;
         let target: string;
-        if ("name" in change) {
+        if ("dmsGroups" in change) {
+          if (change.origin !== dmsOrigin) return false;
+          const groups = change.dmsGroups === "all" ? "all" : [...new Set(change.dmsGroups)];
+          if (groups.length) {
+            await tx
+              .insert(dmsGroupMapping)
+              .values({ origin: dmsOrigin, groupId: id, groups })
+              .onConflictDoUpdate({ target: [dmsGroupMapping.origin, dmsGroupMapping.groupId], set: { groups } });
+          } else {
+            await tx
+              .delete(dmsGroupMapping)
+              .where(and(eq(dmsGroupMapping.origin, dmsOrigin), eq(dmsGroupMapping.groupId, id)));
+          }
+          action = "group.dms";
+          target = dmsOrigin + "/" + JSON.stringify(groups);
+        } else if ("name" in change) {
           if (row.name === change.name) return true;
           await tx.update(localGroup).set(change).where(eq(localGroup.id, id));
           action = "group.rename";
