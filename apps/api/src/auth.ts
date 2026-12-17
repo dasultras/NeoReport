@@ -6,7 +6,6 @@ import { z } from "@hono/zod-openapi";
 import {
   mcpRevocation,
   oauthConsent,
-  oidcSettings,
   oidcChallenge,
   account,
   organization as organizations,
@@ -22,7 +21,7 @@ import { createAccessControl } from "better-auth/plugins/access";
 import { and, arrayContains, eq, notExists, gt, isNull, sql } from "drizzle-orm";
 import { writeAudit } from "./admin-audit";
 import { database } from "./db";
-import { authProvider, challengeDigest, oidcProvider } from "./oidc-provider";
+import { authProvider, challengeDigest, oidcProvider, pendingProvider } from "./oidc-provider";
 import { confirmGroups, oidcIdentity } from "./oidc-groups";
 import { actions, defaultOrganization, membership, provisionMembership, systemRoles } from "./rbac";
 
@@ -323,16 +322,14 @@ async function beginProof(request: Request) {
     expiresAt = ticket.expiresAt;
   } else {
     const login = await auth.api.getSession({ headers: request.headers });
-    if (!login || env.OIDC_LOCKED) return forbidden;
+    if (!login) return forbidden;
     revision = input.data.revision;
-    const pending = await database.query.oidcSettings.findFirst({
-      where: and(eq(oidcSettings.id, "pending"), eq(oidcSettings.revision, revision)),
-    });
-    if (!pending) return forbidden;
     userId = login.user.id;
     sessionId = login.session.id;
   }
-  const provider = await authProvider(await oidcProvider(database, revision ? "pending" : "active"));
+  const settings = revision ? await pendingProvider(database) : await oidcProvider(database);
+  if (!settings || (revision && settings.revision !== revision)) return forbidden;
+  const provider = await authProvider(settings);
   const { instance } = proofAuth(provider);
   const started = await instance.api
     .signInSocial({
@@ -356,6 +353,10 @@ async function beginProof(request: Request) {
   return Response.json({ url: started.response.url }, { headers: started.headers });
 }
 
+function proofRedirect(path: string) {
+  return Response.redirect(new URL(appPath + path, env.BETTER_AUTH_URL).href, 303);
+}
+
 async function finishProof(request: Request, state: string) {
   const digest = challengeDigest(state);
   const challenge = await database.query.oidcChallenge.findFirst({
@@ -368,14 +369,11 @@ async function finishProof(request: Request, state: string) {
   if (!challenge || challenge.purpose === "recovery") return;
   const { userId, sessionId, revision } = challenge;
   const recovery = challenge.purpose === "redeem";
-  const redirect = (path: string) => Response.redirect(new URL(appPath + path, env.BETTER_AUTH_URL).href, 303);
-  const failure = redirect("/anmelden?error=oidc_link");
-  if (
-    !recovery &&
-    (env.OIDC_LOCKED || (await auth.api.getSession({ headers: request.headers }))?.session.id !== sessionId)
-  )
-    return failure;
-  const provider = await authProvider(await oidcProvider(database, recovery ? "active" : "pending"));
+  const failure = proofRedirect("/anmelden?error=oidc_link");
+  if (!recovery && (await auth.api.getSession({ headers: request.headers }))?.session.id !== sessionId) return failure;
+  const settings = recovery ? await oidcProvider(database) : await pendingProvider(database);
+  if (!settings || (!recovery && settings.revision !== revision)) return failure;
+  const provider = await authProvider(settings);
   const proof = proofAuth(provider);
   await proof.instance.handler(request);
   const identity = proof.identity();
@@ -429,5 +427,5 @@ async function finishProof(request: Request, state: string) {
     }
     return audit(recovery ? "/anmelden" : access.role === "admin" ? "/verwaltung/zugaenge" : "/anmelden?oidc=linked");
   });
-  return success ? redirect(success) : failure;
+  return success ? proofRedirect(success) : failure;
 }

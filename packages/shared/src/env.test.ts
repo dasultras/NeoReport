@@ -75,6 +75,22 @@ describe("environment", () => {
       expect(parseEnv(setting).OIDC_LOCKED).toBe(true);
   });
 
+  test("stages only a complete target alongside an explicit current provider", () => {
+    const active = { OIDC_ISSUER: "https://old.example.test", OIDC_CLIENT_ID: "old" };
+    const next = { OIDC_NEXT_ISSUER: "https://next.example.test/", OIDC_NEXT_CLIENT_ID: "new" };
+    expect(() => parseEnv(next)).toThrow();
+    expect(() => parseEnv({ ...active, OIDC_NEXT_CLIENT_SECRET: "secret" })).toThrow();
+    expect(() => parseEnv({ ...active, OIDC_NEXT_ISSUER: next.OIDC_NEXT_ISSUER })).toThrow();
+    expect(parseEnv({ ...active, ...next })).toMatchObject({
+      OIDC_LOCKED: true,
+      OIDC_NEXT: {
+        issuer: next.OIDC_NEXT_ISSUER,
+        clientId: next.OIDC_NEXT_CLIENT_ID,
+        discoveryUrl: "https://next.example.test/.well-known/openid-configuration",
+      },
+    });
+  });
+
   test("derives the discovery URL from an issuer with trailing slash", () => {
     expect(parseEnv({ OIDC_ISSUER: "https://login.example.com/tenant/" }).OIDC_DISCOVERY_URL).toBe(
       "https://login.example.com/tenant/.well-known/openid-configuration",

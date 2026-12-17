@@ -35,3 +35,25 @@ test("proves a second OIDC login through the gateway before enabling activation"
     if (pending) await page.request.post(route, { data: { cancel: pending.id } });
   }
 });
+
+test("lets admins share the provisioned OIDC target without activating or editing it", async ({ context, page }) => {
+  await context.addCookies(JSON.parse(process.env.E2E_ADMIN_COOKIES!));
+  const pending = {
+    id: crypto.randomUUID(),
+    issuer: "https://login.example.org",
+    clientId: "neoreport",
+    linked: 3,
+    verified: false,
+  };
+  await page.route("**/api/v1/admin/oidc", (route) =>
+    route.fulfill({ json: { issuer: "https://sso.example.org", clientId: "old", locked: true, pending } }),
+  );
+  await page.goto(fakeDvelopUrl + dvelopAppPath + "/verwaltung/zugaenge");
+  await expect(page.getByText("Durch Umgebungsvariablen festgelegt")).toBeVisible();
+  await expect(page.getByText(/Aktivierung erfolgt beim Deployment/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Anbieter (wechseln|aktivieren)|Wechsel abbrechen/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Link kopieren" })).toBeVisible();
+  await capturePrMedia(page, "oidc-bereitgestellt");
+  await page.getByRole("button", { name: "Neues Konto verknüpfen" }).click();
+  await expect(page).toHaveURL(new RegExp("anmelden[?]oidc=" + pending.id));
+});

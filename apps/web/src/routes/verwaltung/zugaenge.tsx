@@ -495,7 +495,9 @@ function OidcSettings({ settings }: { settings: InferResponseType<typeof admin.o
               ? "Dein neues Konto ist verknüpft."
               : "Melde dich beim neuen Anbieter an, um dein Konto zu verknüpfen."}{" "}
             Teile den Link vor der Aktivierung mit allen, die ihre bisherigen Rechte behalten sollen. Verknüpfungen
-            gelten 24 Stunden bis zur Aktivierung.
+            gelten 24 Stunden.{" "}
+            {locked &&
+              "Die Aktivierung erfolgt beim Deployment. Dafür muss mindestens ein verknüpfter Admin angemeldet bleiben."}
           </p>
           <p className="text-sm">Verknüpfte Konten · {pending.linked}</p>
           <div className="flex flex-wrap items-center gap-2">
@@ -504,16 +506,20 @@ function OidcSettings({ settings }: { settings: InferResponseType<typeof admin.o
               <Copy data-icon="inline-start" aria-hidden="true" />
               Link kopieren
             </Button>
-            <ConfirmButton
-              label="Anbieter aktivieren"
-              title="Anbieter wechseln und alle abmelden?"
-              description="Alle Sitzungen und MCP-Freigaben enden. Nur verknüpfte Konten behalten beim neuen Anbieter ihre bisherigen Rechte. Externe Gruppen müssen neu bestätigt werden."
-              disabled={!pending.verified || saving}
-              onConfirm={() => void save({ activate: pending.id })}
-            />
-            <Button variant="outline" disabled={saving} onClick={() => void save({ cancel: pending.id })}>
-              Wechsel abbrechen
-            </Button>
+            {!locked && (
+              <>
+                <ConfirmButton
+                  label="Anbieter aktivieren"
+                  title="Anbieter wechseln und alle abmelden?"
+                  description="Alle Sitzungen und MCP-Freigaben enden. Nur verknüpfte Konten behalten beim neuen Anbieter ihre bisherigen Rechte. Externe Gruppen müssen neu bestätigt werden."
+                  disabled={!pending.verified || saving}
+                  onConfirm={() => void save({ activate: pending.id })}
+                />
+                <Button variant="outline" disabled={saving} onClick={() => void save({ cancel: pending.id })}>
+                  Wechsel abbrechen
+                </Button>
+              </>
+            )}
           </div>
         </CardContent>
       )}

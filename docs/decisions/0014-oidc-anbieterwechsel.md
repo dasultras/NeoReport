@@ -16,7 +16,7 @@ Beim Wechsel des Anbieters kann dieselbe Person ein anderes Subject erhalten. Ei
 
 ## Entscheidung
 
-Better Auth prüft die zweite Identität getrennt von der laufenden Sitzung. Erst bei der [Aktivierung](../APP.md#oidc-anbieter-wechseln) übernimmt NeoReport die bestätigten Verknüpfungen zu bestehenden lokalen IDs. Der aktivierende Systemadmin muss sein eigenes Konto in derselben Sitzung bestätigt haben.
+Better Auth prüft die zweite Identität getrennt von der laufenden Sitzung. Erst bei der [Aktivierung](../APP.md#oidc-anbieter-wechseln) übernimmt NeoReport die bestätigten Verknüpfungen zu bestehenden lokalen IDs. In der UI muss der aktivierende Systemadmin sein eigenes Konto in derselben Sitzung bestätigt haben. Bei einer per Environment vorgegebenen Konfiguration aktiviert der Betreiber das vorbereitete Ziel beim Deployment. Dafür muss die Sitzung mindestens eines bestätigten Systemadmins noch gültig sein.
 
 ## Konsequenzen
 

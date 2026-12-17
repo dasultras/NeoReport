@@ -33,8 +33,7 @@ beforeAll(async () => {
   await owner.$client.query(`CREATE DATABASE ${dbName}`);
   process.env.DATABASE_URL = url.href;
   delete process.env.DMS_ADAPTER;
-  for (const key of ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_DISCOVERY_URL"])
-    delete process.env[key];
+  for (const key of Object.keys(process.env)) if (key.startsWith("OIDC_")) delete process.env[key];
   process.env.BETTER_AUTH_URL = "http://localhost:5173";
   process.env.BETTER_AUTH_SECRET = crypto.randomUUID();
   ({ database: db } = await import("./db"));
@@ -311,4 +310,103 @@ test("an environment override and its removal each invalidate old sessions and e
   expect(await oidcProvider(db)).toMatchObject({ locked: false, issuer: active.issuer });
   expect(await db.select().from(session)).toHaveLength(0);
   expect(await db.select().from(groupProof)).toHaveLength(0);
+});
+
+test("links accounts under a locked provider and activates only the verified deployment target", async () => {
+  const current = { OIDC_ISSUER: "https://old.example.test", OIDC_CLIENT_ID: "old" };
+  const target = { OIDC_NEXT_ISSUER: issuer, OIDC_NEXT_CLIENT_ID: "new", OIDC_NEXT_CLIENT_SECRET: "private" };
+  Object.assign(process.env, current, target);
+  try {
+    await syncOidcEnvironment(db);
+    const admin = await signIn("deployment-admin");
+    const staff = await signIn("deployment-member", "member");
+    const settings = async () => (await (await request(admin.cookie)).json()) as { pending: { id: string } };
+    const activate = () => {
+      for (const key of Object.keys(target)) delete process.env[key];
+      Object.assign(process.env, { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: "new", OIDC_CLIENT_SECRET: "private" });
+    };
+    const first = await settings();
+    expect(first).toMatchObject({ locked: true, issuer: current.OIDC_ISSUER, pending: { issuer, linked: 0 } });
+    expect(JSON.stringify(first)).not.toContain("private");
+    expect(await db.query.oidcSettings.findFirst({ where: eq(oidcSettings.id, "pending") })).toMatchObject({
+      encryptedSecret: null,
+    });
+    expect((await request(admin.cookie, { cancel: first.pending.id })).status).toBe(409);
+    expect((await request(admin.cookie, { activate: first.pending.id })).status).toBe(409);
+    subject = "deployment-staff";
+    const staffProof = await authorize(staff.cookie, { revision: first.pending.id });
+    expect((await staffProof()).headers.get("location")).toContain("oidc=linked");
+    await syncOidcEnvironment(db);
+    expect(await settings()).toMatchObject({ pending: { id: first.pending.id, linked: 1 } });
+
+    activate();
+    await expect(syncOidcEnvironment(db)).rejects.toThrow("admin");
+    Object.assign(process.env, current, target);
+    delete process.env.OIDC_CLIENT_SECRET;
+    subject = "deployment-admin";
+    const adminProof = await authorize(admin.cookie, { revision: first.pending.id });
+    expect((await adminProof()).headers.get("location")).toContain("/verwaltung/zugaenge");
+    expect(await settings()).toMatchObject({ pending: { linked: 2, verified: true } });
+
+    activate();
+    process.env.OIDC_DISCOVERY_URL = issuer + "/different";
+    await expect(syncOidcEnvironment(db)).rejects.toThrow("target");
+    delete process.env.OIDC_DISCOVERY_URL;
+    await db.update(member).set({ role: "member" }).where(eq(member.userId, admin.id));
+    await expect(syncOidcEnvironment(db)).rejects.toThrow("admin");
+    await db.update(member).set({ role: "member,admin" }).where(eq(member.userId, admin.id));
+    await db
+      .update(session)
+      .set({ expiresAt: new Date(0) })
+      .where(eq(session.userId, admin.id));
+    await expect(syncOidcEnvironment(db)).rejects.toThrow("admin");
+    await db
+      .update(session)
+      .set({ expiresAt: new Date(Date.now() + 300000) })
+      .where(eq(session.userId, admin.id));
+    await syncOidcEnvironment(db);
+    expect(await db.select().from(session)).toHaveLength(0);
+    expect(await db.select().from(oidcChallenge)).toHaveLength(0);
+    const claims = await db
+      .select({ identity: account.accountId, id: account.userId })
+      .from(account)
+      .where(or(eq(account.userId, admin.id), eq(account.userId, staff.id)));
+    expect(claims).toContainEqual({ identity: oidcIdentity(issuer, "deployment-admin"), id: admin.id });
+    expect(claims).toContainEqual({ identity: oidcIdentity(issuer, "deployment-staff"), id: staff.id });
+  } finally {
+    for (const key of [...Object.keys(current), ...Object.keys(target), "OIDC_CLIENT_SECRET", "OIDC_DISCOVERY_URL"])
+      delete process.env[key];
+  }
+});
+
+test("replacing or cancelling the environment target invalidates links without signing users out", async () => {
+  const config = {
+    OIDC_ISSUER: "https://current.example.test",
+    OIDC_CLIENT_ID: "old",
+    OIDC_NEXT_ISSUER: issuer,
+    OIDC_NEXT_CLIENT_ID: "new",
+  };
+  Object.assign(process.env, config);
+  try {
+    await syncOidcEnvironment(db);
+    const admin = await signIn("cancel-admin");
+    const pending = async () => db.query.oidcSettings.findFirst({ where: eq(oidcSettings.id, "pending") });
+    const first = await pending();
+    expect(first).toBeDefined();
+    subject = "cancel-admin";
+    const proof = await authorize(admin.cookie, { revision: first?.revision });
+    expect((await proof()).headers.get("location")).toContain("/verwaltung/zugaenge");
+    process.env.OIDC_NEXT_CLIENT_ID = "replacement";
+    await syncOidcEnvironment(db);
+    expect(await db.select().from(oidcChallenge)).toHaveLength(0);
+    expect((await pending())?.revision).not.toBe(first?.revision);
+    expect((await request(admin.cookie, { revision: first?.revision }, "/api/auth/oidc-link")).status).toBe(403);
+    delete process.env.OIDC_NEXT_CLIENT_ID;
+    delete process.env.OIDC_NEXT_ISSUER;
+    await syncOidcEnvironment(db);
+    expect(await pending()).toBeUndefined();
+    expect((await request(admin.cookie)).status).toBe(200);
+  } finally {
+    for (const key of Object.keys(config)) delete process.env[key];
+  }
 });

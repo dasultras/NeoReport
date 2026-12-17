@@ -1,12 +1,19 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
-import { account, oidcSettings, oidcChallenge, organization, session } from "@neoreport/shared/db/schema";
-import { parseEnv } from "@neoreport/shared/env";
+import { oidcSettings, oidcChallenge, organization, session } from "@neoreport/shared/db/schema";
+import { oidcDiscoveryUrl, parseEnv } from "@neoreport/shared/env";
 import { symmetricEncrypt } from "better-auth/crypto";
-import { and, eq, gt, isNotNull, sql } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { writeAudit } from "./admin-audit";
 import { auth } from "./auth";
 import { database } from "./db";
-import { invalidateOidc, oidcProvider } from "./oidc-provider";
+import {
+  applyOidcLinks,
+  configuredProvider,
+  invalidateOidc,
+  oidcProvider,
+  pendingProvider,
+  verifiedLinks,
+} from "./oidc-provider";
 import { membership, requireAdmin, type AppEnv } from "./rbac";
 
 const path = "/api/v1/admin/oidc";
@@ -45,20 +52,8 @@ export const adminOidcRoutes = new OpenAPIHono<AppEnv>()
     }),
     async (c) => {
       const { issuer, clientId, locked } = await oidcProvider(database);
-      const pending =
-        !locked && (await database.query.oidcSettings.findFirst({ where: eq(oidcSettings.id, "pending") }));
-      const links = pending
-        ? await database
-            .select()
-            .from(oidcChallenge)
-            .where(
-              and(
-                eq(oidcChallenge.revision, pending.revision),
-                isNotNull(oidcChallenge.identity),
-                gt(oidcChallenge.expiresAt, sql`now()`),
-              ),
-            )
-        : [];
+      const pending = await pendingProvider(database);
+      const links = pending ? await verifiedLinks(database, pending.revision) : [];
       const login = await auth.api.getSession({ headers: c.req.raw.headers });
       c.header("Cache-Control", "private, no-store");
       return c.json(
@@ -92,7 +87,7 @@ export const adminOidcRoutes = new OpenAPIHono<AppEnv>()
       },
     }),
     async (c) => {
-      if (env.OIDC_LOCKED) return c.body(null, 409);
+      if (configuredProvider().locked) return c.body(null, 409);
       const input = c.req.valid("json");
       const login = await auth.api.getSession({ headers: c.req.raw.headers });
       if (!login) return c.body(null, 409);
@@ -114,7 +109,7 @@ export const adminOidcRoutes = new OpenAPIHono<AppEnv>()
         if ("issuer" in input) {
           if (pending || (input.clientSecret && !env.BETTER_AUTH_SECRET)) return false;
           const { issuer, clientId, clientSecret } = input;
-          const discoveryUrl = issuer.replace(/\/+$/, "") + "/.well-known/openid-configuration";
+          const discoveryUrl = oidcDiscoveryUrl(issuer);
           const encryptedSecret =
             clientSecret && env.BETTER_AUTH_SECRET
               ? await symmetricEncrypt({ key: env.BETTER_AUTH_SECRET, data: clientSecret })
@@ -134,31 +129,7 @@ export const adminOidcRoutes = new OpenAPIHono<AppEnv>()
           await tx.delete(oidcChallenge).where(eq(oidcChallenge.revision, pending.revision));
           await tx.delete(oidcSettings).where(eq(oidcSettings.id, "pending"));
         } else {
-          const links = await tx
-            .select()
-            .from(oidcChallenge)
-            .where(
-              and(
-                eq(oidcChallenge.revision, pending.revision),
-                isNotNull(oidcChallenge.identity),
-                gt(oidcChallenge.expiresAt, sql`now()`),
-              ),
-            );
-          if (!links.some((row) => row.userId === actorId && row.sessionId === login.session.id)) return false;
-          await tx.execute(sql`LOCK TABLE ${account} IN SHARE ROW EXCLUSIVE MODE`);
-          const existing = await tx
-            .select({ identity: account.accountId, userId: account.userId })
-            .from(account)
-            .where(eq(account.providerId, "oidc"));
-          const owners = new Map(existing.map((row) => [row.identity, row.userId]));
-          const additions = [];
-          for (const { userId, identity } of links) {
-            if (!identity) return false;
-            const assigned = owners.get(identity);
-            if (assigned && assigned !== userId) return false;
-            if (!assigned) additions.push({ id: crypto.randomUUID(), userId, providerId: "oidc", accountId: identity });
-          }
-          if (additions.length) await tx.insert(account).values(additions);
+          if (!(await applyOidcLinks(tx, pending.revision, login.session.id))) return false;
           const active = { ...pending, id: "active" as const };
           await tx.insert(oidcSettings).values(active).onConflictDoUpdate({ target: oidcSettings.id, set: active });
           await invalidateOidc(tx);

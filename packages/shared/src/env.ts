@@ -68,6 +68,10 @@ const dmsSchema = z.union([
   }),
 ]);
 
+export function oidcDiscoveryUrl(issuer: string) {
+  return issuer.replace(/\/+$/, "") + "/.well-known/openid-configuration";
+}
+
 const envSchema = z
   .object({
     HOST: z.string().min(1).default("127.0.0.1"),
@@ -81,6 +85,10 @@ const envSchema = z
     OIDC_DISCOVERY_URL: httpUrlSchema.optional(),
     OIDC_CLIENT_ID: z.string().min(1).default("neoreport-dev"),
     OIDC_CLIENT_SECRET: z.string().min(1).optional(),
+    OIDC_NEXT_ISSUER: httpUrlSchema.optional(),
+    OIDC_NEXT_CLIENT_ID: z.string().min(1).optional(),
+    OIDC_NEXT_CLIENT_SECRET: z.string().min(1).optional(),
+    OIDC_NEXT_DISCOVERY_URL: httpUrlSchema.optional(),
     TEMPLATE_REPOSITORIES: repositories,
     PDF_STORAGE_DIR: z.string().min(1).default(join(tmpdir(), "neoreport-pdfs")),
     PDF_RETENTION_DAYS: z.coerce.number().int().min(1).default(7),
@@ -88,17 +96,31 @@ const envSchema = z
     AUDIT_RETENTION_DAYS: z.coerce.number().int().min(0).max(2_147_483_647).default(0),
   })
   .and(dmsSchema)
-  .transform((env) => ({
-    ...env,
-    OIDC_DISCOVERY_URL:
-      env.OIDC_DISCOVERY_URL ?? `${env.OIDC_ISSUER.replace(/\/+$/, "")}/.well-known/openid-configuration`,
-  }));
+  .transform(
+    ({ OIDC_NEXT_ISSUER: issuer, OIDC_NEXT_CLIENT_ID: clientId, OIDC_NEXT_DISCOVERY_URL: discoveryUrl, ...env }) => ({
+      ...env,
+      OIDC_DISCOVERY_URL: env.OIDC_DISCOVERY_URL ?? oidcDiscoveryUrl(env.OIDC_ISSUER),
+      OIDC_NEXT:
+        issuer && clientId ? { issuer, clientId, discoveryUrl: discoveryUrl ?? oidcDiscoveryUrl(issuer) } : undefined,
+    }),
+  );
 
 export type Environment = z.infer<typeof envSchema> & { OIDC_LOCKED: boolean };
 
 export function parseEnv(source: Record<string, string | undefined>): Environment {
+  const env = envSchema.parse(source);
+  if (
+    [
+      source.OIDC_NEXT_ISSUER,
+      source.OIDC_NEXT_CLIENT_ID,
+      source.OIDC_NEXT_CLIENT_SECRET,
+      source.OIDC_NEXT_DISCOVERY_URL,
+    ].some((setting) => setting !== undefined) &&
+    (!env.OIDC_NEXT || !source.OIDC_ISSUER || !source.OIDC_CLIENT_ID)
+  )
+    throw new Error("Staging OIDC requires issuer and client ID for both current and next provider");
   return {
-    ...envSchema.parse(source),
+    ...env,
     OIDC_LOCKED: [source.OIDC_ISSUER, source.OIDC_CLIENT_ID, source.OIDC_CLIENT_SECRET, source.OIDC_DISCOVERY_URL].some(
       (setting) => setting !== undefined,
     ),
