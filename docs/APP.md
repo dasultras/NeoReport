@@ -4,12 +4,28 @@ Leichtgewichtige, self-hosting-fähige (BaaS-freie) Alternative zu Office-Server
 
 ## 1. Infrastruktur (1 Instanz pro Kunde)
 
-Konfiguration per Env-Vars (`GIT_REPO_URL`, `GIT_BRANCH`, Deploy Key per `GIT_SSH_KEY_FILE`, `GIT_WEBHOOK_SECRET`, …), zwei Laufzeitkomponenten:
+Die Installation besteht aus zwei Laufzeitkomponenten.
 
-- **App-Service (Bun + Hono + Typst-CLI):** hält lokale Git-Klone (Sync per Deploy Key & Push-Webhook `POST /api/webhooks/git`, signiert per HMAC oder GitLab-Token, ohne S3), liefert Templates/Fonts aus und bündelt Rendering, Formular-UI, MCP-Server und DMS-Adapter.
+- **App-Service (Bun + Hono + Typst-CLI):** hält lokale Git-Klone (Sync per Deploy Key & Push-Webhook `POST /api/webhooks/git/{templateRepoId}`, signiert per HMAC oder GitLab-Token, ohne S3), liefert Templates/Fonts aus und bündelt Rendering, Formular-UI, MCP-Server und DMS-Adapter.
 - **PostgreSQL:** persistiert Better Auth (SSO, RBAC, MCP-OAuth), Audit-Logs und `pg-boss` (transaktionale Job-Queue für Massen-Renders & DMS-Webhooks; keine Template-Duplikate in der DB).
 
 Zum Herunterladen erzeugte PDFs aus Formular und Serienbrief legt der App-Service im Volume `pdf-data` ab (`PDF_STORAGE_DIR`). Abrufen kann sie nur das erzeugende Konto über die API, standardmäßig 7 Tage lang (`PDF_RETENTION_DAYS`) und bis zusammen 1 GiB (`PDF_MAX_MIB`). Passt ein neues PDF nicht mehr hinein, fallen die ältesten zuerst weg. Ins DMS abgelegte PDFs bleiben nur im DMS ([ADR 0009](decisions/0009-pdf-ablage-im-volume.md)).
+
+### Vorlagenquellen
+
+Unter **Verwaltung → Vorlagen & Repositories** speicherst du ID, Name, HTTPS-Adresse ohne Zugangsdaten und Branch in PostgreSQL. Die ID bleibt gleich, wenn sich Name oder Git-Host ändern. Verwende eine neue ID für ein fachlich anderes Repository.
+
+Alternativ provisionierst du einzelne oder alle Quellen per Environment. Beispiel für zwei Teams mit eigenen Branches und einem gemounteten Deploy Key.
+
+```sh
+export TEMPLATE_REPOSITORIES='[{"id":"hr","name":"Personal","url":"git@example.org:hr/vorlagen.git","sshKeyFile":"/run/secrets/hr","knownHostsFile":"/run/secrets/known_hosts"},{"id":"service","name":"Bürgerservice","url":"https://example.org/service/templates.git","branch":"release"}]'
+```
+
+- Ohne Eintrag gilt die UI-Konfiguration. Ein Eintrag ersetzt die gesamte Konfiguration derselben ID und sperrt sie in der UI und API. Entfernst du ihn und startest neu, gilt wieder der gespeicherte Stand. `[]` lässt alle gespeicherten Quellen aktiv.
+- Der Branch ist standardmäßig `main`. Optional setzt du pro Quelle `pushUrl` für MCP und `webhookSecret` für den signierten Webhook. Zugangsdaten gehören nicht ins UI.
+- Unter **Verwaltung → Gruppen** legst du etwa die Personalabteilung mit Schlüssel `personal` an und wählst ihre Mitglieder. Speichere im Repository `hr` unter `templates/vertraege/access.json` den Inhalt `{"grants":{"personal":["use"]}}`. Nach dem Sync sieht die Gruppe auch einen neuen Arbeitsvertrag in diesem Ordner.
+- Die nächste `access.json` bis zum Repository-Root gilt vollständig. `{"grants":{}}` sperrt den Teilbaum. Ohne Regel bleibt die Auswahl leer, auch für Admins. Unbekannte Gruppen, ungültige Regeln und fehlgeschlagene Syncs sperren die betroffene Quelle bis zum nächsten erfolgreichen Sync. Prüfe bei leeren Quellen zuerst die Gruppenschlüssel.
+- API, Serienbrief, PDF und MCP referenzieren das Paar `templateRepoId` und `templateId`. MCP liefert die bearbeitbaren Quellen über `list_repositories`. Die Repository-ID im DMS bleibt unabhängig. Das DMS prüft seine eigenen Dokumentrechte.
 
 ### Verwaltung
 
@@ -22,12 +38,12 @@ Die Rolle `admin` gibt Zugriff auf `/verwaltung` und die Admin-Endpunkte. d.velo
 
 ## 2. Vorlagenpflege & Nutzung
 
-- **Git als Single Source of Truth:** Ein Kunden-Repo enthält Templates (`main.typ`, `schema.json`), Textbausteine, Corporate Design (`@corp/design`) und Fonts (`fonts/`). Weitere Repos (z. B. konzernweites Design-Paket, Abteilungs-Textbausteine) lassen sich optional per Tag unter eigenem Pfad bzw. Package-Namespace einbinden.
+- **Git** enthält Vorlagen (`main.typ`, `schema.json`), Ordnerfreigaben, Pakete und Fonts. Jedes Repository hat einen eigenen Stand.
 - **Vorlagen-ID:** NeoReport findet Vorlagen rekursiv unter `templates/`. Jede Vorlage muss in `schema.json` eine eindeutige, stabile `x-template-id` angeben. [ADR 0010](decisions/0010-vorlagen-id-unabhaengig-vom-ordner.md)
 - **Kein eigener Editor:** Pflege über den Git-Host (Web-UI, Merge Requests). Kompilierung und `veraPDF`-Prüfung laufen in der CI vor dem Merge; Merge nur mit Approval der Fachverantwortlichen (`CODEOWNERS` pro Textbaustein-Ordner).
 - **Textbausteine für Fachabteilungen:** Wahlweise Typst oder Markdown (gerendert via `cmarker`, nie `eval()`), nutzbar ohne Typst-Kenntnisse.
 - **KI-Agents (MCP):** Entwickler arbeiten direkt im Repo, alle anderen per MCP-Server (z. B. Claude Code, Cursor) auf eigenen Projekt-Branches — inkl. 1:1-Migration von Altlasten nach Typst und Vorschau über die Typst-CLI.
-- **Headless API & Web-UI:** `POST /api/v1/render` erzeugt aus `templateId` + JSON-Payload ein PDF/A-3b. Das Frontend generiert Eingabemasken automatisch aus `schema.json` und startet leer, per API/Link vorausgefüllt oder per Drag & Drop eines bestehenden PDF/A-3.
+- **Headless API & Web-UI:** `POST /api/v1/render` erzeugt aus `templateRepoId`, `templateId` und dem JSON-Payload ein PDF/A-3b. Das Frontend generiert Eingabemasken automatisch aus `schema.json` und startet leer, per API/Link vorausgefüllt oder per Drag & Drop eines bestehenden PDF/A-3.
 
 ## 3. Rendering, Fonts & PDF/A-3-Envelope
 
@@ -46,7 +62,7 @@ Ein Wrapper des Servers bindet `main.typ` aus dem ermittelten Vorlagenordner per
 | :-------------- | :--------------- | :--------------------------------------------------------------------------------------- |
 | `payload.json`  | `/Data`          | Strukturierte Geschäftsdaten (ohne `x-internal`-Felder, da das PDF auch an Externe geht) |
 | `schema.json`   | `/Supplement`    | Validierungsschema inkl. Schema-Version (konform für `veraPDF` Profil `3b`)              |
-| `manifest.json` | `/Source`        | `templateId`, Git-Commit-SHA je eingebundenem Repo, Typst-Version & Metadaten            |
+| `manifest.json` | `/Source`        | `templateRepoId`, `templateId`, Git-Commit-SHA, Typst-Version & Metadaten                |
 
 ### Round-Trip-Regeln
 
@@ -54,7 +70,7 @@ Ein Wrapper des Servers bindet `main.typ` aus dem ermittelten Vorlagenordner per
 - Commit-SHA und Typst-Version im Manifest dienen nur der Nachvollziehbarkeit — historische Template-Stände werden nie neu kompiliert
 - Kompatible Schema-Änderungen (neue optionale Felder) brauchen keine Migration; inkompatible migrieren beim Import deklarativ: `x-renamed-from` am neuen Feld übernimmt den Wert des alten Namens (alte Namen nie wiederverwenden), `default` füllt neue Pflichtfelder, Felder ohne Gegenstück im aktuellen Schema entfallen und die Import-Seite listet sie auf. Code-Migrationen nur bei echtem Bedarf
 - Felder mit `x-internal` dürfen nicht `required` sein, da sie im eingebetteten Payload fehlen
-- Eingelesene PDFs gelten als Fremdeingabe: Payload mit demselben Validator wie im Formular (`customizeValidator()`, draft-07) gegen das Schema prüfen, `templateId` gegen das Repo prüfen, Index-Werte nie ungeprüft übernehmen
+- Eingelesene PDFs gelten als Fremdeingabe: Payload mit demselben Validator wie im Formular (`customizeValidator()`, draft-07) gegen das Schema prüfen, `templateRepoId` und `templateId` gegen den freigegebenen Katalog prüfen, Index-Werte nie ungeprüft übernehmen
 
 ## 4. DMS-Integration
 

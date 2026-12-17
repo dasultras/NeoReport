@@ -11,9 +11,11 @@ export type AppEnv = {
   Variables: {
     user: typeof auth.$Infer.Session.user;
     membership: Membership;
+    templateGroups: Set<string>;
     dvelopHeaders: Headers;
     apiKeyId?: string;
     auditDmsVersion?: boolean;
+    auditRepository?: string;
   };
 };
 
@@ -71,8 +73,11 @@ export async function provisionMembership(
     .onConflictDoNothing();
 }
 
-export async function membership(userId: string): Promise<Membership | undefined> {
-  const [row] = await database
+export async function membership(
+  userId: string,
+  db: Pick<typeof database, "select"> = database,
+): Promise<Membership | undefined> {
+  const [row] = await db
     .select({ role: member.role, id: organization.id, name: organization.name, slug: organization.slug })
     .from(member)
     .innerJoin(organization, eq(member.organizationId, organization.id))

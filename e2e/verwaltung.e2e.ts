@@ -1,5 +1,6 @@
 import { type BrowserContext, type Page, type Route, expect, test } from "@playwright/test";
 import { fakeRepoId, fakeSessions } from "../packages/adapter-dvelop/src/fake-dvelop";
+import { demoSource } from "../apps/api/src/test-source";
 import { invoice } from "./fixtures";
 import { dvelopAppPath, fakeDvelopUrl } from "./playwright.config";
 import { capturePrMedia } from "./pr-media";
@@ -12,32 +13,32 @@ test("restricts the real template administration to admins and syncs the configu
   const templatesApi = `${fakeDvelopUrl}${dvelopAppPath}/api/v1/admin/templates`;
   await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.writer, url: fakeDvelopUrl }]);
   expect((await page.request.get(templatesApi)).status()).toBe(403);
-  expect((await page.request.post(`${templatesApi}/sync`)).status()).toBe(403);
+  expect((await page.request.post(`${templatesApi}/demo/sync`)).status()).toBe(403);
   await page.goto(adminUrl);
   await expect(page.getByRole("heading", { name: "Neues Dokument erstellen" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Verwaltung", exact: true })).toHaveCount(0);
 
   await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
-  const foreign = await page.request.post(`${templatesApi}/sync`, { headers: { Origin: "https://elsewhere.example" } });
+  const foreign = await page.request.post(`${templatesApi}/demo/sync`, {
+    headers: { Origin: "https://elsewhere.example" },
+  });
   expect(foreign.status()).toBe(403);
   await page.goto(adminUrl);
 
   await expect(page).toHaveURL(`${adminUrl}/vorlagen`);
   await expect(page).toHaveTitle("Vorlagen & Repositories · NeoReport");
-  const before = await (await page.request.get(templatesApi)).json();
+  const [before] = await (await page.request.get(templatesApi)).json();
   await page.evaluate(`new MutationObserver(() => {
     if (document.querySelector("[data-slot=skeleton], [aria-busy=true]")) document.body.dataset.flicker = "true";
   }).observe(document.body, { childList: true, subtree: true, attributes: true })`);
-  const synced = page.waitForResponse(`${templatesApi}/sync`);
-  await page.getByRole("button", { name: "Jetzt synchronisieren" }).click();
+  const synced = page.waitForResponse(`${templatesApi}/demo/sync`);
+  await page.getByRole("button", { name: "Synchronisieren" }).click();
   const after = await (await synced).json();
   expect(after.commitSha).toBe(before.commitSha);
   expect(after.loadedAt > before.loadedAt).toBe(true);
   await expect(page.getByText("Vorlagen synchronisiert")).toBeVisible();
-  await expect(
-    page.getByText(`Stand ${after.commitSha.slice(0, 7)}, ${after.templates.length} Vorlagen.`),
-  ).toBeVisible();
-  await expect(page.getByText(after.commitSha)).toBeVisible();
+  await expect(page.getByText(`Demo · ${after.commitSha.slice(0, 7)}`)).toBeVisible();
+  await expect(page.getByText(after.commitSha.slice(0, 7)).first()).toBeVisible();
   await expect(page.locator("body")).not.toHaveAttribute("data-flicker");
   await page.getByLabel("d.velop-Repository-ID").fill(fakeRepoId);
   const [diagnosis] = await Promise.all([
@@ -60,14 +61,35 @@ const adminBase = fakeDvelopUrl + dvelopAppPath;
 const adminApi = adminBase + "/api/v1/admin";
 
 const repository = {
+  id: "demo",
+  name: "Demo",
+  locked: true,
   branch: "main",
   commitSha: "efe612a8c0d94b6f2e1a7c35b9d04f81e6a2c7d3",
   loadedAt: "2026-12-12T08:14:03.000Z",
   typstVersion: "0.14.2",
   templates: [
-    { id: "rechnung", title: "Rechnung", description: "Rechnung mit Positionen und Steuer." },
-    { id: "geschaeftsbrief", title: "Geschäftsbrief", description: "Brief nach DIN 5008." },
-    { id: "arbeitszeugnis", title: "Arbeitszeugnis", description: "Qualifiziertes Arbeitszeugnis." },
+    {
+      templateRepoId: "demo",
+      repositoryName: "Demo",
+      id: "rechnung",
+      title: "Rechnung",
+      description: "Rechnung mit Positionen und Steuer.",
+    },
+    {
+      templateRepoId: "demo",
+      repositoryName: "Demo",
+      id: "geschaeftsbrief",
+      title: "Geschäftsbrief",
+      description: "Brief nach DIN 5008.",
+    },
+    {
+      templateRepoId: "demo",
+      repositoryName: "Demo",
+      id: "arbeitszeugnis",
+      title: "Arbeitszeugnis",
+      description: "Qualifiziertes Arbeitszeugnis.",
+    },
   ],
 };
 
@@ -79,14 +101,16 @@ async function openTemplateAdmin(page: Page, context: BrowserContext, templates:
 
 test("lays out the template administration and searches from the first page", async ({ context, page }) => {
   const templates = Array.from({ length: 25 }, (_, index) => ({
+    templateRepoId: "demo",
+    repositoryName: "Demo",
     id: `vorlage-${index + 1}`,
     title: `Vorlage ${String(index + 1).padStart(2, "0")}`,
     description: `Beschreibung ${index + 1}`,
   })).toReversed();
-  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: { ...repository, templates } }));
+  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: [{ ...repository, templates }] }));
 
   await expect(page.getByRole("heading", { level: 1, name: "Vorlagen & Repositories" })).toBeFocused();
-  await expect(page.getByText("Gepflegt wird im Git-Host per Merge Request.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Per Environment festgelegt", { exact: false })).toBeVisible();
   await expect(page.getByRole("main")).toHaveCount(1);
   const active = page
     .getByRole("navigation", { name: "Verwaltung" })
@@ -110,27 +134,27 @@ test("lays out the template administration and searches from the first page", as
 });
 
 test("keeps focus while syncing and explains failed syncs", async ({ context, page }) => {
-  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: repository }));
+  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: [repository] }));
   const held = Promise.withResolvers<void>();
   let abort = false;
-  await page.route(adminApi + "/templates/sync", async (route) => {
+  await page.route(adminApi + "/templates/demo/sync", async (route) => {
     if (abort) return route.abort();
     await held.promise;
     await route.fulfill({ status: 502, json: { error: "Git synchronization failed" } });
   });
 
-  await page.getByRole("button", { name: "Jetzt synchronisieren" }).click();
+  await page.getByRole("button", { name: "Synchronisieren" }).click();
   await expect(page.getByRole("button", { name: "Wird synchronisiert…" })).toBeFocused();
   held.resolve();
   await expect(page.getByText("Vorlagen konnten nicht synchronisiert werden")).toBeVisible();
   await expect(
     page.getByText("Der Git-Host hat nicht geantwortet oder das Repository ist nicht lesbar."),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Jetzt synchronisieren" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Synchronisieren" })).toBeFocused();
 
   await page.reload();
   abort = true;
-  await page.getByRole("button", { name: "Jetzt synchronisieren" }).click();
+  await page.getByRole("button", { name: "Synchronisieren" }).click();
   await expect(page.getByText("NeoReport ist gerade nicht erreichbar. Versuch es gleich noch einmal.")).toBeVisible();
 });
 
@@ -145,9 +169,16 @@ test("explains failed installation tests and marks binding problems", async ({ c
             categories: 3,
             extensions: ["neoreport-rechnung"],
             bindings: [
-              { bindingId: "rechnung-ausgang", templateId: "rechnung", problems: [], unmapped: [] },
+              {
+                bindingId: "rechnung-ausgang",
+                templateRepoId: "demo",
+                templateId: "rechnung",
+                problems: [],
+                unmapped: [],
+              },
               {
                 bindingId: "rechnung-kopie",
+                templateRepoId: "demo",
                 templateId: "rechnung",
                 problems: ["Kostenstelle ist nicht zugeordnet"],
                 unmapped: [],
@@ -157,7 +188,7 @@ test("explains failed installation tests and marks binding problems", async ({ c
         })
       : route.fulfill({ status, json: { error: "failed" } }),
   );
-  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: repository }));
+  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: [repository] }));
   const repoId = page.getByLabel("d.velop-Repository-ID");
   const submit = page.getByRole("button", { name: "Installation prüfen" });
   await repoId.fill(fakeRepoId);
@@ -245,12 +276,12 @@ test.describe("mobile", () => {
   test("keeps the template administration inside the viewport", async ({ context, page }) => {
     let fail = false;
     await openTemplateAdmin(page, context, (route) =>
-      fail ? route.fulfill({ status: 503, json: { error: "unavailable" } }) : route.fulfill({ json: repository }),
+      fail ? route.fulfill({ status: 503, json: { error: "unavailable" } }) : route.fulfill({ json: [repository] }),
     );
     const table = page.getByRole("table", { name: "Vorlagen" });
     await expect(table.locator("tbody tr")).toHaveCount(3);
-    await page.getByRole("button", { name: "Jetzt synchronisieren" }).scrollIntoViewIfNeeded();
-    await expect(page.getByRole("button", { name: "Jetzt synchronisieren" })).toBeInViewport();
+    await page.getByRole("button", { name: "Synchronisieren" }).scrollIntoViewIfNeeded();
+    await expect(page.getByRole("button", { name: "Synchronisieren" })).toBeInViewport();
     expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
 
     fail = true;
@@ -295,6 +326,7 @@ test("manages a writer's real batch without exposing recipient documents", async
   });
   const queued = await writer.post(adminBase + "/api/v1/batches", {
     data: {
+      templateRepoId: "demo",
       templateId: "rechnung",
       target: "download",
       items: Array.from({ length: 60 }, () => ({ payload: invoice, fileName: "vertraulich.pdf" })),
@@ -329,6 +361,7 @@ test("manages a writer's real batch without exposing recipient documents", async
 test("keeps status filter matches visible after paging to the end of the batch list", async ({ context, page }) => {
   const batches = Array.from({ length: 23 }, (_, index) => ({
     batchId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    templateRepoId: "demo",
     templateId: index < 2 ? "brief" : "rechnung",
     target: "download",
     total: 2,
@@ -365,6 +398,7 @@ const batchIds = Array.from({ length: 12 }, (_, index) => `3f2a9c1e-4c1e-4d1e-9c
 const runningId = batchIds[0]!;
 const adminBatches = batchIds.map((batchId, index) => ({
   batchId,
+  templateRepoId: "demo",
   templateId: index % 3 === 2 ? "arbeitszeugnis" : "rechnung",
   target: index % 4 === 1 ? "create" : "download",
   dms: index % 4 === 1 ? "paperless" : null,
@@ -421,8 +455,8 @@ test("lays out, searches and sorts the batch list", async ({ context, page }) =>
   await expect(rows.first()).toContainText("PDF-Dateien");
   await expect(rows.nth(1)).toContainText("DMS");
   await expect(rows.first()).toContainText("12 von 40 · 1 fehlgeschlagen");
-  await expect(table.getByRole("link", { name: "Rechnung", exact: true }).first()).toBeVisible();
-  await expect(table.getByRole("link", { name: "Arbeitszeugnis", exact: true }).first()).toBeVisible();
+  await expect(table.getByRole("link", { name: "Rechnung · Demo", exact: true }).first()).toBeVisible();
+  await expect(table.getByRole("link", { name: "Arbeitszeugnis · Demo", exact: true }).first()).toBeVisible();
   await expect(table.getByRole("link", { name: /rechnung$/ })).toHaveCount(0);
   await expect(page.getByText("1–10 von 12 Aufträgen")).toBeVisible();
   await capturePrMedia(page, "verwaltung-auftraege-liste");
@@ -629,7 +663,7 @@ test("shows batch list loading and loader errors next to the navigation", async 
 
 test("shows persisted events and exports the active audit filters", async ({ context, page }) => {
   await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
-  const sync = await page.request.post(adminApi + "/templates/sync");
+  const sync = await page.request.post(adminApi + "/templates/demo/sync");
   expect(sync.ok()).toBe(true);
   const { commitSha } = await sync.json();
   await page.goto(adminBase + "/verwaltung/protokoll?zeitraum=alle");
@@ -966,7 +1000,7 @@ test("issues a once-visible scoped API key and revokes its real access", async (
     const headers = { "x-api-key": secret };
     const generated = await page.request.post(adminBase + "/api/v1/render", {
       headers,
-      data: { templateId: "rechnung", payload: invoice },
+      data: { templateRepoId: "demo", templateId: "rechnung", payload: invoice },
     });
     expect(generated.status()).toBe(200);
     expect((await page.request.get(adminApi + "/api-keys", { headers })).status()).toBe(403);
@@ -988,4 +1022,46 @@ test("issues a once-visible scoped API key and revokes its real access", async (
   } finally {
     await context.close();
   }
+});
+
+test("creates a local group and manages its members independently from the repository", async ({ page, context }) => {
+  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await page.goto(adminBase + "/verwaltung/gruppen");
+  await page.getByRole("button", { name: "Gruppe hinzufügen" }).click();
+  await page.getByLabel("Gruppenname").fill("Personalabteilung");
+  await page.getByLabel("Gruppenschlüssel").fill("personal");
+  await page.getByRole("button", { name: "Anlegen" }).click();
+  await expect(page.getByRole("heading", { name: "Personalabteilung" })).toBeVisible();
+  const first = page.getByRole("checkbox").first();
+  await first.click();
+  await expect(first).toBeChecked();
+  await page.reload();
+  await expect(first).toBeChecked();
+  await capturePrMedia(page, "lokale-gruppen");
+  await first.click();
+  await expect(first).not.toBeChecked();
+});
+
+test("keeps provisioned sources locked while creating and editing another repository", async ({ page, context }) => {
+  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await page.goto(adminBase + "/verwaltung/vorlagen");
+  await expect(page.getByText("Per Environment festgelegt")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Bearbeiten", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Repository hinzufügen" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Personalbüro");
+  await page.getByLabel("Git-Repository-ID").fill("personal-team");
+  await page.getByLabel("Git-Adresse", { exact: false }).fill(demoSource.url);
+  await page.getByRole("button", { name: "Speichern und synchronisieren" }).click();
+  await expect(page.getByRole("heading", { name: "Personalbüro personal-team" })).toBeVisible({ timeout: 15000 });
+  await page.getByRole("button", { name: "Bearbeiten", exact: true }).click();
+  await expect(page.getByLabel("Git-Repository-ID")).toHaveAttribute("readonly", "");
+  await page.getByLabel("Name", { exact: true }).fill("Personalservice");
+  await page.getByRole("button", { name: "Speichern und synchronisieren" }).click();
+  await expect(page.getByRole("heading", { name: "Personalservice personal-team" })).toBeVisible({ timeout: 15000 });
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Personalservice personal-team" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Bearbeiten", exact: true })).toHaveCount(1);
+  await capturePrMedia(page, "vorlagenquellen");
+  const catalog = await page.request.get(adminBase + "/api/v1/templates");
+  expect(await catalog.json()).not.toContainEqual(expect.objectContaining({ templateRepoId: "personal-team" }));
 });

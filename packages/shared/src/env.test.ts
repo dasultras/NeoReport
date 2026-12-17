@@ -10,13 +10,20 @@ describe("environment", () => {
     expect(env.DATABASE_URL).toStartWith("postgres://");
     expect(env.BETTER_AUTH_SECRET).toBeUndefined();
     expect(env.OIDC_DISCOVERY_URL).toBe(`${env.OIDC_ISSUER}/.well-known/openid-configuration`);
-    expect(env.GIT_REPO_URL).toBe("https://github.com/dasultras/NeoReport-Vorlagen.git");
-    expect(env.GIT_BRANCH).toBe("main");
+    expect(env.TEMPLATE_REPOSITORIES).toEqual([]);
     expect(env.DMS_ADAPTER).toBeUndefined();
     expect(env.PDF_STORAGE_DIR).toEndWith("neoreport-pdfs");
     expect(env.PDF_RETENTION_DAYS).toBe(7);
     expect(env.PDF_MAX_MIB).toBe(1024);
     expect(env.AUDIT_RETENTION_DAYS).toBe(0);
+  });
+
+  test("accepts independent template repositories and rejects duplicate IDs", () => {
+    const source = { id: "hr", name: "Personal", url: "https://example.test/hr.git" };
+    expect(parseEnv({ TEMPLATE_REPOSITORIES: JSON.stringify([source]) }).TEMPLATE_REPOSITORIES).toEqual([
+      { ...source, branch: "main" },
+    ]);
+    expect(() => parseEnv({ TEMPLATE_REPOSITORIES: JSON.stringify([source, source]) })).toThrow();
   });
 
   test("accepts a Paperless-ngx DMS adapter", () => {
@@ -69,8 +76,8 @@ describe("environment", () => {
     { BETTER_AUTH_URL: "file:///tmp/app" },
     { OIDC_ISSUER: "ftp://login.example.com" },
     { OIDC_CLIENT_ID: "" },
-    { GIT_REPO_URL: "" },
-    { GIT_BRANCH: "" },
+    { TEMPLATE_REPOSITORIES: "malformed" },
+    { TEMPLATE_REPOSITORIES: '[{"id":"../unsafe","url":"https://example.test/a","name":"Unsafe"}]' },
     { PDF_STORAGE_DIR: "" },
     { PDF_RETENTION_DAYS: "0" },
     { PDF_RETENTION_DAYS: "1.5" },

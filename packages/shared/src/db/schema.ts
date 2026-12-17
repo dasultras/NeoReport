@@ -14,6 +14,44 @@ import { user } from "./auth-schema";
 
 export * from "./auth-schema";
 
+export const localGroup = pgTable("local_group", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  key: text("key").notNull().unique(),
+  name: text("name").notNull(),
+});
+
+export const groupMember = pgTable(
+  "group_member",
+  {
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => localGroup.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+  },
+  (table) => [primaryKey({ columns: [table.groupId, table.userId] }), index("group_member_user_idx").on(table.userId)],
+);
+
+export const groupMapping = pgTable(
+  "group_mapping",
+  {
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => localGroup.id, { onDelete: "cascade" }),
+    issuer: text("issuer").notNull(),
+    externalGroup: text("external_group").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.groupId, table.issuer, table.externalGroup] })],
+);
+
+export const templateRepository = pgTable("template_repository", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  url: text("url").notNull(),
+  branch: text("branch").notNull(),
+});
+
 export const renderTarget = pgEnum("render_target", ["download", "create", "version"]);
 export const renderStatus = pgEnum("render_status", ["pending", "succeeded", "failed", "cancelled"]);
 
@@ -27,8 +65,8 @@ export const render = pgTable(
       .references(() => user.id),
     apiKeyId: text("api_key_id"),
     batchId: uuid("batch_id"),
+    templateRepoId: text("template_repo_id").notNull(),
     templateId: text("template_id").notNull(),
-    // WHY: the customer repo pins every included repo by tag, so its commit identifies all sources
     commitSha: text("commit_sha").notNull(),
     fileName: text("file_name").notNull(),
     target: renderTarget("target").notNull(),
@@ -63,6 +101,13 @@ export const auditActions = [
   "batch.retry",
   "batch.cancel",
   "repo.sync",
+  "group.create",
+  "group.rename",
+  "group.member.add",
+  "group.member.remove",
+  "group.mapping.add",
+  "group.mapping.remove",
+
   "api-key.create",
   "api-key.revoke",
   "mcp.authorize",

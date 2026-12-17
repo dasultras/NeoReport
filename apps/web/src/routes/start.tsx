@@ -10,17 +10,24 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { useDocumentTitle } from "@/lib/document-title";
 
-type TemplateSummary = { id: string; title: string; description?: string };
+type TemplateSummary = {
+  templateRepoId: string;
+  repositoryName: string;
+  id: string;
+  title: string;
+  description?: string;
+};
 
 function TemplateCard({ template }: { template: TemplateSummary }) {
   return (
     <Link
-      to="/vorlagen/$templateId"
-      params={{ templateId: template.id }}
+      to="/vorlagen/$templateRepoId/$templateId"
+      params={{ templateRepoId: template.templateRepoId, templateId: template.id }}
       title={template.title}
       className="flex h-full flex-col gap-2 rounded-lg bg-card p-4 ring-1 ring-foreground/10 outline-none hover:ring-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid active:bg-secondary"
     >
       <h3 className="line-clamp-2 font-semibold tracking-[-0.01em]">{template.title}</h3>
+      <span className="text-sm text-muted-foreground">{template.repositoryName}</span>
       {template.description ? (
         <p className="line-clamp-3 text-sm text-muted-foreground">{template.description}</p>
       ) : null}
@@ -37,7 +44,11 @@ export function StartPage() {
   const searchRef = useRef<HTMLInputElement>(null);
   const needle = q.trim().toLowerCase();
   const items = templates
-    .filter((template) => !needle || `${template.title} ${template.description ?? ""}`.toLowerCase().includes(needle))
+    .filter(
+      (template) =>
+        !needle ||
+        `${template.repositoryName} ${template.title} ${template.description ?? ""}`.toLowerCase().includes(needle),
+    )
     .toSorted((a, b) => (descending ? -1 : 1) * a.title.localeCompare(b.title, "de"));
 
   function openPdf(file: File) {
@@ -99,7 +110,7 @@ export function StartPage() {
           {items.length > 0 ? (
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
               {items.map((template) => (
-                <li key={template.id}>
+                <li key={`${template.templateRepoId}/${template.id}`}>
                   <TemplateCard template={template} />
                 </li>
               ))}

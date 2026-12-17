@@ -6,7 +6,7 @@ const listTemplates = {
   jsonrpc: "2.0",
   id: 1,
   method: "tools/call",
-  params: { name: "list_templates", arguments: {} },
+  params: { name: "list_templates", arguments: { templateRepoId: "demo" } },
 };
 
 test("MCP clients discover the authorization server from a 401", async ({ request, baseURL }) => {

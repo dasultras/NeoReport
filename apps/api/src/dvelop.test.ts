@@ -1,3 +1,4 @@
+import { demoSource } from "./test-source";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +12,7 @@ import {
   fakeSessions,
 } from "@neoreport/adapter-dvelop/fake";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
-import { account, member, user } from "@neoreport/shared/db/schema";
+import { localGroup, groupMember, account, member, user } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
 import { makeSignature } from "better-auth/crypto";
 import { $ } from "bun";
@@ -81,6 +82,7 @@ async function platformSession(email: string) {
 function store(token: string, body: Record<string, unknown>) {
   return call(token, `/api/v1/dms/dvelop/${fakeRepoId}/documents`, {
     body: {
+      templateRepoId: "demo",
       contextDocId: fakeObjects.folder,
       bindingId: "rechnung-ausgang",
       mode: "new",
@@ -104,13 +106,18 @@ beforeAll(async () => {
   ({ auth } = await import("./auth"));
   workDir = await mkdtemp(join(tmpdir(), "neoreport-dvelop-"));
   const source = join(workDir, "source");
-  await $`git clone --quiet --depth 1 ${parseEnv({}).GIT_REPO_URL} ${source}`;
+  await $`git clone --quiet --depth 1 ${demoSource.url} ${source}`;
   await mkdir(join(source, invoiceParent), { recursive: true });
   await rename(join(source, "templates/rechnung"), join(source, invoicePath));
   await Bun.write(join(source, invoicePath, "dms-bindings.json"), JSON.stringify(fakeBindings));
   await $`git -C ${source} add -A`;
   await $`git -C ${source} -c user.name=Test -c user.email=test@neoreport.local commit --quiet -m ${"test: bind invoices"}`;
-  await loadTemplateRepo(parseEnv({ GIT_REPO_URL: source }), join(workDir, "repo"));
+  const repo = await loadTemplateRepo({ ...demoSource, url: source }, join(workDir, "repo"));
+  repo.access.set("access.json", { hr: ["use"] });
+  await call(fakeSessions.writer, "/api/v1/me");
+  const [group] = await database.insert(localGroup).values({ key: "hr", name: "Personal" }).returning();
+  const [writer] = await database.select().from(user).where(eq(user.email, "wim@dvelop.test"));
+  await database.insert(groupMember).values({ groupId: group!.id, userId: writer!.id });
 }, 60_000);
 
 afterAll(async () => {
@@ -127,7 +134,7 @@ afterAll(async () => {
 
 describe("gateway and silent SSO", () => {
   test("finds the moved template and serves its example and Typst source", async () => {
-    const response = await call(fakeSessions.writer, "/api/v1/templates/rechnung");
+    const response = await call(fakeSessions.writer, "/api/v1/templates/demo/rechnung");
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       path: invoicePath,
@@ -136,7 +143,7 @@ describe("gateway and silent SSO", () => {
     });
 
     const path = invoicePath.split("/").map(encodeURIComponent).join("/");
-    const source = await call(fakeSessions.writer, `/api/v1/repo/${path}/main.typ`);
+    const source = await call(fakeSessions.writer, `/api/v1/repo/demo/rechnung/${path}/main.typ`);
     expect(source.status).toBe(200);
     expect(await source.text()).toBe(await Bun.file(join(workDir, "source", invoicePath, "main.typ")).text());
   });
@@ -334,9 +341,10 @@ describe("roles", () => {
       categories: 3,
       extensions: null,
       bindings: [
-        { bindingId: "rechnung-ausgang", templateId: "rechnung", problems: [], unmapped: [] },
+        { bindingId: "rechnung-ausgang", templateRepoId: "demo", templateId: "rechnung", problems: [], unmapped: [] },
         {
           bindingId: "rechnung-kopie",
+          templateRepoId: "demo",
           templateId: "rechnung",
           problems: [],
           unmapped: ["Kundennummer", "created", "Kostenstelle"],
@@ -396,6 +404,7 @@ describe("create from a folder or a document", () => {
       templates: [
         {
           bindingId: "rechnung-ausgang",
+          templateRepoId: "demo",
           templateId: "rechnung",
           title: "Ausgangsrechnung",
           templateTitle: "Rechnung",
@@ -403,6 +412,7 @@ describe("create from a folder or a document", () => {
         },
         {
           bindingId: "rechnung-kopie",
+          templateRepoId: "demo",
           templateId: "rechnung",
           title: "Kopie an Schriftverkehr",
           templateTitle: "Rechnung",
@@ -419,7 +429,7 @@ describe("create from a folder or a document", () => {
   test("prefills from the folder and reports missing DMS fields and value lists", async () => {
     const response = await call(
       fakeSessions.writer,
-      `${objects}/${fakeObjects.folder}/prefill?bindingId=rechnung-ausgang`,
+      `${objects}/${fakeObjects.folder}/prefill?templateRepoId=demo&bindingId=rechnung-ausgang`,
     );
 
     expect(response.status).toBe(200);
@@ -438,11 +448,17 @@ describe("create from a folder or a document", () => {
     expect(prefill.binding).toMatchObject({ bindingId: "rechnung-ausgang", targetCategory: { id: "RECH" } });
 
     const values = `/api/v1/dms/dvelop/${fakeRepoId}/valid-values`;
-    const list = await call(fakeSessions.writer, `${values}/Kostenstelle`, { body: { bindingId: "rechnung-ausgang" } });
+    const list = await call(fakeSessions.writer, `${values}/Kostenstelle`, {
+      body: { templateRepoId: "demo", bindingId: "rechnung-ausgang" },
+    });
     expect(await list.json()).toEqual({ values: ["4711", "4712", "4800"] });
-    const free = await call(fakeSessions.writer, `${values}/title`, { body: { bindingId: "rechnung-ausgang" } });
+    const free = await call(fakeSessions.writer, `${values}/title`, {
+      body: { templateRepoId: "demo", bindingId: "rechnung-ausgang" },
+    });
     expect(await free.json()).toEqual({ values: null });
-    const unbound = await call(fakeSessions.writer, `${values}/Unbekannt`, { body: { bindingId: "rechnung-ausgang" } });
+    const unbound = await call(fakeSessions.writer, `${values}/Unbekannt`, {
+      body: { templateRepoId: "demo", bindingId: "rechnung-ausgang" },
+    });
     expect(unbound.status).toBe(404);
   });
 
@@ -532,9 +548,10 @@ describe("re-edit as new version", () => {
     expect(envelope.status).toBe(200);
     const loaded = await read<{ baseVersionId: string; payload: unknown }>(envelope);
     expect(loaded).toMatchObject({
+      templateRepoId: "demo",
       templateId: "rechnung",
       baseVersionId: "1_1",
-      manifest: { templateId: "rechnung" },
+      manifest: { templateRepoId: "demo", templateId: "rechnung" },
       bindings: [{ bindingId: "rechnung-ausgang", targetCategory: { id: "RECH" } }],
     });
     expect(loaded.payload).toMatchObject({ rechnung: { nummer: "RE-2026-0001" } });
@@ -557,7 +574,7 @@ describe("re-edit as new version", () => {
 
     const pinned = await call(
       fakeSessions.writer,
-      `${objects}/${created.objectId}/prefill?bindingId=rechnung-ausgang&version=1_1`,
+      `${objects}/${created.objectId}/prefill?templateRepoId=demo&bindingId=rechnung-ausgang&version=1_1`,
     );
     expect(await pinned.json()).toMatchObject({
       payload: { rechnung: { nummer: "RE-2026-0001", kostenstelle: "4800" } },

@@ -50,9 +50,9 @@ export const auditV1Requests = createMiddleware<AppEnv>(async (c, next) => {
   } else if (path === "/api/v1/render") {
     action = "render";
     objectId = c.res.headers.get("X-Render-Id");
-  } else if (path === "/api/v1/admin/templates/sync") {
+  } else if (path === "/api/v1/admin/templates" || /^\/api\/v1\/admin\/templates\/[^/]+\/sync$/.test(path)) {
     action = "repo.sync";
-    objectId = await responseId("commitSha");
+    objectId = [c.get("auditRepository"), await responseId("commitSha")].filter(Boolean).join("/") || undefined;
   } else if (path === "/api/v1/dms/store" || developDocument.test(path)) {
     action = c.get("auditDmsVersion") ? "dms.version" : "dms.store";
     objectId = await responseId("renderId");

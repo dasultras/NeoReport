@@ -1,5 +1,5 @@
 import { Link, Outlet } from "@tanstack/react-router";
-import { Activity, History, KeyRound, Layers } from "lucide-react";
+import { Activity, History, KeyRound, Layers, Users } from "lucide-react";
 import { page } from "@/components/route-fallbacks";
 import { buttonVariants } from "@/components/ui/button";
 
@@ -17,6 +17,10 @@ export function VerwaltungLayout() {
           <Link to="/verwaltung/vorlagen" className={navLink}>
             <Layers aria-hidden="true" />
             Vorlagen & Repositories
+          </Link>
+          <Link to="/verwaltung/gruppen" className={navLink}>
+            <Users aria-hidden="true" />
+            Gruppen
           </Link>
           <Link to="/verwaltung/auftraege" className={navLink}>
             <Activity aria-hidden="true" />

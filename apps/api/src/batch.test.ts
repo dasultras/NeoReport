@@ -1,10 +1,11 @@
+import { demoSource } from "./test-source";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { type AppDatabase, createDatabase, migrateDatabase } from "@neoreport/shared/db";
-import { render as renders, user } from "@neoreport/shared/db/schema";
+import { localGroup, groupMember, render as renders, user } from "@neoreport/shared/db/schema";
 import type { DmsAdapter, DmsStoreRequest } from "@neoreport/shared/dms";
 import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
@@ -12,7 +13,7 @@ import { eq } from "drizzle-orm";
 import { type Job, PgBoss } from "pg-boss";
 import { batchRoutes, runBatchItem, startBatchWorker } from "./batch";
 import { PdfTooLargeError, type PdfStore, createPdfStore } from "./pdf-store";
-import type { AppEnv, Role } from "./rbac";
+import { provisionMembership, type AppEnv, type Role } from "./rbac";
 import { type TemplateRepo, loadTemplateRepo } from "./templates";
 
 type Row = typeof renders.$inferSelect;
@@ -25,7 +26,8 @@ let pdfs: PdfStore;
 beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), "neoreport-batch-"));
   pdfs = createPdfStore({ PDF_STORAGE_DIR: join(workDir, "pdfs"), PDF_RETENTION_DAYS: 7, PDF_MAX_MIB: 1 });
-  repo = await loadTemplateRepo(parseEnv({}), join(workDir, "repo"));
+  repo = await loadTemplateRepo(demoSource, join(workDir, "repo"));
+  repo.access.set("access.json", { hr: ["use"] });
   example = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();
 }, 60_000);
 
@@ -40,7 +42,9 @@ const untouched = new Proxy({} as never, {
 function fakeDatabase(row: Row | undefined) {
   const updates: Partial<Row>[] = [];
   const database = {
-    select: () => ({ from: () => ({ where: async () => (row ? [row] : []) }) }),
+    select: (fields?: unknown) => ({
+      from: () => (fields ? queryResult([{ key: "hr", role: "member" }]) : { where: async () => (row ? [row] : []) }),
+    }),
     update: () => ({
       set: (values: Partial<Row>) => ({
         where: async () => {
@@ -55,7 +59,7 @@ function fakeDatabase(row: Row | undefined) {
 function queryResult(rows: unknown[]) {
   const query = Promise.resolve(rows);
   const chain = () => query;
-  return Object.assign(query, { from: chain, where: chain, groupBy: chain, orderBy: chain });
+  return Object.assign(query, { from: chain, innerJoin: chain, where: chain, groupBy: chain, orderBy: chain });
 }
 
 function readOnlyDatabase(...results: unknown[][]) {
@@ -88,6 +92,7 @@ function renderRow(overrides: Partial<Row>): Row {
     userId: "alice",
     apiKeyId: null,
     batchId: crypto.randomUUID(),
+    templateRepoId: "demo",
     templateId: "rechnung",
     commitSha: "0".repeat(40),
     fileName: "rechnung-1.pdf",
@@ -120,6 +125,7 @@ function routes(database: AppDatabase = untouched, dms?: DmsAdapter, boss: PgBos
       createdAt: now,
       updatedAt: now,
     });
+    c.set("templateGroups", new Set(["hr"]));
     c.set("membership", { role, organization: { id: "fixture", name: "NeoReport", slug: "neoreport" } });
     await next();
   });
@@ -143,19 +149,25 @@ async function expire(renderId: string) {
 
 describe("POST /api/v1/batches validates every item before anything is stored", () => {
   test("unknown template", async () => {
-    const response = await client()({ templateId: "nope", items: [{ payload: example }] });
+    const response = await client()({ templateRepoId: "demo", templateId: "nope", items: [{ payload: example }] });
 
     expect(response.status).toBe(404);
   });
 
   test("DMS target without configured DMS", async () => {
-    const response = await client()({ templateId: "rechnung", target: "create", items: [{ payload: example }] });
+    const response = await client()({
+      templateRepoId: "demo",
+      templateId: "rechnung",
+      target: "create",
+      items: [{ payload: example }],
+    });
 
     expect(response.status).toBe(404);
   });
 
   test("invalid item payload names the item index", async () => {
     const response = await client(fakeDms().dms)({
+      templateRepoId: "demo",
       templateId: "rechnung",
       target: "create",
       items: [{ payload: example }, { payload: { kunde: {} } }],
@@ -174,6 +186,7 @@ describe("POST /api/v1/batches validates every item before anything is stored", 
 
   test("item payload over the 100 KiB CLI limit", async () => {
     const response = await client()({
+      templateRepoId: "demo",
       templateId: "rechnung",
       items: [{ payload: example }, { payload: { ...example, filler: "x".repeat(100 * 1024) } }],
     });
@@ -187,10 +200,16 @@ describe("POST /api/v1/batches validates every item before anything is stored", 
   test("unsafe file names and empty batches are rejected", async () => {
     const post = client();
 
-    expect((await post({ templateId: "rechnung", items: [] })).status).toBe(400);
-    expect((await post({ templateId: "rechnung", items: [{ fileName: "../x.pdf", payload: example }] })).status).toBe(
-      400,
-    );
+    expect((await post({ templateRepoId: "demo", templateId: "rechnung", items: [] })).status).toBe(400);
+    expect(
+      (
+        await post({
+          templateRepoId: "demo",
+          templateId: "rechnung",
+          items: [{ fileName: "../x.pdf", payload: example }],
+        })
+      ).status,
+    ).toBe(400);
   });
 });
 
@@ -203,7 +222,7 @@ describe("batch worker", () => {
 
     expect(updates).toEqual([{ status: "succeeded", error: null, commitSha: repo.commitSha }]);
     const pdf = await pdfs.read(row.id);
-    expect(await extractEnvelope(pdf!)).toMatchObject({ manifest: { templateId: "rechnung" } });
+    expect(await extractEnvelope(pdf!)).toMatchObject({ manifest: { templateRepoId: "demo", templateId: "rechnung" } });
   }, 30_000);
 
   test("a PDF larger than the storage limit skips automatic retries", async () => {
@@ -318,6 +337,7 @@ describe("batch PDF downloads", () => {
   const batchId = crypto.randomUUID();
   const summary = {
     batchId,
+    templateRepoId: "demo",
     templateId: "rechnung",
     target: "download",
     dms: null,
@@ -332,7 +352,9 @@ describe("batch PDF downloads", () => {
     const renderId = crypto.randomUUID();
     const bytes = new TextEncoder().encode("%PDF-batch");
     await pdfs.write(renderId, bytes.buffer);
-    const database = readOnlyDatabase([{ id: renderId, fileName: "Hofmann Bau.pdf" }]);
+    const database = readOnlyDatabase([
+      { id: renderId, templateRepoId: "demo", templateId: "rechnung", fileName: "Hofmann Bau.pdf" },
+    ]);
 
     const response = await routes(database).request(`/api/v1/batches/${batchId}/items/${renderId}/pdf`);
 
@@ -346,7 +368,9 @@ describe("batch PDF downloads", () => {
     const renderId = crypto.randomUUID();
     await pdfs.write(renderId, new TextEncoder().encode("%PDF-old").buffer);
     await expire(renderId);
-    const database = readOnlyDatabase([{ id: renderId, fileName: "rechnung-1.pdf" }]);
+    const database = readOnlyDatabase([
+      { id: renderId, templateRepoId: "demo", templateId: "rechnung", fileName: "rechnung-1.pdf" },
+    ]);
 
     const response = await routes(database).request(`/api/v1/batches/${batchId}/items/${renderId}/pdf`);
 
@@ -392,6 +416,9 @@ describe("admin batches", () => {
       { id: "alice", name: "Alice", email: "alice@example.test" },
       { id: "admin", name: "Admin", email: "admin@example.test" },
     ]);
+    await provisionMembership(database, "alice");
+    const [group] = await database.insert(localGroup).values({ key: "hr", name: "Personal" }).returning();
+    await database.insert(groupMember).values({ userId: "alice", groupId: group!.id });
     await boss.start();
     await boss.createQueue(queue);
   });
@@ -416,6 +443,7 @@ describe("admin batches", () => {
     const app = routes(database, undefined, boss, "admin");
     const expected = {
       batchId,
+      templateRepoId: "demo",
       templateId: "rechnung",
       target: "download",
       dms: null,
@@ -484,6 +512,10 @@ describe("admin batches", () => {
       body: JSON.stringify({ renderId: waiting.id }),
     });
     expect(await ownerRetry.json()).toEqual({ batchId, retried: 0 });
+    const removed = await database.delete(groupMember).where(eq(groupMember.userId, "alice")).returning();
+    const denied = await app.request(`${base}/${batchId}/retry`, { method: "POST" });
+    expect(await denied.json()).toEqual({ batchId, retried: 0 });
+    await database.insert(groupMember).values(removed);
     const retry = await app.request(`${base}/${batchId}/retry`, { method: "POST" });
     expect(retry.status).toBe(202);
     expect(await retry.json()).toEqual({ batchId, retried: 3 });

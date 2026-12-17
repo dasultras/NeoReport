@@ -2,14 +2,15 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { fakeBindings } from "../packages/adapter-dvelop/src/fake-dvelop";
-import { parseEnv } from "../packages/shared/src/env";
+import { demoSource } from "../apps/api/src/test-source";
 
 // WHY: the upstream demo repo has no x-dms-property yet, so the E2E maps the invoice fields itself
 const dir = process.argv[2];
 if (!dir) throw new Error("usage: bun e2e/templates.ts <directory>");
 
 await rm(dir, { recursive: true, force: true });
-await $`git clone --quiet --depth 1 ${parseEnv({}).GIT_REPO_URL} ${dir}`;
+await $`git clone --quiet --depth 1 ${demoSource.url} ${dir}`;
+await Bun.write(join(dir, "access.json"), JSON.stringify({ grants: { e2e: ["use", "edit"] } }));
 const schemaPath = join(dir, "templates/rechnung/schema.json");
 const schema = await Bun.file(schemaPath).json();
 const { kunde, rechnung } = schema.properties;
@@ -20,6 +21,13 @@ rechnung.properties.datum["x-dms-property"] = "created";
 rechnung.properties.kostenstelle["x-dms-property"] = "Kostenstelle";
 await Bun.write(schemaPath, JSON.stringify(schema, null, 2));
 await Bun.write(join(dir, "templates/rechnung/dms-bindings.json"), JSON.stringify(fakeBindings, null, 2));
+const letterSchema = join(dir, "templates/brief/schema.json");
+const letter = await Bun.file(letterSchema).json();
+letter.properties = {
+  versandart: { type: "string", title: "Versandart", enum: ["Post", "Kurier"] },
+  ...letter.properties,
+};
+await Bun.write(letterSchema, JSON.stringify(letter));
 const letters = join(dir, "templates/50/Übungen");
 await mkdir(letters, { recursive: true });
 await rename(join(dir, "templates/brief"), join(letters, "Geschäftsbrief"));

@@ -116,7 +116,7 @@ export type DvelopSearch = { repoId?: string; docId?: string; bindingId?: string
 
 const formularRoute = createRoute({
   getParentRoute: () => appRoute,
-  path: "vorlagen/$templateId",
+  path: "vorlagen/$templateRepoId/$templateId",
   gcTime: 0,
   validateSearch: (
     search: Record<string, unknown>,
@@ -137,9 +137,14 @@ const formularRoute = createRoute({
     bindingId,
     version,
   }),
-  loader: async ({ params: { templateId }, deps: { dmsObjectId, dokument, repoId, docId, bindingId, version } }) => {
+  loader: async ({
+    params: { templateRepoId, templateId },
+    deps: { dmsObjectId, dokument, repoId, docId, bindingId, version },
+  }) => {
     const [template, dms, document] = await Promise.all([
-      api.api.v1.templates[":templateId"].$get({ param: { templateId } }).catch(() => undefined),
+      api.api.v1.templates[":templateRepoId"][":templateId"]
+        .$get({ param: { templateRepoId, templateId } })
+        .catch(() => undefined),
       api.api.v1.dms.status.$get().catch(() => undefined),
       dokument ? (findDocument(dokument) ?? loadDocument(dokument)) : undefined,
     ]);
@@ -151,14 +156,14 @@ const formularRoute = createRoute({
     const dmsStatus = await dms.json();
     const dvelop =
       dmsStatus.adapter === "dvelop" && repoId && docId && bindingId
-        ? await loadDvelopForm(repoId, docId, bindingId, version)
+        ? await loadDvelopForm(templateRepoId, repoId, docId, bindingId, version)
         : undefined;
     const prefill =
       dmsObjectId && dmsStatus.enabled && dmsStatus.adapter !== "dvelop"
         ? await api.api.v1.dms.objects[":objectId"].prefill
             .$get({
               param: { objectId: dmsObjectId },
-              query: { templateId },
+              query: { templateRepoId, templateId },
             })
             .catch(() => undefined)
         : undefined;
@@ -168,7 +173,9 @@ const formularRoute = createRoute({
       schema: schema as RJSFSchema,
       example,
       documentPayload:
-        typeof document === "object" && document.templateId === templateId ? document.payload : undefined,
+        typeof document === "object" && document.templateRepoId === templateRepoId && document.templateId === templateId
+          ? document.payload
+          : undefined,
       dms: dmsStatus,
       prefill: prefill?.ok ? await prefill.json() : undefined,
       prefillFailed: Boolean(dmsObjectId && dmsStatus.enabled && !prefill?.ok),
@@ -259,7 +266,9 @@ const serienbriefBatchRoute = createRoute({
     if (batch && !batch.ok && batch.status < 500) return undefined;
     if (!batch?.ok || !templates?.ok) throw new Error("Der Serienbrief konnte nicht geladen werden.");
     const detail = await batch.json();
-    const title = (await templates.json()).find((entry) => entry.id === detail.templateId)?.title;
+    const title = (await templates.json()).find(
+      (entry) => entry.templateRepoId === detail.templateRepoId && entry.id === detail.templateId,
+    )?.title;
     return { ...detail, title: title ?? detail.templateId };
   },
   pendingComponent: SerienbriefBatchPending,
@@ -311,10 +320,12 @@ const verwaltungAuftraegeListRoute = createRoute({
         .catch(() => []),
     ]);
     if (!list?.ok) throw new Error("Die Aufträge konnten nicht geladen werden.");
-    const titles = new Map(templates.map((entry) => [entry.id, entry.title]));
+    const titles = new Map(
+      templates.map((entry) => [`${entry.templateRepoId}/${entry.id}`, `${entry.title} · ${entry.repositoryName}`]),
+    );
     return (await list.json()).map((batch) => ({
       ...batch,
-      title: titles.get(batch.templateId) ?? batch.templateId,
+      title: titles.get(`${batch.templateRepoId}/${batch.templateId}`) ?? batch.templateId,
     }));
   },
   pendingComponent: VerwaltungAuftraegePending,
@@ -383,6 +394,18 @@ const verwaltungProtokollRoute = createRoute({
   errorComponent: ErrorState,
 });
 
+const verwaltungGruppenRoute = createRoute({
+  getParentRoute: () => verwaltungRoute,
+  path: "gruppen",
+  loader: async ({ abortController }) => {
+    const response = await api.api.v1.admin.groups.$get({}, { init: { signal: abortController.signal } });
+    if (!response.ok) throw new Error("Die Gruppen konnten nicht geladen werden.");
+    return response.json();
+  },
+  component: lazyRouteComponent(() => import("@/routes/verwaltung/gruppen"), "VerwaltungGruppenPage"),
+  errorComponent: ErrorState,
+});
+
 const verwaltungZugaengeRoute = createRoute({
   getParentRoute: () => verwaltungRoute,
   path: "zugaenge",
@@ -417,6 +440,7 @@ const routeTree = rootRoute.addChildren([
     verwaltungRoute.addChildren([
       verwaltungIndexRoute,
       verwaltungVorlagenRoute,
+      verwaltungGruppenRoute,
       verwaltungAuftraegeListRoute.addChildren([verwaltungAuftraegeRoute]),
       verwaltungProtokollRoute,
       verwaltungZugaengeRoute,

@@ -3,6 +3,7 @@ import { api, appBase, me } from "@/lib/api";
 
 export type GeneratedDocument = {
   id: string;
+  templateRepoId: string;
   templateId: string;
   title: string;
   fileName: string;
@@ -44,15 +45,25 @@ export async function loadDocument(renderId: string): Promise<GeneratedDocument 
   if (!response?.ok || !templates?.ok) throw new Error("Das PDF konnte nicht geladen werden.");
   const pdf = await response.arrayBuffer();
   const envelope = await extractEnvelope(pdf);
+  const templateRepoId = isRecord(envelope?.manifest) ? envelope.manifest.templateRepoId : undefined;
   const templateId = isRecord(envelope?.manifest) ? envelope.manifest.templateId : undefined;
-  if (!envelope || !isRecord(envelope.payload) || typeof templateId !== "string") {
+  if (
+    !envelope ||
+    !isRecord(envelope.payload) ||
+    typeof templateRepoId !== "string" ||
+    typeof templateId !== "string"
+  ) {
     throw new Error("Im PDF fehlen die eingebetteten Eingaben.");
   }
   const fileName = /filename\*=UTF-8''([^;]+)/.exec(response.headers.get("Content-Disposition") ?? "")?.[1];
   return {
     id: renderId,
+    templateRepoId,
     templateId,
-    title: (await templates.json()).find((template) => template.id === templateId)?.title ?? templateId,
+    title:
+      (await templates.json()).find(
+        (template) => template.templateRepoId === templateRepoId && template.id === templateId,
+      )?.title ?? templateId,
     fileName: fileName ? decodeURIComponent(fileName) : `${templateId}.pdf`,
     payload: envelope.payload,
     manifest: envelope.manifest,

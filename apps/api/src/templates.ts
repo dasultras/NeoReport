@@ -1,19 +1,22 @@
-import { chmod, copyFile, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
-import type { Environment } from "@neoreport/shared/env";
+import { basename, dirname, join, sep } from "node:path";
+import type { TemplateSource } from "@neoreport/shared/env";
 import { findSchemaDefinition, type RJSFSchema } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
 import { $ } from "bun";
+import { accessFile, validateGroups, type AccessRules, readRule } from "./template-access";
 
 export type Template = { id: string; path: string; title: string; description?: string; schema: RJSFSchema };
 export type TemplateRepo = {
+  source: TemplateSource;
   dir: string;
   commitSha: string;
   typstVersion: string;
   loadedAt: string;
   templates: Map<string, Template>;
   files: Set<string>;
+  access: AccessRules;
   validator: ReturnType<typeof customizeValidator>;
 };
 
@@ -29,47 +32,69 @@ const envelope = `
 #include template + "/main.typ"
 `;
 
-let loaded: TemplateRepo | undefined;
-let queue: Promise<unknown> = Promise.resolve();
+export const templatesDir = join(tmpdir(), "neoreport-templates", crypto.randomUUID());
+export const templateRepos = new Map<string, TemplateRepo>();
+const queues = new Map<string, Promise<unknown>>();
 
-export function templateRepo(): TemplateRepo {
-  if (!loaded) throw new Error("Template repository is not loaded");
-  return loaded;
-}
-
-export function loadTemplateRepo(env: Environment, baseDir: string): Promise<TemplateRepo> {
-  // WHY: syncs run one after another, so an older clone never replaces a newer one
-  const next = queue.then(() => cloneTemplateRepo(env, baseDir));
-  queue = next.catch(() => undefined);
+export function loadTemplateRepo(
+  source: TemplateSource,
+  baseDir: string,
+  knownGroups: ReadonlySet<string> = new Set(),
+): Promise<TemplateRepo> {
+  const { id } = source;
+  const previous = queues.get(id) ?? Promise.resolve();
+  const next = previous.then(async () => {
+    const dir = join(baseDir, id, crypto.randomUUID());
+    const old = templateRepos.get(id);
+    try {
+      const result = await $`git clone --quiet --depth 1 --branch ${source.branch} -- ${source.url} ${dir}`
+        .env(await gitEnv(source, dirname(dir)))
+        .quiet()
+        .nothrow();
+      if (result.exitCode !== 0) throw new Error(`Clone failed for ${id}`);
+      await $`git -C ${dir} remote remove origin`.quiet();
+      const repo = await scanTemplateRepo(dir, source);
+      validateGroups(repo.access, knownGroups);
+      templateRepos.set(id, repo);
+      return repo;
+    } catch (error) {
+      templateRepos.delete(id);
+      await rm(dir, { recursive: true, force: true });
+      throw error;
+    } finally {
+      if (old) setTimeout(() => void rm(old.dir, { recursive: true, force: true }), 60_000).unref();
+    }
+  });
+  queues.set(
+    id,
+    next.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
   return next;
 }
 
-async function cloneTemplateRepo(env: Environment, baseDir: string): Promise<TemplateRepo> {
-  const dir = join(baseDir, crypto.randomUUID());
-  await $`git clone --quiet --depth 1 --branch ${env.GIT_BRANCH} ${env.GIT_REPO_URL} ${dir}`.env(
-    await gitEnv(env, baseDir),
-  );
-  // WHY: Typst can read /.git/config under --root, so drop the remote URL with any embedded token
-  await $`git -C ${dir} remote remove origin`.quiet();
-
-  const previous = loaded;
-  loaded = await scanTemplateRepo(dir);
-  // WHY: renders still running on the previous clone end within their 30 s timeout
-  if (previous) setTimeout(() => void rm(previous.dir, { recursive: true, force: true }), 60_000).unref();
-  return loaded;
-}
-
-export async function gitEnv(env: Environment, baseDir: string): Promise<Record<string, string | undefined>> {
+export async function gitEnv(source: TemplateSource, baseDir: string): Promise<Record<string, string | undefined>> {
   return {
     ...process.env,
     GIT_TERMINAL_PROMPT: "0",
-    ...(env.GIT_SSH_KEY_FILE && {
-      GIT_SSH_COMMAND: await sshCommand(env.GIT_SSH_KEY_FILE, env.GIT_SSH_KNOWN_HOSTS_FILE, baseDir),
+    ...(source.sshKeyFile && {
+      GIT_SSH_COMMAND: await sshCommand(source.sshKeyFile, source.knownHostsFile, baseDir),
     }),
   };
 }
 
-export async function scanTemplateRepo(dir: string): Promise<TemplateRepo> {
+export async function scanTemplateRepo(dir: string, source: TemplateSource): Promise<TemplateRepo> {
+  const files = new Set<string>();
+  const policies: string[] = [];
+  for (const entry of (await $`git -C ${dir} ls-files --stage -z`.text()).split("\0")) {
+    const path = entry.slice(entry.indexOf("\t") + 1);
+    if (entry.startsWith("120000 ")) throw new Error(`Symbolic link in repository: ${path}`);
+    if (!path || /(^|\/)\./.test(path)) continue;
+    if (accessFile.test(path)) policies.push(path);
+    else files.add(path);
+  }
   const templates = new Map<string, Template>();
   for await (const file of new Bun.Glob("templates/**/schema.json").scan(dir)) {
     const path = dirname(file).split(sep).join("/");
@@ -82,14 +107,17 @@ export async function scanTemplateRepo(dir: string): Promise<TemplateRepo> {
     if (templates.has(id)) throw new Error(`Duplicate template ID ${id} in ${path}/schema.json`);
     templates.set(id, { id, path, title: schema.title ?? id, description: schema.description, schema });
   }
+  const access: AccessRules = new Map(
+    await Promise.all(policies.map(async (path) => [path, await readRule(dir, path)] as const)),
+  );
   return {
+    source,
     dir,
     commitSha: (await $`git -C ${dir} rev-parse HEAD`.text()).trim(),
     typstVersion: (await $`typst --version`.text()).split(" ")[1]!,
     templates,
-    files: new Set(
-      (await $`git -C ${dir} ls-files -z`.text()).split("\0").filter((path) => path && !/(^|\/)\./.test(path)),
-    ),
+    files,
+    access,
     loadedAt: new Date().toISOString(),
     validator: customizeValidator(),
   };
@@ -147,7 +175,12 @@ async function compile(
   if (Buffer.byteLength(encodedPayload) > payloadMaxBytes) {
     throw new Error("Payload exceeds the 100 KiB limit");
   }
-  const manifest = { templateId: template.id, commitSha: repo.commitSha, typstVersion: repo.typstVersion };
+  const manifest = {
+    templateRepoId: repo.source.id,
+    templateId: template.id,
+    commitSha: repo.commitSha,
+    typstVersion: repo.typstVersion,
+  };
   const typst = Bun.spawn(
     [
       "typst",
@@ -182,8 +215,43 @@ async function compile(
   return stdout;
 }
 
-export function render(repo: TemplateRepo, template: Template, payload: unknown): Promise<ArrayBuffer> {
-  return compile(repo, template, payload, ["--pdf-standard", "a-3b"], "-");
+async function isolate(repo: TemplateRepo, template: Template, dir: string): Promise<TemplateRepo> {
+  const root = join(dir, "root");
+  const nested = new Set(
+    [...repo.templates.values()].filter((item) => item.path !== template.path).map((item) => join(repo.dir, item.path)),
+  );
+  for (const policy of repo.access.keys()) {
+    const path = dirname(policy);
+    if (path.startsWith(template.path + "/")) nested.add(join(repo.dir, path));
+  }
+  await Promise.all(
+    [template.path, "fonts", "packages"].map(async (path) => {
+      const source = join(repo.dir, path);
+      if (path !== template.path && !(await lstat(source).catch(() => undefined))) return;
+      await cp(source, join(root, path), {
+        recursive: true,
+        filter: async (file) => {
+          const name = basename(file);
+          return (
+            !name.startsWith(".") &&
+            !accessFile.test(name) &&
+            !nested.has(file) &&
+            !(await lstat(file)).isSymbolicLink()
+          );
+        },
+      });
+    }),
+  );
+  return { ...repo, dir: root };
+}
+
+export async function render(repo: TemplateRepo, template: Template, payload: unknown): Promise<ArrayBuffer> {
+  const dir = await mkdtemp(join(tmpdir(), "neoreport-render-"));
+  try {
+    return await compile(await isolate(repo, template, dir), template, payload, ["--pdf-standard", "a-3b"], "-");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 async function pdfText(pdf: ArrayBuffer): Promise<string[]> {
@@ -210,12 +278,13 @@ export async function preview(
 ): Promise<{ text: string; png: string }[]> {
   const dir = await mkdtemp(join(tmpdir(), "neoreport-preview-"));
   try {
+    const isolated = await isolate(repo, template, dir);
     const [texts] = await Promise.all([
-      compile(repo, template, payload, pdfStandard ? ["--pdf-standard", "a-3b"] : [], "-").then(pdfText),
+      compile(isolated, template, payload, pdfStandard ? ["--pdf-standard", "a-3b"] : [], "-").then(pdfText),
       // WHY: Typst writes multi-page PNG only to files, one per page
-      compile(repo, template, payload, ["--format", "png", "--ppi", "96"], join(dir, "{0p}.png")),
+      compile(isolated, template, payload, ["--format", "png", "--ppi", "96"], join(dir, "{0p}.png")),
     ]);
-    const pages = (await readdir(dir)).toSorted();
+    const pages = (await readdir(dir)).filter((file) => file.endsWith(".png")).toSorted();
     return await Promise.all(
       pages.map(async (page, index) => ({
         text: texts[index] ?? "",

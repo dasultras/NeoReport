@@ -1,11 +1,18 @@
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/bun";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { createPaperlessAdapter } from "@neoreport/adapter-paperless";
-import { render as renders, renderStatus, renderTarget, user as users } from "@neoreport/shared/db/schema";
+import {
+  localGroup,
+  templateRepository,
+  render as renders,
+  renderStatus,
+  renderTarget,
+  user as users,
+} from "@neoreport/shared/db/schema";
 import { DmsConflictError, DmsNotFoundError, extractDmsProperties, prefillFromDms } from "@neoreport/shared/dms";
-import { parseEnv } from "@neoreport/shared/env";
+import { parseEnv, templateSourceSchema, type TemplateSource } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
 import { Scalar } from "@scalar/hono-api-reference";
 import { and, eq, isNull } from "drizzle-orm";
@@ -14,6 +21,7 @@ import { bodyLimit } from "hono/body-limit";
 import { PgBoss } from "pg-boss";
 import { adminApiKeyRoutes } from "./admin-api-keys";
 import { adminAuditRoutes } from "./admin-audit";
+import { adminGroupRoutes } from "./admin-groups";
 import { adminMcpRoutes } from "./admin-mcp";
 import { auditV1Requests, recordAudit } from "./audit-request";
 import { auth, handleAuthRequest, machineKeyConfigIds } from "./auth";
@@ -29,14 +37,16 @@ import {
   loadTemplateRepo,
   payloadMaxBytes,
   render,
-  templateRepo,
+  templateRepos,
+  templatesDir,
   validatePayload,
 } from "./templates";
+import { activeGroups, permitted, usableTemplate, canReadResource } from "./template-access";
 import { verifyWebhook } from "./webhook";
 
 const env = parseEnv(process.env);
 const appOrigin = new URL(env.BETTER_AUTH_URL).origin;
-const mcp = mcpRoute(env);
+const mcp = mcpRoute();
 export const boss = new PgBoss(env.DATABASE_URL);
 export const pdfs = createPdfStore(env);
 export const dms =
@@ -101,39 +111,66 @@ const dmsStoredSchema = z.object({
 });
 const objectParams = z.object({ objectId: z.string() });
 const templateCatalogSchema = z.array(
-  z.object({ id: z.string(), title: z.string(), description: z.string().optional() }),
+  z.object({
+    templateRepoId: z.string(),
+    repositoryName: z.string(),
+    id: z.string(),
+    title: z.string(),
+    description: z.string().optional(),
+  }),
 );
+const storedSourceSchema = templateSourceSchema.pick({ id: true, name: true, branch: true, url: true }).extend({
+  edit: z.boolean().default(false),
+  url: z.url({ protocol: /^https$/ }).refine((value) => {
+    const url = new URL(value);
+    return !url.username && !url.password && !url.search && !url.hash;
+  }),
+});
 const templateAdminSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  url: z.string().optional(),
+  locked: z.boolean(),
   branch: z.string(),
-  commitSha: z.string(),
-  loadedAt: z.iso.datetime(),
-  typstVersion: z.string(),
+  commitSha: z.string().optional(),
+  loadedAt: z.iso.datetime().optional(),
+  typstVersion: z.string().optional(),
   templates: templateCatalogSchema,
 });
-
-const templateAdminResponse = {
-  200: {
-    description: "Loaded template repository and catalog",
-    content: { "application/json": { schema: templateAdminSchema } },
-  },
-  401: { description: "No session" },
-  403: { description: "Administrator role required" },
-};
 
 const adminTemplatesRoute = createRoute({
   method: "get",
   path: "/api/v1/admin/templates",
   middleware: [requireAdmin] as const,
-  responses: templateAdminResponse,
+  responses: {
+    200: {
+      description: "Template repositories",
+      content: { "application/json": { schema: z.array(templateAdminSchema) } },
+    },
+    403: { description: "Administrator role required" },
+  },
 });
-
 const adminTemplateSyncRoute = createRoute({
   method: "post",
-  path: "/api/v1/admin/templates/sync",
+  path: "/api/v1/admin/templates/{templateRepoId}/sync",
   middleware: [requireAdmin] as const,
+  request: { params: z.object({ templateRepoId: z.string() }) },
   responses: {
-    ...templateAdminResponse,
-    502: { description: "Git synchronization failed", content: { "application/json": { schema: errorSchema } } },
+    200: { description: "Loaded repository", content: { "application/json": { schema: templateAdminSchema } } },
+    404: { description: "Unknown repository" },
+    502: { description: "Sync failed", content: { "application/json": { schema: errorSchema } } },
+  },
+});
+const saveSourceRoute = createRoute({
+  method: "post",
+  path: "/api/v1/admin/templates",
+  middleware: [requireAdmin] as const,
+  request: { body: { required: true, content: { "application/json": { schema: storedSourceSchema } } } },
+  responses: {
+    200: { description: "Saved repository", content: { "application/json": { schema: templateAdminSchema } } },
+    400: { description: "Invalid repository" },
+    409: { description: "Provisioned, duplicate or missing repository" },
+    502: { description: "Sync failed", content: { "application/json": { schema: errorSchema } } },
   },
 });
 
@@ -151,8 +188,8 @@ const templatesRoute = createRoute({
 
 const schemaRoute = createRoute({
   method: "get",
-  path: "/api/v1/templates/{templateId}/schema",
-  request: { params: z.object({ templateId: z.string() }) },
+  path: "/api/v1/templates/{templateRepoId}/{templateId}/schema",
+  request: { params: z.object({ templateRepoId: z.string(), templateId: z.string() }) },
   responses: {
     200: {
       description: "JSON Schema (draft-07) of the template payload",
@@ -165,7 +202,7 @@ const schemaRoute = createRoute({
 
 const templateRoute = createRoute({
   method: "get",
-  path: "/api/v1/templates/{templateId}",
+  path: "/api/v1/templates/{templateRepoId}/{templateId}",
   request: schemaRoute.request,
   responses: {
     ...schemaRoute.responses,
@@ -193,7 +230,11 @@ const renderRoute = createRoute({
       required: true,
       content: {
         "application/json": {
-          schema: z.object({ templateId: z.string(), payload: z.record(z.string(), z.unknown()) }),
+          schema: z.object({
+            templateRepoId: z.string(),
+            templateId: z.string(),
+            payload: z.record(z.string(), z.unknown()),
+          }),
         },
       },
     },
@@ -230,6 +271,7 @@ const renderStatusRoute = createRoute({
         "application/json": {
           schema: z.object({
             id: z.uuid(),
+            templateRepoId: z.string(),
             templateId: z.string(),
             commitSha: z.string(),
             fileName: z.string(),
@@ -286,7 +328,7 @@ const dmsPrefillRoute = createRoute({
   path: "/api/v1/dms/objects/{objectId}/prefill",
   request: {
     params: objectParams,
-    query: z.object({ templateId: z.string(), repositoryId: z.string().optional() }),
+    query: z.object({ templateRepoId: z.string(), templateId: z.string(), repositoryId: z.string().optional() }),
   },
   responses: {
     200: {
@@ -319,6 +361,7 @@ const dmsEnvelopeRoute = createRoute({
       content: {
         "application/json": {
           schema: z.object({
+            templateRepoId: z.string(),
             templateId: z.string(),
             payload: z.record(z.string(), z.unknown()),
             schema: z.record(z.string(), z.unknown()),
@@ -348,6 +391,7 @@ const dmsStoreRoute = createRoute({
       content: {
         "application/json": {
           schema: z.object({
+            templateRepoId: z.string(),
             templateId: z.string(),
             payload: z.record(z.string(), z.unknown()),
             fileName: z
@@ -398,10 +442,12 @@ const dmsStoreRoute = createRoute({
 
 const fontsRoute = createRoute({
   method: "get",
-  path: "/api/v1/fonts",
+  path: "/api/v1/fonts/{templateRepoId}",
+  request: { params: z.object({ templateRepoId: z.string() }) },
   responses: {
     200: {
-      description: "Font files of the template repository, served under /api/v1/repo/{path}",
+      description:
+        "Font files of the template repository, served under /api/v1/repo/{templateRepoId}/{templateId}/{path}",
       content: { "application/json": { schema: z.array(z.string()) } },
     },
     401: { description: "No session" },
@@ -410,7 +456,8 @@ const fontsRoute = createRoute({
 
 const webhookRoute = createRoute({
   method: "post",
-  path: "/api/webhooks/git",
+  path: "/api/webhooks/git/{templateRepoId}",
+  request: { params: z.object({ templateRepoId: z.string() }) },
   // UPSTREAM: GitHub caps webhook payloads at 25 MB
   middleware: [bodyLimit({ maxSize: 25 * 1024 * 1024 })] as const,
   responses: {
@@ -419,11 +466,11 @@ const webhookRoute = createRoute({
       content: { "application/json": { schema: z.object({ commitSha: z.string() }) } },
     },
     401: {
-      description: "X-Hub-Signature-256 or X-Gitlab-Token does not match GIT_WEBHOOK_SECRET",
+      description: "X-Hub-Signature-256 or X-Gitlab-Token does not match webhookSecret",
       content: { "application/json": { schema: errorSchema } },
     },
     404: {
-      description: "GIT_WEBHOOK_SECRET is not set",
+      description: "webhookSecret is not set",
       content: { "application/json": { schema: errorSchema } },
     },
   },
@@ -435,15 +482,45 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export const app = new OpenAPIHono<AppEnv>();
 
-function templateCatalog(repo: TemplateRepo) {
+function templateCatalog(repo: TemplateRepo, groups: ReadonlySet<string>) {
   return [...repo.templates.values()]
-    .map(({ id, title, description }) => ({ id, title, description }))
+    .filter((template) => permitted(repo, template.path, groups, "use"))
+    .map(({ id, title, description }) => ({
+      templateRepoId: repo.source.id,
+      repositoryName: repo.source.name,
+      id,
+      title,
+      description,
+    }))
     .toSorted((a, b) => a.title.localeCompare(b.title, "de"));
 }
 
-function templateAdminStatus(repo: TemplateRepo) {
-  const { commitSha, loadedAt, typstVersion } = repo;
-  return { branch: env.GIT_BRANCH, commitSha, loadedAt, typstVersion, templates: templateCatalog(repo) };
+export async function syncSource(source: TemplateSource) {
+  const groups = await database.select({ key: localGroup.key }).from(localGroup);
+  return loadTemplateRepo(source, templatesDir, new Set(groups.map((row) => row.key)));
+}
+
+export async function configuredSources() {
+  const sources = new Map((await database.select().from(templateRepository)).map((source) => [source.id, source]));
+  for (const source of env.TEMPLATE_REPOSITORIES) sources.set(source.id, source);
+  return sources;
+}
+
+function templateAdminStatus(source: TemplateSource, groups: ReadonlySet<string>) {
+  const { id, name, branch } = source;
+  const locked = env.TEMPLATE_REPOSITORIES.some((item) => item.id === id);
+  const repo = templateRepos.get(id);
+  return {
+    id,
+    name,
+    branch,
+    locked,
+    url: locked ? undefined : source.url,
+    commitSha: repo?.commitSha,
+    loadedAt: repo?.loadedAt,
+    typstVersion: repo?.typstVersion,
+    templates: repo ? templateCatalog(repo, groups) : [],
+  };
 }
 
 app.on(["GET", "POST"], "/api/auth/*", (c) => handleAuthRequest(c.req.raw));
@@ -495,26 +572,37 @@ app.use("/api/v1/*", async (c, next) => {
   await next();
 });
 app.use("/api/v1/*", auditV1Requests);
+app.use("/api/v1/*", async (c, next) => {
+  c.set("templateGroups", await activeGroups(database, c.get("user").id));
+  await next();
+});
 
 const routes = app
   .openapi(healthRoute, (c) => c.json({ status: "ok" as const }, 200))
   .openapi(webhookRoute, async (c) => {
-    if (!env.GIT_WEBHOOK_SECRET) return c.json({ error: "Not found" }, 404);
-    if (!verifyWebhook(env.GIT_WEBHOOK_SECRET, await c.req.text(), c.req.raw.headers)) {
+    const source = env.TEMPLATE_REPOSITORIES.find((item) => item.id === c.req.valid("param").templateRepoId);
+    if (!source?.webhookSecret) return c.json({ error: "Not found" }, 404);
+    if (!verifyWebhook(source.webhookSecret, await c.req.text(), c.req.raw.headers)) {
       return c.json({ error: "Invalid signature" }, 401);
     }
     try {
-      const { commitSha } = await loadTemplateRepo(env, dirname(templateRepo().dir));
+      const { commitSha } = await syncSource(source);
       await recordAudit({
         actorId: null,
         channel: "webhook",
         action: "repo.sync",
         outcome: "succeeded",
-        objectId: commitSha,
+        objectId: source.id + "/" + commitSha,
       });
       return c.json({ commitSha }, 200);
     } catch (error) {
-      await recordAudit({ actorId: null, channel: "webhook", action: "repo.sync", outcome: "failed" });
+      await recordAudit({
+        actorId: null,
+        channel: "webhook",
+        action: "repo.sync",
+        outcome: "failed",
+        objectId: source.id,
+      });
       throw error;
     }
   })
@@ -523,24 +611,55 @@ const routes = app
     const sessionSource = c.get("dvelopHeaders") ? "dvelop" : "oidc";
     return c.json({ name, email, sessionSource, ...c.get("membership") }, 200);
   })
-  .openapi(templatesRoute, (c) => c.json(templateCatalog(templateRepo()), 200))
-  .openapi(adminTemplatesRoute, (c) => c.json(templateAdminStatus(templateRepo()), 200))
-  .openapi(adminTemplateSyncRoute, async (c) => {
+  .openapi(templatesRoute, (c) =>
+    c.json(
+      [...templateRepos.values()].flatMap((repo) => templateCatalog(repo, c.get("templateGroups"))),
+      200,
+    ),
+  )
+  .openapi(adminTemplatesRoute, async (c) =>
+    c.json(
+      [...(await configuredSources()).values()].map((source) => templateAdminStatus(source, c.get("templateGroups"))),
+      200,
+    ),
+  )
+  .openapi(saveSourceRoute, async (c) => {
+    const { edit, ...source } = c.req.valid("json");
+    c.set("auditRepository", source.id);
+    if (env.TEMPLATE_REPOSITORIES.some((item) => item.id === source.id)) return c.body(null, 409);
+    const [saved] = edit
+      ? await database.update(templateRepository).set(source).where(eq(templateRepository.id, source.id)).returning()
+      : await database.insert(templateRepository).values(source).onConflictDoNothing().returning();
+    if (!saved) return c.body(null, 409);
     try {
-      const repo = await loadTemplateRepo(env, dirname(templateRepo().dir));
-      return c.json(templateAdminStatus(repo), 200);
+      await syncSource(source);
+      return c.json(templateAdminStatus(source, c.get("templateGroups")), 200);
+    } catch {
+      return c.json({ error: "Git synchronization failed" }, 502);
+    }
+  })
+  .openapi(adminTemplateSyncRoute, async (c) => {
+    const source = (await configuredSources()).get(c.req.valid("param").templateRepoId);
+    if (!source) return c.body(null, 404);
+    c.set("auditRepository", source.id);
+    try {
+      await syncSource(source);
+      return c.json(templateAdminStatus(source, c.get("templateGroups")), 200);
     } catch {
       return c.json({ error: "Git synchronization failed" }, 502);
     }
   })
   .openapi(schemaRoute, (c) => {
-    const template = templateRepo().templates.get(c.req.valid("param").templateId);
+    const { templateRepoId, templateId } = c.req.valid("param");
+    const template = usableTemplate(templateRepos.get(templateRepoId), templateId, c.get("templateGroups"));
     if (!template) return c.json({ error: "Unknown template" }, 404);
     return c.json(template.schema, 200);
   })
   .openapi(templateRoute, async (c) => {
-    const repo = templateRepo();
-    const template = repo.templates.get(c.req.valid("param").templateId);
+    const { templateRepoId, templateId } = c.req.valid("param");
+    const repo = templateRepos.get(templateRepoId);
+    if (!repo) return c.json({ error: "Unknown template repository" }, 404);
+    const template = usableTemplate(repo, templateId, c.get("templateGroups"));
     if (!template) return c.json({ error: "Unknown template" }, 404);
     const { path, schema } = template;
     const examplePath = `${path}/example.json`;
@@ -549,16 +668,20 @@ const routes = app
       : undefined;
     return c.json({ path, schema, example }, 200);
   })
-  .openapi(fontsRoute, (c) =>
-    c.json(
-      [...templateRepo().files].filter((path) => path.startsWith("fonts/") && /\.(otf|ttf|ttc)$/i.test(path)),
+  .openapi(fontsRoute, (c) => {
+    const repo = templateRepos.get(c.req.valid("param").templateRepoId);
+    if (!repo || ![...repo.templates.values()].some((t) => permitted(repo, t.path, c.get("templateGroups"), "use")))
+      return c.json([], 200);
+    return c.json(
+      [...repo.files].filter((path) => path.startsWith("fonts/") && /\.(otf|ttf|ttc)$/i.test(path)),
       200,
-    ),
-  )
+    );
+  })
   .openapi(renderRoute, async (c) => {
-    const { templateId, payload } = c.req.valid("json");
-    const repo = templateRepo();
-    const template = repo.templates.get(templateId);
+    const { templateRepoId, templateId, payload } = c.req.valid("json");
+    const repo = templateRepos.get(templateRepoId);
+    if (!repo) return c.json({ error: "Unknown template repository" }, 404);
+    const template = usableTemplate(repo, templateId, c.get("templateGroups"));
     if (!template) return c.json({ error: "Unknown template" }, 404);
     const details = validatePayload(template, payload, repo.validator);
     if (details.length > 0) return c.json({ error: "Invalid payload", details }, 422);
@@ -568,6 +691,7 @@ const routes = app
       .values({
         userId: c.get("user").id,
         apiKeyId: c.get("apiKeyId"),
+        templateRepoId,
         templateId,
         commitSha: repo.commitSha,
         fileName,
@@ -595,6 +719,7 @@ const routes = app
     const [row] = await database
       .select({
         id: renders.id,
+        templateRepoId: renders.templateRepoId,
         templateId: renders.templateId,
         commitSha: renders.commitSha,
         fileName: renders.fileName,
@@ -614,7 +739,12 @@ const routes = app
   })
   .openapi(renderPdfRoute, async (c) => {
     const [row] = await database
-      .select({ id: renders.id, fileName: renders.fileName })
+      .select({
+        id: renders.id,
+        fileName: renders.fileName,
+        templateRepoId: renders.templateRepoId,
+        templateId: renders.templateId,
+      })
       .from(renders)
       .where(
         and(
@@ -624,7 +754,10 @@ const routes = app
           eq(renders.status, "succeeded"),
         ),
       );
-    const pdf = row && (await pdfs.read(row.id));
+    const pdf =
+      row &&
+      usableTemplate(templateRepos.get(row.templateRepoId), row.templateId, c.get("templateGroups")) &&
+      (await pdfs.read(row.id));
     if (!row || !pdf) return c.json({ error: "Unknown render or PDF not available" }, 404);
     return c.body(pdf, 200, pdfHeaders(row.fileName));
   })
@@ -633,8 +766,8 @@ const routes = app
   )
   .openapi(dmsPrefillRoute, async (c) => {
     if (!dms) return c.json({ error: "No DMS configured" }, 404);
-    const { templateId, repositoryId } = c.req.valid("query");
-    const template = templateRepo().templates.get(templateId);
+    const { templateRepoId, templateId, repositoryId } = c.req.valid("query");
+    const template = usableTemplate(templateRepos.get(templateRepoId), templateId, c.get("templateGroups"));
     if (!template) return c.json({ error: "Unknown template" }, 404);
     try {
       const context = await dms.getContext(c.req.raw.headers, c.req.valid("param").objectId, repositoryId);
@@ -658,20 +791,39 @@ const routes = app
       !isRecord(envelope?.payload) ||
       !isRecord(envelope.schema) ||
       !isRecord(manifest) ||
+      typeof manifest.templateRepoId !== "string" ||
       typeof manifest.templateId !== "string"
     ) {
       return c.json({ error: "The PDF has no NeoReport envelope" }, 422);
     }
     const { payload, schema } = envelope;
-    return c.json({ templateId: manifest.templateId, payload, schema, manifest, versionId }, 200);
+    return c.json(
+      {
+        templateRepoId: manifest.templateRepoId,
+        templateId: manifest.templateId,
+        payload,
+        schema,
+        manifest,
+        versionId,
+      },
+      200,
+    );
   })
   .openapi(dmsStoreRoute, async (c) => {
     if (!dms) return c.json({ error: "No DMS configured" }, 404);
-    const { templateId, payload, renderId, fileName = `${templateId}.pdf`, ...request } = c.req.valid("json");
+    const {
+      templateRepoId,
+      templateId,
+      payload,
+      renderId,
+      fileName = `${templateId}.pdf`,
+      ...request
+    } = c.req.valid("json");
     c.set("auditDmsVersion", request.target === "version");
     const { target, repositoryId, parentId, objectId, bindingId } = request;
-    const repo = templateRepo();
-    const template = repo.templates.get(templateId);
+    const repo = templateRepos.get(templateRepoId);
+    if (!repo) return c.json({ error: "Unknown template repository" }, 404);
+    const template = usableTemplate(repo, templateId, c.get("templateGroups"));
     if (!template) return c.json({ error: "Unknown template" }, 404);
     const details = validatePayload(template, payload, repo.validator);
     if (details.length > 0) return c.json({ error: "Invalid payload", details }, 422);
@@ -686,6 +838,7 @@ const routes = app
             and(
               eq(renders.id, renderId),
               eq(renders.userId, userId),
+              eq(renders.templateRepoId, templateRepoId),
               eq(renders.templateId, templateId),
               eq(renders.dms, dms.name),
               isNull(renders.batchId),
@@ -695,6 +848,7 @@ const routes = app
           .insert(renders)
           .values({
             userId,
+            templateRepoId,
             templateId,
             commitSha: repo.commitSha,
             fileName,
@@ -741,15 +895,24 @@ const routes = app
   .route("/", batchRoutes({ boss, database, dms, pdfs }))
   .route("/", adminApiKeyRoutes)
   .route("/", adminAuditRoutes(database))
+  .route("/", adminGroupRoutes(database))
   .route("/", adminMcpRoutes)
   .route("/", dvelopRoutes);
 
 // WHY: OpenAPI path parameters cannot span slashes, so the raw file route stays undocumented
-app.get("/api/v1/repo/*", (c) => {
-  const repo = templateRepo();
-  const path = decodeURIComponent(c.req.path.slice("/api/v1/repo/".length));
-  if (!repo.files.has(path)) return c.json({ error: "Not found" }, 404);
-  return new Response(Bun.file(join(repo.dir, path)));
+app.get("/api/v1/repo/:templateRepoId/:templateId/*", (c) => {
+  const repo = templateRepos.get(c.req.param("templateRepoId"));
+  if (!repo) return c.json({ error: "Not found" }, 404);
+  const path = decodeURIComponent(c.req.path.split("/").slice(6).join("/"));
+  if (!canReadResource(repo, c.req.param("templateId"), path, c.get("templateGroups")))
+    return c.json({ error: "Not found" }, 404);
+  return new Response(Bun.file(join(repo.dir, path)), {
+    headers: {
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    },
+  });
 });
 
 app.doc31("/api/openapi.json", { openapi: "3.1.0", info: { title: "NeoReport API", version: "1" } });

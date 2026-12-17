@@ -57,7 +57,7 @@ for (const templateId of ["arbeitszeugnis", "brief", "rechnung"]) {
     await page.goto("/");
     await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
     await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
-    await page.goto(`/vorlagen/${templateId}`);
+    await page.goto(`/vorlagen/demo/${templateId}`);
 
     const preview = page.getByRole("img", { name: /^Vorschau/ });
     await expect(preview).toBeVisible({ timeout: 30_000 });
@@ -70,7 +70,7 @@ test("leaves optional choices empty instead of preselecting the first option", a
   await page.goto("/");
   await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
   await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
-  await page.goto("/vorlagen/brief?schritt=2");
+  await page.goto("/vorlagen/demo/brief");
 
   await expect(page.getByLabel("Versandart")).toHaveValue("");
 });
@@ -111,7 +111,7 @@ test("shows the not-found page for an unknown template", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
   await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
-  await page.goto("/vorlagen/mahnung");
+  await page.goto("/vorlagen/demo/mahnung");
 
   await expect(page.getByRole("heading", { level: 1, name: "Vorlage nicht gefunden" })).toBeVisible();
   await expect(page).toHaveTitle("Vorlage nicht gefunden · NeoReport");

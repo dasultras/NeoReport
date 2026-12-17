@@ -12,7 +12,9 @@ async function signIn(page: Page) {
 }
 
 async function renderInvoice(page: Page) {
-  const pdf = await page.request.post("/api/v1/render", { data: { templateId: "rechnung", payload: invoice } });
+  const pdf = await page.request.post("/api/v1/render", {
+    data: { templateRepoId: "demo", templateId: "rechnung", payload: invoice },
+  });
   expect(pdf.status()).toBe(200);
   return { name: "rechnung.pdf", mimeType: "application/pdf", buffer: await pdf.body() };
 }
@@ -99,7 +101,7 @@ test.describe("mobile", () => {
   test("stacks the change table and keeps the page within the viewport", async ({ page }) => {
     await signIn(page);
     const pdf = await renderInvoice(page);
-    await page.route("**/api/v1/templates/rechnung/schema", async (route) => {
+    await page.route("**/api/v1/templates/demo/rechnung/schema", async (route) => {
       const response = await route.fetch();
       const schema = await response.json();
       const { kunde, rechnung } = schema.properties;

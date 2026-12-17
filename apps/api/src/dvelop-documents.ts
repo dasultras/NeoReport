@@ -67,11 +67,18 @@ export async function versionEnvelope(adapter: DvelopAdapter, headers: Headers, 
     !isRecord(envelope?.payload) ||
     !isRecord(envelope.schema) ||
     !isRecord(manifest) ||
+    typeof manifest.templateRepoId !== "string" ||
     typeof manifest.templateId !== "string"
   ) {
     return undefined;
   }
-  return { payload: envelope.payload, schema: envelope.schema, manifest, templateId: manifest.templateId };
+  return {
+    payload: envelope.payload,
+    schema: envelope.schema,
+    manifest,
+    templateRepoId: manifest.templateRepoId,
+    templateId: manifest.templateId,
+  };
 }
 
 export function versionPayload(repo: TemplateRepo, template: Template, payload: unknown): Record<string, unknown> {
@@ -153,7 +160,11 @@ async function planWrite(
       return c.json({ error: "The DMS revision changed", renderId, reason: "revision-conflict" }, 409);
     }
     const envelope = await versionEnvelope(adapter, headers, current);
-    if (!envelope || !matchesEdit(binding, envelope.templateId, object, categories)) {
+    if (
+      !envelope ||
+      envelope.templateRepoId !== repo.source.id ||
+      !matchesEdit(binding, envelope.templateId, object, categories)
+    ) {
       return c.json({ error: "The DMS revision has no matching NeoReport envelope", details: [] }, 422);
     }
     const baseline = versionPayload(repo, template, envelope.payload);
@@ -211,6 +222,8 @@ export async function writeDocument(c: Context<AppEnv>, document: DocumentTarget
   const userId = c.get("user").id;
   const fileName = request.fileName ?? `${template.id}.pdf`;
   const operationHash = hashOperation({
+    templateRepoId: repo.source.id,
+    templateId: template.id,
     repoId,
     contextDocId,
     bindingId,
@@ -283,6 +296,7 @@ export async function writeDocument(c: Context<AppEnv>, document: DocumentTarget
           .values({
             id: renderId,
             userId,
+            templateRepoId: repo.source.id,
             templateId: template.id,
             commitSha: repo.commitSha,
             fileName,

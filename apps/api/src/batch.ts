@@ -1,14 +1,16 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { AppDatabase } from "@neoreport/shared/db";
-import { render as renders, renderStatus } from "@neoreport/shared/db/schema";
+import { apikey, render as renders, renderStatus } from "@neoreport/shared/db/schema";
 import { type DmsAdapter, extractDmsProperties } from "@neoreport/shared/dms";
 import { type SQL, and, asc, count, desc, eq, inArray, isNotNull, max, min, sql } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { fromDrizzle, type Job, type PgBoss } from "pg-boss";
 import { errorMessage, errorSchema } from "./errors";
 import { type PdfStore, PdfTooLargeError, pdfHeaders } from "./pdf-store";
-import { type AppEnv, renderOwner, requireAdmin, requireWriter } from "./rbac";
-import { payloadMaxBytes, render, templateRepo, validatePayload } from "./templates";
+import { machineKeyConfigIds } from "./auth";
+import { type AppEnv, membership, canWrite, renderOwner, requireAdmin, requireWriter } from "./rbac";
+import { activeGroups, usableTemplate } from "./template-access";
+import { payloadMaxBytes, render, templateRepos, validatePayload } from "./templates";
 
 const queue = "batch-render";
 const deadLetterQueue = "batch-render-failed";
@@ -16,6 +18,31 @@ const retryLimit = 3;
 
 type BatchJob = { renderId: string; payload: Record<string, unknown> };
 type BatchDeps = { boss: PgBoss; database: AppDatabase; dms?: DmsAdapter; pdfs: PdfStore };
+
+async function batchTemplate(
+  db: Pick<AppDatabase, "select">,
+  row: Pick<typeof renders.$inferSelect, "userId" | "apiKeyId" | "templateRepoId" | "templateId">,
+) {
+  const access = await membership(row.userId, db);
+  if (!access || !canWrite(access.role)) return;
+  if (row.apiKeyId) {
+    const [key] = await db
+      .select({ expiry: apikey.expiresAt })
+      .from(apikey)
+      .where(
+        and(
+          eq(apikey.id, row.apiKeyId),
+          eq(apikey.referenceId, row.userId),
+          eq(apikey.enabled, true),
+          eq(apikey.configId, machineKeyConfigIds.batch),
+        ),
+      );
+    if (!key || (key.expiry && key.expiry <= new Date())) return;
+  }
+  const repo = templateRepos.get(row.templateRepoId);
+  const template = usableTemplate(repo, row.templateId, await activeGroups(db, row.userId));
+  if (repo && template) return { repo, template };
+}
 
 export async function runBatchItem(
   { database, dms, pdfs }: Omit<BatchDeps, "boss">,
@@ -29,9 +56,9 @@ export async function runBatchItem(
       .set(values)
       .where(and(eq(renders.id, renderId), eq(renders.status, "pending")));
   try {
-    const repo = templateRepo();
-    const template = repo.templates.get(row.templateId);
-    if (!template) throw new Error(`Unknown template ${row.templateId}`);
+    const allowed = await batchTemplate(database, row);
+    if (!allowed) throw new Error("Template unavailable");
+    const { repo, template } = allowed;
     if (row.target === "download") {
       await pdfs.write(row.id, await render(repo, template, payload));
       await finish({ status: "succeeded", error: null, commitSha: repo.commitSha });
@@ -92,6 +119,7 @@ export async function startBatchWorker(deps: BatchDeps): Promise<void> {
 const batchParams = z.object({ batchId: z.uuid() });
 const summarySchema = z.object({
   batchId: z.uuid(),
+  templateRepoId: z.string(),
   templateId: z.string(),
   target: z.enum(["download", "create"]),
   dms: z.string().nullable(),
@@ -120,6 +148,7 @@ const createBatchRoute = createRoute({
       content: {
         "application/json": {
           schema: z.object({
+            templateRepoId: z.string(),
             templateId: z.string(),
             target: z.enum(["download", "create"]).default("download"),
             repositoryId: z.string().optional(),
@@ -149,6 +178,7 @@ const createBatchRoute = createRoute({
         "application/json": {
           schema: z.object({
             batchId: z.uuid(),
+            templateRepoId: z.string(),
             templateId: z.string(),
             target: z.enum(["download", "create"]),
             total: z.number().int(),
@@ -331,6 +361,7 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
     const rows = await database
       .select({
         batchId: renders.batchId,
+        templateRepoId: renders.templateRepoId,
         templateId: renders.templateId,
         target: renders.target,
         dms: renders.dms,
@@ -344,7 +375,7 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
       })
       .from(renders)
       .where(scope)
-      .groupBy(renders.batchId, renders.templateId, renders.target, renders.dms)
+      .groupBy(renders.batchId, renders.templateRepoId, renders.templateId, renders.target, renders.dms)
       .orderBy(desc(min(renders.createdAt)));
     return rows.flatMap(({ batchId: id, target, createdAt, updatedAt, ...row }) =>
       id && target !== "version" && createdAt && updatedAt
@@ -361,11 +392,19 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
   async function retryItems(scope: SQL | undefined) {
     return database.transaction(async (tx) => {
       const rows = await tx
-        .select({ id: renders.id, status: renders.status })
+        .select({
+          id: renders.id,
+          status: renders.status,
+          userId: renders.userId,
+          apiKeyId: renders.apiKeyId,
+          templateId: renders.templateId,
+          templateRepoId: renders.templateRepoId,
+        })
         .from(renders)
         .where(scope)
         .orderBy(asc(renders.id))
         .for("update");
+      if (!rows[0] || !(await batchTemplate(tx, rows[0]))) return 0;
       const db = fromDrizzle(tx, sql);
       const restarted = await rows.reduce(async (previous, { id, status }) => {
         const ids = await previous;
@@ -383,11 +422,12 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
 
   return new OpenAPIHono<AppEnv>()
     .openapi(createBatchRoute, async (c) => {
-      const { templateId, target, items, repositoryId, parentId, bindingId } = c.req.valid("json");
+      const { templateRepoId, templateId, target, items, repositoryId, parentId, bindingId } = c.req.valid("json");
       const apiKeyId = c.get("apiKeyId");
       if (apiKeyId && target === "create") return c.json({ error: "Forbidden" }, 403);
-      const repo = templateRepo();
-      const template = repo.templates.get(templateId);
+      const repo = templateRepos.get(templateRepoId);
+      if (!repo) return c.json({ error: "Unknown template repository" }, 404);
+      const template = usableTemplate(repo, templateId, c.get("templateGroups"));
       if (!template) return c.json({ error: "Unknown template" }, 404);
       if (target === "create" && !dms) return c.json({ error: "No DMS configured" }, 404);
       const details = items.flatMap(({ payload }, index) =>
@@ -404,6 +444,7 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
         userId: c.get("user").id,
         apiKeyId,
         batchId,
+        templateRepoId,
         templateId,
         commitSha: repo.commitSha,
         fileName: fileName ?? `${templateId}-${index + 1}.pdf`,
@@ -425,6 +466,7 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
       return c.json(
         {
           batchId,
+          templateRepoId,
           templateId,
           target,
           total: rows.length,
@@ -483,7 +525,12 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
     .openapi(batchPdfRoute, async (c) => {
       const { batchId, renderId } = c.req.valid("param");
       const [row] = await database
-        .select({ id: renders.id, fileName: renders.fileName })
+        .select({
+          id: renders.id,
+          fileName: renders.fileName,
+          templateRepoId: renders.templateRepoId,
+          templateId: renders.templateId,
+        })
         .from(renders)
         .where(
           and(
@@ -494,7 +541,10 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
             eq(renders.status, "succeeded"),
           ),
         );
-      const pdf = row && (await pdfs.read(row.id));
+      const pdf =
+        row &&
+        usableTemplate(templateRepos.get(row.templateRepoId), row.templateId, c.get("templateGroups")) &&
+        (await pdfs.read(row.id));
       if (!row || !pdf) return c.json({ error: "Unknown item or PDF not available" }, 404);
       return c.body(pdf, 200, pdfHeaders(row.fileName));
     })

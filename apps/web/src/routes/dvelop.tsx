@@ -105,6 +105,10 @@ function Facts({ context }: { context: Context }) {
   );
 }
 
+function choiceKey(choice: Choice) {
+  return `${choice.templateRepoId}/${choice.bindingId}`;
+}
+
 function Choices({
   choices,
   selectedId,
@@ -121,13 +125,13 @@ function Choices({
       </FieldLegend>
       <RadioGroup value={selectedId ?? null} onValueChange={(value) => onSelect(String(value))} className="gap-3">
         {choices.map((choice) => (
-          <FieldLabel key={choice.bindingId} variant="option" htmlFor={`ablage-${choice.bindingId}`}>
+          <FieldLabel key={choiceKey(choice)} variant="option" htmlFor={`ablage-${choiceKey(choice)}`}>
             <Field orientation="horizontal">
-              <RadioGroupItem id={`ablage-${choice.bindingId}`} value={choice.bindingId} />
+              <RadioGroupItem id={`ablage-${choiceKey(choice)}`} value={choiceKey(choice)} />
               <FieldContent>
                 <FieldTitle>{choice.title}</FieldTitle>
                 <FieldDescription>
-                  Vorlage {choice.templateTitle}, abgelegt als {choice.targetCategory.name}
+                  Vorlage {choice.templateRepoId} / {choice.templateTitle}, abgelegt als {choice.targetCategory.name}
                 </FieldDescription>
               </FieldContent>
             </Field>
@@ -163,7 +167,7 @@ export function DvelopPage() {
   const choices = data.kind === "create" ? data.templates : data.kind === "edit" ? data.bindings : [];
   const [selectedId, setSelectedId] = useState<string>();
   // WHY: "Erneut versuchen" keeps this page mounted, so the default must follow the reloaded choices
-  const selected = choices.find((choice) => choice.bindingId === selectedId) ?? choices[0];
+  const selected = choices.find((choice) => choiceKey(choice) === selectedId) ?? choices[0];
   const heading =
     data.kind === "expired"
       ? "d.velop-Sitzung abgelaufen"
@@ -220,15 +224,15 @@ export function DvelopPage() {
           <div className={resultGrid}>
             <div className="flex flex-col gap-6">
               {choices.length > 0 ? (
-                <Choices choices={choices} selectedId={selected?.bindingId} onSelect={setSelectedId} />
+                <Choices choices={choices} selectedId={selected && choiceKey(selected)} onSelect={setSelectedId} />
               ) : (
                 <NoBinding context={context} />
               )}
               {selected ? (
                 <div className="flex flex-wrap items-center gap-3">
                   <Link
-                    to="/vorlagen/$templateId"
-                    params={{ templateId: selected.templateId }}
+                    to="/vorlagen/$templateRepoId/$templateId"
+                    params={{ templateRepoId: selected.templateRepoId, templateId: selected.templateId }}
                     search={{ repoId: search.repoId, docId: search.docId, bindingId: selected.bindingId }}
                     className={buttonVariants({ size: "lg" })}
                   >
@@ -252,8 +256,8 @@ export function DvelopPage() {
 
   const edit = (choice: Choice) => {
     void navigate({
-      to: "/vorlagen/$templateId",
-      params: { templateId: data.templateId },
+      to: "/vorlagen/$templateRepoId/$templateId",
+      params: { templateRepoId: data.templateRepoId, templateId: data.templateId },
       search: {
         repoId: search.repoId,
         docId: search.docId,
@@ -280,7 +284,7 @@ export function DvelopPage() {
         <div className={resultGrid}>
           <div className="flex flex-col gap-6">
             {choices.length > 1 ? (
-              <Choices choices={choices} selectedId={selected?.bindingId} onSelect={setSelectedId} />
+              <Choices choices={choices} selectedId={selected && choiceKey(selected)} onSelect={setSelectedId} />
             ) : null}
             {choices.length === 0 ? <NoBinding context={context} /> : null}
             {selected ? (

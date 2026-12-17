@@ -57,6 +57,13 @@
       "when": 1797035977962,
       "tag": "0007_natural_wild_child",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797495935399,
+      "tag": "0008_curly_blazing_skull",
+      "breakpoints": true
     }
   ]
 }

@@ -1,13 +1,9 @@
-import { rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { migrateDatabase } from "@neoreport/shared/db";
 import { parseEnv } from "@neoreport/shared/env";
 import { pruneAudit } from "./admin-audit";
-import { app, boss, dms, pdfs } from "./app";
+import { app, configuredSources, syncSource, boss, dms, pdfs } from "./app";
 import { startBatchWorker } from "./batch";
 import { database } from "./db";
-import { loadTemplateRepo } from "./templates";
 
 const env = parseEnv(process.env);
 boss.on("error", console.error);
@@ -18,10 +14,16 @@ if (env.AUDIT_RETENTION_DAYS > 0) {
   setInterval(() => pruneAudit(database, env.AUDIT_RETENTION_DAYS).catch(console.error), 60 * 60 * 1000).unref();
 }
 await boss.start();
-const templatesDir = join(tmpdir(), "neoreport-templates");
-await rm(templatesDir, { recursive: true, force: true });
-const templates = await loadTemplateRepo(env, templatesDir);
-console.log(`Templates ${[...templates.templates.keys()].join(", ")} at ${templates.commitSha}`);
+await Promise.all(
+  [...(await configuredSources()).values()].map(async (source) => {
+    try {
+      const repo = await syncSource(source);
+      console.log(`Templates ${source.id} at ${repo.commitSha}`);
+    } catch {
+      console.error(`Template repository ${source.id} unavailable`);
+    }
+  }),
+);
 await pdfs.prune();
 setInterval(() => pdfs.prune().catch(console.error), 60 * 60 * 1000);
 await startBatchWorker({ boss, database, dms, pdfs });
@@ -36,7 +38,7 @@ const server = Bun.serve({
     if (
       url.pathname.startsWith("/api/v1/dms/dvelop/") ||
       url.pathname.startsWith("/api/v1/admin/dvelop/") ||
-      url.pathname === "/api/v1/admin/templates/sync"
+      url.pathname.startsWith("/api/v1/admin/templates")
     ) {
       // WHY: DMS operations and Git clones can outlast Bun's idle timeout
       http.timeout(request, 210);

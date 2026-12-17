@@ -4,6 +4,50 @@ import { z } from "zod";
 
 const httpUrlSchema = z.url({ protocol: /^https?$/ });
 
+export const templateSourceSchema = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+  name: z.string().trim().min(1).max(120),
+  url: z
+    .string()
+    .min(1)
+    .refine((value) => !value.startsWith("-") && !/\p{Cc}/u.test(value)),
+  branch: z
+    .string()
+    .min(1)
+    .regex(/^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/)
+    .refine((branch) => !branch.startsWith("mcp/") && !branch.includes(".."))
+    .default("main"),
+  sshKeyFile: z.string().min(1).optional(),
+  knownHostsFile: z.string().min(1).optional(),
+  webhookSecret: z.string().min(16).optional(),
+  pushUrl: z
+    .string()
+    .min(1)
+    .refine((value) => !value.startsWith("-"))
+    .optional(),
+});
+export type TemplateSource = z.infer<typeof templateSourceSchema>;
+
+const repositories = z
+  .string()
+  .default("[]")
+  .transform((raw, ctx): unknown => {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      ctx.addIssue({ code: "custom", message: "Expected a JSON array of template repositories" });
+      return z.NEVER;
+    }
+  })
+  .pipe(
+    z
+      .array(templateSourceSchema)
+      .refine(
+        (sources) => new Set(sources.map((source) => source.id)).size === sources.length,
+        "Duplicate template repository ID",
+      ),
+  );
+
 const groupsSchema = z
   .string()
   .optional()
@@ -38,12 +82,7 @@ const envSchema = z
     OIDC_DISCOVERY_URL: httpUrlSchema.optional(),
     OIDC_CLIENT_ID: z.string().min(1).default("neoreport-dev"),
     OIDC_CLIENT_SECRET: z.string().min(1).optional(),
-    GIT_REPO_URL: z.string().min(1).default("https://github.com/dasultras/NeoReport-Vorlagen.git"),
-    GIT_BRANCH: z.string().min(1).default("main"),
-    GIT_SSH_KEY_FILE: z.string().min(1).optional(),
-    GIT_SSH_KNOWN_HOSTS_FILE: z.string().min(1).optional(),
-    GIT_WEBHOOK_SECRET: z.string().min(16).optional(),
-    GIT_MCP_PUSH_URL: z.string().min(1).optional(),
+    TEMPLATE_REPOSITORIES: repositories,
     PDF_STORAGE_DIR: z.string().min(1).default(join(tmpdir(), "neoreport-pdfs")),
     PDF_RETENTION_DAYS: z.coerce.number().int().min(1).default(7),
     PDF_MAX_MIB: z.coerce.number().int().min(1).default(1024),

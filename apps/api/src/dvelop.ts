@@ -32,7 +32,8 @@ import { database } from "./db";
 import { failure, fieldErrors, fieldsOf, versionEnvelope, versionPayload, writeDocument } from "./dvelop-documents";
 import { errorSchema } from "./errors";
 import { type AppEnv, groupRole, provisionMembership, requireAdmin, requireWriter } from "./rbac";
-import { type TemplateRepo, payloadMaxBytes, templateRepo } from "./templates";
+import { usableTemplate } from "./template-access";
+import { type TemplateRepo, payloadMaxBytes, templateRepos } from "./templates";
 
 const env = parseEnv(process.env);
 const dvelop =
@@ -115,9 +116,10 @@ export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
   return { user: linked.user, role, headers };
 }
 
-const bindingCache = new WeakMap<TemplateRepo, Promise<Binding[]>>();
+type RepoBinding = Binding & { repo: TemplateRepo };
+const bindingCache = new WeakMap<TemplateRepo, Promise<RepoBinding[]>>();
 
-async function readBindings(repo: TemplateRepo): Promise<Binding[]> {
+async function readBindings(repo: TemplateRepo): Promise<RepoBinding[]> {
   const files = [
     { path: "dms-bindings.json", id: undefined },
     ...[...repo.templates.values()].map(({ path, id }) => ({ path: `${path}/dms-bindings.json`, id })),
@@ -129,7 +131,7 @@ async function readBindings(repo: TemplateRepo): Promise<Binding[]> {
         if (!templateId || (id && binding.templateId && binding.templateId !== id)) {
           throw new Error(`${path}: binding ${binding.bindingId} needs the template ID`);
         }
-        return { ...binding, templateId };
+        return { ...binding, templateId, repo };
       });
     }),
   );
@@ -141,10 +143,15 @@ async function readBindings(repo: TemplateRepo): Promise<Binding[]> {
   return all;
 }
 
-function bindings(repo = templateRepo()): Promise<Binding[]> {
-  const cached = bindingCache.get(repo) ?? readBindings(repo);
-  bindingCache.set(repo, cached);
-  return cached;
+async function bindings(): Promise<RepoBinding[]> {
+  const lists = await Promise.all(
+    [...templateRepos.values()].map((repo) => {
+      const cached = bindingCache.get(repo) ?? readBindings(repo);
+      bindingCache.set(repo, cached);
+      return cached;
+    }),
+  );
+  return lists.flat();
 }
 
 function contextOf(repoId: string, object: DvelopObject, categories: DvelopCategory[]) {
@@ -161,15 +168,16 @@ function contextOf(repoId: string, object: DvelopObject, categories: DvelopCateg
   };
 }
 
-function choicesOf(list: Binding[], categories: DvelopCategory[]) {
-  const repo = templateRepo();
+function choicesOf(list: RepoBinding[], categories: DvelopCategory[]) {
   return list.flatMap((binding) => {
+    const { repo } = binding;
     const template = repo.templates.get(binding.templateId);
     const target = findCategory(categories, binding.targetCategory);
     if (!template || !target) return [];
     return [
       {
         bindingId: binding.bindingId,
+        templateRepoId: repo.source.id,
         templateId: template.id,
         title: binding.title ?? template.title,
         templateTitle: template.title,
@@ -195,6 +203,7 @@ const contextSchema = z.object({
 });
 const choiceSchema = z.object({
   bindingId: z.string(),
+  templateRepoId: z.string(),
   templateId: z.string(),
   title: z.string(),
   templateTitle: z.string(),
@@ -267,7 +276,10 @@ const templatesRoute = createRoute({
 const prefillRoute = createRoute({
   method: "get",
   path: "/api/v1/dms/dvelop/{repoId}/objects/{docId}/prefill",
-  request: { params: objectParams, query: z.object({ bindingId: z.string(), version: z.string().optional() }) },
+  request: {
+    params: objectParams,
+    query: z.object({ templateRepoId: z.string(), bindingId: z.string(), version: z.string().optional() }),
+  },
   responses: {
     200: {
       description: "Payload mapped from the context object, missing DMS fields and the mapped DMS properties",
@@ -310,6 +322,7 @@ const envelopeRoute = createRoute({
         "application/json": {
           schema: z.object({
             context: contextSchema,
+            templateRepoId: z.string(),
             templateId: z.string(),
             payload: z.record(z.string(), z.unknown()),
             schema: z.record(z.string(), z.unknown()),
@@ -333,7 +346,10 @@ const validValuesRoute = createRoute({
   path: "/api/v1/dms/dvelop/{repoId}/valid-values/{propertyRef}",
   request: {
     params: repoParams.extend({ propertyRef: z.string() }),
-    body: { required: true, content: { "application/json": { schema: z.object({ bindingId: z.string() }) } } },
+    body: {
+      required: true,
+      content: { "application/json": { schema: z.object({ templateRepoId: z.string(), bindingId: z.string() }) } },
+    },
   },
   responses: {
     200: {
@@ -356,6 +372,7 @@ const documentsRoute = createRoute({
         "application/json": {
           schema: z.object({
             contextDocId: z.string(),
+            templateRepoId: z.string(),
             bindingId: z.string(),
             mode: z.enum(["new", "version"]),
             payload: z.record(z.string(), z.unknown()),
@@ -436,6 +453,7 @@ const installationRoute = createRoute({
             bindings: z.array(
               z.object({
                 bindingId: z.string(),
+                templateRepoId: z.string(),
                 templateId: z.string(),
                 problems: z.array(z.string()),
                 unmapped: z.array(z.string()),
@@ -470,7 +488,11 @@ async function loadContext(c: Context<AppEnv>, repoId: string, docId: string) {
     adapter.objectDefinitions(c.get("dvelopHeaders"), repoId),
     bindings(),
   ]);
-  return { object, categories, all };
+  return {
+    object,
+    categories,
+    all: all.filter((binding) => usableTemplate(binding.repo, binding.templateId, c.get("templateGroups"))),
+  };
 }
 
 export const dvelopRoutes = new OpenAPIHono<AppEnv>()
@@ -501,16 +523,16 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
   .openapi(prefillRoute, async (c) => {
     const { adapter } = configured();
     const { repoId, docId } = c.req.valid("param");
-    const { bindingId, version } = c.req.valid("query");
+    const { templateRepoId, bindingId, version } = c.req.valid("query");
     const headers = c.get("dvelopHeaders");
     try {
       const { object, categories, all } = await loadContext(c, repoId, docId);
-      const binding = all.find((entry) => entry.bindingId === bindingId);
-      const repo = templateRepo();
-      const template = binding && repo.templates.get(binding.templateId);
+      const binding = all.find((entry) => entry.repo.source.id === templateRepoId && entry.bindingId === bindingId);
+      const repo = binding?.repo;
+      const template = binding && usableTemplate(binding.repo, binding.templateId, c.get("templateGroups"));
       const target = binding && findCategory(categories, binding.targetCategory);
       const [choice] = binding ? choicesOf([binding], categories) : [];
-      if (!binding || !template || !target || !choice) {
+      if (!binding || !repo || !template || !target || !choice) {
         return c.json({ error: "The binding does not match the DMS object" }, 404);
       }
       const fields = fieldsOf(template, target, binding);
@@ -524,7 +546,11 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
           headers,
           revisions.find(({ id }) => id === version),
         );
-        if (!envelope || !matchesEdit(binding, envelope.templateId, object, categories)) {
+        if (
+          !envelope ||
+          envelope.templateRepoId !== templateRepoId ||
+          !matchesEdit(binding, envelope.templateId, object, categories)
+        ) {
           return c.json({ error: "The selected revision has no matching NeoReport envelope" }, 422);
         }
         const payload = prefillFromDms(template.schema, metadata, {
@@ -564,7 +590,11 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
       if (!current?.mainblobHref) return c.json({ error: "The DMS object has no PDF main file" }, 422);
       const envelope = await versionEnvelope(adapter, headers, current);
       if (!envelope) return c.json({ error: "The PDF has no NeoReport envelope" }, 422);
-      const editable = all.filter((binding) => matchesEdit(binding, envelope.templateId, object, categories));
+      const editable = all.filter(
+        (binding) =>
+          binding.repo.source.id === envelope.templateRepoId &&
+          matchesEdit(binding, envelope.templateId, object, categories),
+      );
       return c.json(
         {
           context: contextOf(repoId, object, categories),
@@ -586,8 +616,11 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
         adapter.objectDefinitions(c.get("dvelopHeaders"), repoId),
         bindings(),
       ]);
-      const binding = all.find(({ bindingId }) => bindingId === c.req.valid("json").bindingId);
-      const template = binding && templateRepo().templates.get(binding.templateId);
+      const binding = all.find(
+        ({ repo, bindingId }) =>
+          repo.source.id === c.req.valid("json").templateRepoId && bindingId === c.req.valid("json").bindingId,
+      );
+      const template = binding && usableTemplate(binding.repo, binding.templateId, c.get("templateGroups"));
       const target = binding && findCategory(categories, binding.targetCategory);
       const field =
         binding && template && target
@@ -604,11 +637,12 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
     const { adapter } = configured();
     const request = { ...c.req.valid("param"), ...c.req.valid("json") };
     c.set("auditDmsVersion", request.mode === "version");
-    const repo = templateRepo();
-    const binding = (await bindings(repo)).find((entry) => entry.bindingId === request.bindingId);
-    const template = binding && repo.templates.get(binding.templateId);
+    const binding = (await bindings()).find(
+      (entry) => entry.repo.source.id === request.templateRepoId && entry.bindingId === request.bindingId,
+    );
+    const template = binding && usableTemplate(binding.repo, binding.templateId, c.get("templateGroups"));
     if (!binding || !template) return c.json({ error: "Unknown binding" }, 404);
-    return writeDocument(c, { adapter, repo, template, binding }, request);
+    return writeDocument(c, { adapter, repo: binding.repo, template, binding }, request);
   })
   .openapi(linkRoute, async (c) => {
     const { adapter } = configured();
@@ -648,7 +682,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
         bindings(),
       ]);
       const report = all.map((binding) => {
-        const template = templateRepo().templates.get(binding.templateId);
+        const template = binding.repo.templates.get(binding.templateId);
         const target = findCategory(categories, binding.targetCategory);
         const problems = [
           ...(template ? [] : [`Vorlage ${binding.templateId} fehlt im Repository`]),
@@ -668,7 +702,13 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
                 write && !findProperty(target, write, binding) ? [write] : [],
               )
             : [];
-        return { bindingId: binding.bindingId, templateId: binding.templateId, problems, unmapped };
+        return {
+          templateRepoId: binding.repo.source.id,
+          bindingId: binding.bindingId,
+          templateId: binding.templateId,
+          problems,
+          unmapped,
+        };
       });
       return c.json(
         {

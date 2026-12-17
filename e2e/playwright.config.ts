@@ -10,12 +10,12 @@ export const dvelopUrl = `http://127.0.0.1:${port + 1}`;
 export const fakeDvelopUrl = `http://127.0.0.1:${port + 2}`;
 export const dvelopAppPath = "/berichte";
 const templateRepo = join(tmpdir(), "neoreport-e2e-templates");
-// WHY: every API clears tmpdir()/neoreport-templates on start, so the d.velop instance needs its own
 const dvelopTmp = join(tmpdir(), "neoreport-e2e-dvelop");
 export const webhookSecret = "e2e-webhook-secret";
 export const pdfStorageDir = join(tmpdir(), "neoreport-e2e-pdfs");
 
 export default defineConfig({
+  globalSetup: "./setup.ts",
   testMatch: "*.e2e.ts",
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
@@ -39,8 +39,9 @@ export default defineConfig({
       env: {
         PORT: String(port),
         BETTER_AUTH_URL: baseURL,
-        GIT_WEBHOOK_SECRET: webhookSecret,
-        GIT_REPO_URL: `file://${templateRepo}`,
+        TEMPLATE_REPOSITORIES: JSON.stringify([
+          { id: "demo", name: "Demo", url: `file://${templateRepo}`, webhookSecret },
+        ]),
         DMS_ADAPTER: "paperless",
         PAPERLESS_URL: paperlessUrl,
         PDF_STORAGE_DIR: pdfStorageDir,
@@ -61,7 +62,7 @@ export default defineConfig({
         TMPDIR: dvelopTmp,
         PORT: String(port + 1),
         BETTER_AUTH_URL: fakeDvelopUrl,
-        GIT_REPO_URL: `file://${templateRepo}`,
+        TEMPLATE_REPOSITORIES: JSON.stringify([{ id: "demo", name: "Demo", url: `file://${templateRepo}` }]),
         DMS_ADAPTER: "dvelop",
         DVELOP_BASE_URL: fakeDvelopUrl,
         DVELOP_APP_PATH: dvelopAppPath,
