@@ -15,7 +15,7 @@ jobs:
   release-please:
     # WHY: without the release GitHub App there is no token; skip instead of failing every push
     if: github.ref == 'refs/heads/main' && vars.RELEASE_APP_CLIENT_ID != ''
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     outputs:
       release-created: ${{ steps.release.outputs.release_created }}
       tag-name: ${{ steps.release.outputs.tag_name }}
@@ -37,7 +37,7 @@ jobs:
   publish:
     needs: release-please
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.release-please.result != 'failure' }}
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     permissions:
       contents: read
       packages: write

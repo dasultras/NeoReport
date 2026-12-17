@@ -18,7 +18,7 @@ env:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     # WHY: apps/api/src/dvelop.test.ts migrates a throwaway database per run
     services:
       postgres:
@@ -61,7 +61,7 @@ jobs:
         run: bun run build
 
   docker:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -77,7 +77,9 @@ jobs:
           cache-to: type=gha,mode=max
 
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
+    env:
+      COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -98,6 +100,9 @@ jobs:
       - name: Playwright E2E tests
         id: e2e
         run: bun run test:e2e
+      - name: Remove E2E services
+        if: always()
+        run: docker compose -f compose.dev.yml down -v
       - name: Upload Playwright report
         if: failure() && steps.e2e.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
