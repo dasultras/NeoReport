@@ -34,6 +34,13 @@ export const groupMember = pgTable(
   (table) => [primaryKey({ columns: [table.groupId, table.userId] }), index("group_member_user_idx").on(table.userId)],
 );
 
+export const groupProof = pgTable("group_proof", {
+  identity: text("identity").primaryKey(),
+  issuer: text("issuer").notNull(),
+  groups: text("groups").array().notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
 export const groupMapping = pgTable(
   "group_mapping",
   {

@@ -3,12 +3,15 @@ import { parseEnv } from "@neoreport/shared/env";
 import { pruneAudit } from "./admin-audit";
 import { app, configuredSources, syncSource, boss, batchDms, pdfs } from "./app";
 import { startBatchWorker } from "./batch";
+import { pruneGroupProofs } from "./oidc-groups";
 import { database } from "./db";
 
 const env = parseEnv(process.env);
 boss.on("error", console.error);
 
 await migrateDatabase(database);
+await pruneGroupProofs(database);
+setInterval(() => pruneGroupProofs(database).catch(console.error), 60_000).unref();
 if (env.AUDIT_RETENTION_DAYS > 0) {
   await pruneAudit(database, env.AUDIT_RETENTION_DAYS);
   setInterval(() => pruneAudit(database, env.AUDIT_RETENTION_DAYS).catch(console.error), 60 * 60 * 1000).unref();

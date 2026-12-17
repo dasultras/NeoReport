@@ -11,6 +11,7 @@ import { writeAudit, type AuditAction } from "./admin-audit";
 import { type AppEnv, requireAdmin } from "./rbac";
 import { actions, rulePath } from "@neoreport/shared/access";
 import { accessFolders, gitEnv, loadTemplateRepo, templateRepos } from "./templates";
+import { externalMemberships } from "./oidc-groups";
 import { groupKey, validRule } from "./template-access";
 
 const groupPath = "/api/v1/admin/groups";
@@ -74,6 +75,7 @@ const listRoute = createRoute({
       content: {
         "application/json": {
           schema: z.object({
+            oidcIssuer: z.string(),
             repositories: z.array(
               z.object({
                 id: z.string(),
@@ -99,7 +101,12 @@ const listRoute = createRoute({
               }),
             ),
             groups: z.array(
-              groupSchema.extend({ id: z.uuid(), members: z.array(z.string()), mappings: z.array(mapping) }),
+              groupSchema.extend({
+                external: z.array(mapping.extend({ userId: z.string(), expiresAt: z.string() })),
+                id: z.uuid(),
+                members: z.array(z.string()),
+                mappings: z.array(mapping),
+              }),
             ),
             users: z.array(z.object({ id: z.string(), name: z.string(), email: z.string() })),
           }),
@@ -134,7 +141,7 @@ function sourceHash(source: { url: string; branch: string }) {
 export function adminGroupRoutes(db: AppDatabase) {
   return new OpenAPIHono<AppEnv>()
     .openapi(listRoute, async (c) => {
-      const [groups, users, members, mappings, reviews] = await Promise.all([
+      const [groups, users, members, mappings, reviews, external] = await Promise.all([
         db.select().from(localGroup).orderBy(localGroup.name),
         db
           .select({ id: user.id, name: user.name, email: user.email })
@@ -145,10 +152,12 @@ export function adminGroupRoutes(db: AppDatabase) {
         db.select().from(groupMember),
         db.select().from(groupMapping),
         db.select().from(accessReview),
+        externalMemberships(db),
       ]);
       c.header("Cache-Control", "private, no-store");
       return c.json(
         {
+          oidcIssuer: parseEnv(process.env).OIDC_ISSUER,
           repositories: [...templateRepos.values()].map((repo) => {
             const review = reviews.find((item) => item.repository === repo.source.id);
             return {
@@ -170,6 +179,14 @@ export function adminGroupRoutes(db: AppDatabase) {
           }),
           groups: groups.map((item) => ({
             ...item,
+            external: external
+              .filter((row) => row.groupId === item.id)
+              .map(({ issuer, externalGroup, userId, expiresAt }) => ({
+                issuer,
+                externalGroup,
+                userId,
+                expiresAt: expiresAt.toISOString(),
+              })),
             members: members.filter((row) => row.groupId === item.id).map((row) => row.userId),
             mappings: mappings
               .filter((row) => row.groupId === item.id)

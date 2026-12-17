@@ -1025,6 +1025,10 @@ test("issues a once-visible scoped API key and revokes its real access", async (
 });
 
 test("creates a local group and manages its members independently from the repository", async ({ page, context }) => {
+  await page.goto(adminBase);
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
+  await context.clearCookies();
   await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
   await page.goto(adminBase + "/verwaltung/gruppen");
   await page.getByRole("button", { name: "Gruppen", exact: true }).click();
@@ -1033,7 +1037,11 @@ test("creates a local group and manages its members independently from the repos
   await page.getByLabel("Gruppenschlüssel").fill("personal");
   await page.getByRole("button", { name: "Anlegen" }).click();
   await expect(page.getByRole("heading", { name: "Personalabteilung" })).toBeVisible();
-  const first = page.getByRole("checkbox").first();
+  await page.getByLabel("Externe Gruppe", { exact: true }).fill("HR-DE");
+  await page.getByRole("button", { name: "Zuordnen", exact: true }).click();
+  const first = page.getByRole("checkbox", { name: /Alice Example/ });
+  await expect(first).not.toBeChecked();
+  await expect(page.getByText("OIDC · HR-DE", { exact: true })).toBeVisible();
   await first.click();
   await expect(first).toBeChecked();
   await page.reload();
@@ -1043,6 +1051,9 @@ test("creates a local group and manages its members independently from the repos
   await capturePrMedia(page, "lokale-gruppen");
   await first.click();
   await expect(first).not.toBeChecked();
+  await expect(page.getByText("OIDC · HR-DE", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Zuordnung HR-DE entfernen" }).click();
+  await expect(page.getByText("OIDC · HR-DE", { exact: true })).toHaveCount(0);
 });
 
 test("keeps provisioned sources locked while creating and editing another repository", async ({ page, context }) => {

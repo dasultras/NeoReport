@@ -2,6 +2,7 @@ import { actions, resolveAccess, type AccessRules, type Action, type Grants } fr
 import type { AppDatabase } from "@neoreport/shared/db";
 import { groupMember, localGroup, member } from "@neoreport/shared/db/schema";
 import { eq } from "drizzle-orm";
+import { externalMemberships } from "./oidc-groups";
 import type { TemplateRepo } from "./templates";
 import { lstat } from "node:fs/promises";
 import { join, posix } from "node:path";
@@ -55,13 +56,16 @@ export function validateGroups(rules: AccessRules, groups: ReadonlySet<string>):
 }
 
 export async function activeGroups(database: Pick<AppDatabase, "select">, userId: string): Promise<Set<string>> {
-  const memberships = await database
-    .select({ key: localGroup.key })
-    .from(groupMember)
-    .innerJoin(localGroup, eq(groupMember.groupId, localGroup.id))
-    .innerJoin(member, eq(groupMember.userId, member.userId))
-    .where(eq(groupMember.userId, userId));
-  return new Set(memberships.map((row) => row.key));
+  const [memberships, external] = await Promise.all([
+    database
+      .select({ key: localGroup.key })
+      .from(groupMember)
+      .innerJoin(localGroup, eq(groupMember.groupId, localGroup.id))
+      .innerJoin(member, eq(groupMember.userId, member.userId))
+      .where(eq(groupMember.userId, userId)),
+    externalMemberships(database, userId),
+  ]);
+  return new Set([...memberships, ...external].map((row) => row.key));
 }
 
 export function permitted(repo: TemplateRepo, folder: string, groups: ReadonlySet<string>, action: Action): boolean {

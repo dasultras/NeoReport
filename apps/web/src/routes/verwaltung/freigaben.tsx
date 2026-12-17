@@ -18,6 +18,7 @@ import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import {
   accessRows,
+  membershipSources,
   impact,
   labels,
   setGrant,
@@ -34,7 +35,7 @@ const actionNames = (list: readonly Action[]) => list.map((a) => labels[a]).join
 const matches = (name: string, query: string) => name.toLowerCase().includes(query.trim().toLowerCase());
 
 function PersonRights({ directory, id, rows }: { directory: Directory; id: string; rows: Row[] }) {
-  const groups = directory.groups.filter((g) => g.members.includes(id));
+  const groups = directory.groups.filter((g) => membershipSources(g, id).length > 0);
   const keys = groups.map((g) => g.key);
   const items = rows.filter((row) => row.template && userActions(row.before.grants, keys).length);
   return (
@@ -51,7 +52,7 @@ function PersonRights({ directory, id, rows }: { directory: Directory; id: strin
             (g) =>
               row.before.grants[g.key] && (
                 <p key={g.id}>
-                  {g.name} · Manuell · {actionNames(row.before.grants[g.key]!)}
+                  {g.name} · {membershipSources(g, id).join(", ")} · {actionNames(row.before.grants[g.key]!)}
                 </p>
               ),
           )}
@@ -503,11 +504,19 @@ export function AccessView({ directory }: { directory: Directory }) {
                     />
                     {!group && <p className="text-sm text-muted-foreground">Gruppe auswählen</p>}
                     {users
-                      .filter((u) => group?.members.includes(u.id) && matches(u.name + " " + u.email, personQuery))
+                      .filter(
+                        (u) =>
+                          group &&
+                          membershipSources(group, u.id).length > 0 &&
+                          matches(u.name + " " + u.email, personQuery),
+                      )
                       .map((u) => (
                         <details key={u.id} className="border-b py-2 text-sm">
                           <summary className="cursor-pointer">
-                            {u.name} <span className="text-muted-foreground">Manuell</span>
+                            {u.name}{" "}
+                            <span className="text-muted-foreground">
+                              {group && membershipSources(group, u.id).join(", ")}
+                            </span>
                           </summary>
                           <PersonRights directory={directory} id={u.id} rows={rows} />
                         </details>

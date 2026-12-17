@@ -7,12 +7,14 @@ import { mcpRevocation, oauthConsent } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { decode } from "hono/jwt";
 import { APIError } from "better-auth/api";
 import { genericOAuth, jwt, organization } from "better-auth/plugins";
 import { adminAc, memberAc } from "better-auth/plugins/organization/access";
 import { and, arrayContains, eq, notExists } from "drizzle-orm";
 import { writeAudit } from "./admin-audit";
 import { database } from "./db";
+import { confirmGroups, oidcIdentity } from "./oidc-groups";
 import { provisionMembership } from "./rbac";
 
 const env = parseEnv(process.env);
@@ -146,6 +148,19 @@ export const auth = betterAuth({
         {
           providerId: "oidc",
           discoveryUrl: env.OIDC_DISCOVERY_URL,
+          requireIdTokenVerification: true,
+          accountSubject: async ({ profile, tokens }) => {
+            if (!tokens.idToken) throw new Error("Missing OIDC ID token");
+            // INVARIANT: Better Auth verifies the ID token against discovery before accountSubject runs.
+            const { payload } = decode(tokens.idToken);
+            const { sub, exp, iss } = z
+              .object({ iss: z.literal(env.OIDC_ISSUER), sub: z.string().min(1), exp: z.number().int().positive() })
+              .parse(payload);
+            if (profile.sub !== sub) throw new Error("Inconsistent OIDC subject");
+            const expiry = new Date(Math.min(exp * 1000, tokens.accessTokenExpiresAt?.getTime() ?? Infinity));
+            await confirmGroups(database, iss, sub, profile.groups ?? payload.groups, expiry);
+            return oidcIdentity(iss, sub);
+          },
           clientId: env.OIDC_CLIENT_ID,
           clientSecret: env.OIDC_CLIENT_SECRET,
           scopes: ["openid", "profile", "email"],

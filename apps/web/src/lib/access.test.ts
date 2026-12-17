@@ -13,9 +13,10 @@ const repo: Directory["repositories"][number] = {
   ],
 };
 const directory: Directory = {
+  oidcIssuer: "https://login.example.test",
   repositories: [repo],
   users: [{ id: "jan", name: "Jan", email: "jan@example.test" }],
-  groups: ["hr", "lead"].map((key) => ({ id: key, name: key, key, members: ["jan"], mappings: [] })),
+  groups: ["hr", "lead"].map((key) => ({ id: key, name: key, key, members: ["jan"], external: [], mappings: [] })),
 };
 test("previews a subtree without double counting a person in two groups", () => {
   const changes: Changes = new Map([["templates", { hr: ["edit", "publish"] }]]);
@@ -31,4 +32,18 @@ test("preserves other groups when overriding a rule and restores inheritance on 
   expect(inherited.path).toBe("access.json");
   expect(setGrant(inherited.grants, "lead", "edit", false)).toEqual({ hr: ["use"] });
   expect(inherited.grants).toEqual({ hr: ["use"], lead: ["edit"] });
+});
+
+test("counts an external member once even if two mappings or a manual source grant use", () => {
+  const external = ["HR", "HR-DE"].map((externalGroup) => ({
+    userId: "jan",
+    issuer: "https://login.example.test",
+    externalGroup,
+    expiresAt: "2099-01-01T00:00:00Z",
+  }));
+  const rows = accessRows(repo, new Map([["templates", { lead: ["edit"] }]]));
+  for (const members of [[], ["jan"]]) {
+    const groups = directory.groups.map((group) => (group.key === "hr" ? { ...group, members, external } : group));
+    expect(impact(rows, { ...directory, groups })).toMatchObject([{ user: { id: "jan" }, lost: ["use"] }]);
+  }
 });

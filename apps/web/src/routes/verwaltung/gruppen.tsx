@@ -8,6 +8,7 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
+import { formatDateTime } from "@/lib/format";
 import { useDocumentTitle } from "@/lib/document-title";
 
 import { AccessView, UsersView } from "./freigaben";
@@ -139,7 +140,9 @@ export function VerwaltungGruppenPage() {
                       }}
                     >
                       <span className="truncate">{group.name}</span>
-                      <span className="text-muted-foreground">{group.members.length}</span>
+                      <span className="text-muted-foreground">
+                        {new Set([...group.members, ...group.external.map((e) => e.userId)]).size}
+                      </span>
                     </Button>
                   ))}
                 </nav>
@@ -160,6 +163,48 @@ export function VerwaltungGruppenPage() {
                       Umbenennen
                     </Button>
                   </form>
+                  <div>
+                    <h3 className="font-semibold">Externe Gruppen</h3>
+                    <p className="text-sm break-all text-muted-foreground">{directory.oidcIssuer}</p>
+                  </div>
+                  <form
+                    className="flex gap-2"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const fields = new FormData(event.currentTarget);
+                      void save({ addMapping: String(fields.get("external")) });
+                    }}
+                  >
+                    <Input
+                      name="external"
+                      aria-label="Externe Gruppe"
+                      placeholder="Gruppenname aus OIDC"
+                      required
+                      maxLength={120}
+                    />
+                    <Button disabled={busy || adding} type="submit" variant="outline">
+                      Zuordnen
+                    </Button>
+                  </form>
+                  {current.mappings.map((mapping) => (
+                    <div key={JSON.stringify(mapping)} className="flex items-center justify-between gap-2 text-sm">
+                      <div className="min-w-0 wrap-anywhere">
+                        {mapping.externalGroup}
+                        {mapping.issuer !== directory.oidcIssuer && (
+                          <p className="text-muted-foreground">Inaktiv · {mapping.issuer}</p>
+                        )}
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy || adding}
+                        aria-label={"Zuordnung " + mapping.externalGroup + " entfernen"}
+                        onClick={() => void save({ removeMapping: mapping })}
+                      >
+                        Entfernen
+                      </Button>
+                    </div>
+                  ))}
                   <h3 className="font-semibold">Manuelle Mitglieder</h3>
                   <Input
                     type="search"
@@ -184,6 +229,14 @@ export function VerwaltungGruppenPage() {
                           />
                           <span className="min-w-0 wrap-anywhere">
                             {user.name}
+                            {current.external
+                              .filter((e) => e.userId === user.id)
+                              .map((e) => (
+                                <span key={e.externalGroup} className="block text-muted-foreground">
+                                  <span>OIDC · {e.externalGroup}</span> · gültig bis{" "}
+                                  <time dateTime={e.expiresAt}>{formatDateTime(e.expiresAt)}</time>
+                                </span>
+                              ))}
                             <span className="block text-muted-foreground">{user.email}</span>
                           </span>
                         </label>

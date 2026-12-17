@@ -6,8 +6,10 @@ import { loadTemplateRepo, templateRepos } from "./templates";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
-import { auditEvent, user } from "@neoreport/shared/db/schema";
+import { account, auditEvent, groupProof, user } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
+import { activeGroups } from "./template-access";
+import { oidcIdentity, confirmGroups, pruneGroupProofs } from "./oidc-groups";
 import { adminGroupRoutes } from "./admin-groups";
 import { provisionMembership, type AppEnv } from "./rbac";
 
@@ -146,3 +148,47 @@ test("requires a different admin, the reviewed commit and an unchanged repositor
     await rm(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+test("binds OIDC membership to issuer and subject and preserves independent manual access", async () => {
+  const issuer = parseEnv(process.env).OIDC_ISSUER;
+  const identity = oidcIdentity(issuer, "sub-jan");
+  expect(identity).not.toBe(oidcIdentity("https://other.example.test", "sub-jan"));
+  const identityRow = { providerId: "oidc", id: "provider-jan", accountId: identity, userId: jan.id };
+  await db.insert(account).values(identityRow);
+  const created = await change({ key: "contracts", name: "Verträge" });
+  const { id } = (await created.json()) as { id: string };
+  const update = (body: object) => change(body, "/" + id);
+  const allowed = async () => (await activeGroups(db, jan.id)).has("contracts");
+  await update({ addMapping: "HR-DE" });
+  expect(await allowed()).toBe(false);
+  const future = new Date(Date.now() + 60_000);
+  await confirmGroups(db, issuer, "sub-else", ["HR-DE"], future);
+  await confirmGroups(db, "https://other.example.test", "sub-jan", ["HR-DE"], future);
+  expect(await allowed()).toBe(false);
+  await confirmGroups(db, issuer, "sub-jan", ["HR-DE"], future);
+  expect(await allowed()).toBe(true);
+  await update({ addUser: jan.id });
+  expect(await directory()).toMatchObject({
+    groups: expect.arrayContaining([
+      expect.objectContaining({
+        key: "contracts",
+        members: [jan.id],
+        external: [expect.objectContaining({ userId: jan.id, externalGroup: "HR-DE", issuer })],
+      }),
+    ]),
+  });
+  await confirmGroups(db, issuer, "sub-jan", [], future);
+  expect(await allowed()).toBe(true);
+  await update({ removeUser: jan.id });
+  expect(await allowed()).toBe(false);
+  await confirmGroups(db, issuer, "sub-jan", ["HR-DE"], future);
+  await confirmGroups(db, issuer, "sub-jan", undefined, undefined);
+  expect(await allowed()).toBe(true);
+  await db.update(groupProof).set({ expiresAt: new Date(0) });
+  expect(await allowed()).toBe(false);
+  await pruneGroupProofs(db);
+  expect(await db.select().from(groupProof)).toHaveLength(0);
+  await confirmGroups(db, issuer, "sub-jan", ["HR-DE"], future);
+  await update({ removeMapping: { issuer, externalGroup: "HR-DE" } });
+  expect(await allowed()).toBe(false);
+});

@@ -10,6 +10,14 @@ export const labels = { use: "Nutzen", edit: "Bearbeiten", publish: "Veröffentl
   string
 >;
 
+export function membershipSources(group: Directory["groups"][number], userId: string) {
+  const sources = group.members.includes(userId) ? ["Manuell"] : [];
+  for (const mapping of group.external) {
+    if (mapping.userId === userId) sources.push("OIDC · " + mapping.externalGroup);
+  }
+  return sources;
+}
+
 export function accessRows(repo: Repository, changes: Changes) {
   const active: AccessRules = new Map();
   for (const folder of repo.folders) if (folder.grants) active.set(rulePath(folder.path), folder.grants);
@@ -54,7 +62,7 @@ export function userActions(grants: Grants, keys: string[]) {
 export function impact(rows: Row[], { groups, users }: Directory) {
   const memberships = users.map((user) => ({
     user,
-    keys: groups.filter((g) => g.members.includes(user.id)).map((g) => g.key),
+    keys: groups.filter((g) => membershipSources(g, user.id).length > 0).map((g) => g.key),
   }));
   return rows.flatMap((row) => {
     if (!row.template || row.before.grants === row.after.grants) return [];
