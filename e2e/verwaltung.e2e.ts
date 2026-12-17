@@ -1078,15 +1078,18 @@ test("shares one draft across the three access views and separates submission fr
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await expect(page.getByLabel("Repository filtern")).toHaveValue("");
   await page.getByLabel("Pfad suchen").fill("templates/rechnung");
-  await button("E2E für templates/rechnung").click();
+  await button("E2E für demo/templates/rechnung").click();
   await page.getByRole("menuitemcheckbox", { name: "Veröffentlichen" }).click();
   await page.keyboard.press("Escape");
   await button("Gruppenmatrix").click();
   await expect(
-    page.getByRole("checkbox", { name: "Veröffentlichen für templates/rechnung", exact: true }),
+    page.getByRole("checkbox", { name: "Veröffentlichen für demo/templates/rechnung", exact: true }),
   ).toBeChecked();
   await expect(page.getByLabel("Pfad suchen")).toHaveValue("templates/rechnung");
+  await expect(page.getByText("demo/templates/rechnung", { exact: true })).toBeVisible();
+  await page.getByLabel("Repository filtern").selectOption("demo");
   await button("Details").click();
+  await expect(page.getByLabel("Repository filtern")).toHaveValue("demo");
   await button("E2E").click();
   await expect(page.getByText("Manuell", { exact: true }).first()).toBeVisible();
   await button("Alle anzeigen").click();

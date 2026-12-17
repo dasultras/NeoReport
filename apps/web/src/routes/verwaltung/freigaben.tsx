@@ -332,7 +332,7 @@ export function AccessView({ directory }: { directory: Directory }) {
                     </div>
                   )}
                   {visible.map((row) => {
-                    const name = row.path || row.repo.name;
+                    const name = row.path ? row.key : row.repo.id;
                     const assigned = groups.filter((g) => row.after.grants[g.key]);
                     const inherited = !row.own && row.after.path !== null;
                     return (
@@ -367,7 +367,9 @@ export function AccessView({ directory }: { directory: Directory }) {
                             <FolderRoot className="size-4 shrink-0" />
                           )}
                           <span className="min-w-0 truncate">
-                            <span className="font-semibold">{row.title}</span>
+                            <span className="font-semibold">
+                              {!row.path ? row.repo.name + " · " + row.repo.id : query || filter ? name : row.title}
+                            </span>
                             <span className="block truncate text-xs text-muted-foreground">
                               {row.changed ? "Geändert · " : ""}
                               {row.own ? "Eigene Regel" : row.after.path ? "Von " + row.after.path : "Ohne Freigabe"}
