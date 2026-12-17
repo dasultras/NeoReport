@@ -73,7 +73,11 @@ describe("project branches", () => {
     );
 
     expect(pushed).toBe(true);
-    expect((await $`git --git-dir ${remote} log -1 --format=%H%n%an%n%ae%n%s ${branch}`.text()).split("\n")).toEqual([
+    const ref = (
+      await $`git --git-dir ${remote} for-each-ref --format='%(refname)' 'refs/heads/mcp/*/kunde-a'`.text()
+    ).trim();
+    expect(ref).toMatch(/^refs\/heads\/mcp\/[^/]+\/kunde-a$/);
+    expect((await $`git --git-dir ${remote} log -1 --format=%H%n%an%n%ae%n%s ${ref}`.text()).split("\n")).toEqual([
       commitSha,
       author.name,
       author.email,
@@ -99,7 +103,7 @@ describe("project branches", () => {
     await writeProjectFile(repo, aliceId, branch, "templates/rechnung/notiz.md", "Hallo 2\n");
     const followUp = await commitProjectBranch(repo, groups, aliceId, branch, "Notiz aktualisiert", author, true);
     expect(followUp.pushed).toBe(true);
-    expect((await $`git --git-dir ${remote} rev-parse ${branch}`.text()).trim()).toBe(followUp.commitSha);
+    expect((await $`git --git-dir ${remote} rev-parse ${ref}`.text()).trim()).toBe(followUp.commitSha);
   }, 60_000);
 
   test("leaves no partial clone behind when creating a branch fails", async () => {
@@ -120,6 +124,26 @@ describe("project branches", () => {
     await writeProjectFile(repo, aliceId, branch, "templates/rechnung/alice.md", "Alice\n");
 
     expect(await diffProjectBranch(repo, groups, bobId, branch)).toEqual({ status: "", diff: "" });
+  }, 60_000);
+
+  test("resumes each user's own pushed commit for the same branch name", async () => {
+    const branch = "mcp/hr/contract";
+    const path = "templates/rechnung/notiz.md";
+    async function push(id: string) {
+      expect(await createProjectBranch(repo, id, branch)).toEqual({ branch, baseCommitSha: mainSha, resumed: false });
+      await writeProjectFile(repo, id, branch, path, id);
+      const { commitSha } = await commitProjectBranch(repo, groups, id, branch, "Note", author, true);
+      await rm(await projectBranchDir(repo, id, branch), { recursive: true, force: true });
+      return commitSha;
+    }
+    const aliceSha = await push(aliceId);
+    const bobSha = await push(bobId);
+    expect(await createProjectBranch(repo, aliceId, branch)).toEqual({
+      branch,
+      baseCommitSha: aliceSha,
+      resumed: true,
+    });
+    expect(await createProjectBranch(repo, bobId, branch)).toEqual({ branch, baseCommitSha: bobSha, resumed: true });
   }, 60_000);
 
   test.each([

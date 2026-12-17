@@ -284,7 +284,7 @@ export function mcpHandler(audit?: typeof recordAudit) {
       "create_project_branch",
       {
         title: "Create or resume project branch",
-        description: `Create or resume the signed-in user's isolated working copy of a project branch. A new name branches from the published branch; a branch that exists on the remote is cloned from there (resumed: true). An existing local working copy is returned unchanged, uncommitted files included (resumed: true). Returns JSON { branch, baseCommitSha, resumed }; baseCommitSha is the commit diff_project_branch compares against.`,
+        description: `Create or resume the signed-in user's isolated working copy of a project branch. A new name branches from the published branch; the user's own pushed branch is cloned from the remote (resumed: true). An existing local working copy is returned unchanged, uncommitted files included (resumed: true). Returns JSON { branch, baseCommitSha, resumed }; baseCommitSha is the commit diff_project_branch compares against.`,
         inputSchema: z.object({
           templateRepoId,
           branch: z.string().describe("Branch name mcp/<name>, e.g. mcp/kunde-a"),

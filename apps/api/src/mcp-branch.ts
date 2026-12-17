@@ -30,6 +30,11 @@ function branchPath(repo: TemplateRepo, userId: string, branch: string): string 
   return join(branchesDir(repo), encodeURIComponent(userId), encodeURIComponent(branch));
 }
 
+function remoteBranch(userId: string, branch: string): string {
+  const owner = new Bun.CryptoHasher("sha256").update(userId).digest("hex");
+  return `mcp/${owner}/${branch.slice("mcp/".length)}`;
+}
+
 export async function projectBranchDir(repo: TemplateRepo, userId: string, branch: string): Promise<string> {
   const dir = branchPath(repo, userId, branch);
   if (!(await stat(dir).catch(() => undefined))) {
@@ -80,11 +85,14 @@ export async function createProjectBranch(
   await mkdir(dirname(dir), { recursive: true });
   const gitOptions = await gitEnv(repo.source, branchesDir(repo));
   const pushRemote = repo.source.pushUrl ?? repo.source.url;
-  const remoteExists =
-    (await $`git ls-remote --exit-code --heads ${pushRemote} ${branch}`.env(gitOptions).quiet().nothrow()).exitCode ===
-    0;
+  const personal = remoteBranch(userId, branch);
+  const refs = await $`git ls-remote --exit-code --heads ${pushRemote} refs/heads/${personal}`
+    .env(gitOptions)
+    .quiet()
+    .nothrow();
+  const remoteExists = refs.exitCode === 0;
   const cloneRemote = remoteExists ? pushRemote : repo.source.url;
-  const cloneBranch = remoteExists ? branch : repo.source.branch;
+  const cloneBranch = remoteExists ? personal : repo.source.branch;
   // INVARIANT: "~" never occurs in branch names, and only a fully prepared clone is renamed to dir, so resume never sees a half-set-up branch
   const staging = await mkdtemp(join(dirname(dir), "~"));
   try {
@@ -106,7 +114,7 @@ export async function createProjectBranch(
     // WHY: Typst can read /.git/config under --root, so drop the remote URL with any embedded token
     await git(staging, ["remote", "remove", "origin"]);
     await git(staging, ["update-ref", "refs/neoreport/base", "HEAD"]);
-    if (!remoteExists) await git(staging, ["switch", "--quiet", "--create", branch]);
+    await git(staging, ["branch", "--move", branch]);
     await rename(staging, dir);
   } catch (error) {
     await rm(staging, { recursive: true, force: true });
@@ -259,7 +267,7 @@ export async function commitProjectBranch(
     // INVARIANT: an explicit refspec without "+" pushes only this branch and never forces
     await git(
       dir,
-      ["push", "--quiet", remote, `refs/heads/${branch}:refs/heads/${branch}`],
+      ["push", "--quiet", remote, `refs/heads/${branch}:refs/heads/${remoteBranch(userId, branch)}`],
       await gitEnv(repo.source, branchesDir(repo)),
       remote,
     );
