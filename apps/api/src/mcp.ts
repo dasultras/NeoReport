@@ -5,7 +5,7 @@ import { requireMcpAuth } from "@better-auth/mcp";
 import { z } from "@hono/zod-openapi";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { DPOP_SIGNING_ALGORITHMS, parseAccessTokenAuthorization } from "better-auth/oauth2";
-import { auth, hasMcpConsent, mcpConsentClaim, mcpResource } from "./auth";
+import { auth, hasMcpConsent, mcpConsentClaim, mcpEditScope, mcpResource } from "./auth";
 import { recordAudit } from "./audit-request";
 import { membership } from "./rbac";
 import {
@@ -461,6 +461,6 @@ export function mcpRoute() {
         },
       });
     },
-    { resource: mcpResource },
+    { resource: mcpResource, requiredScopes: [mcpEditScope] },
   );
 }

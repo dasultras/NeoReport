@@ -57,7 +57,7 @@ test("an agent signs in via single sign-on, gets consent and calls a tool", asyn
     response_type: "code",
     client_id: clientId,
     redirect_uri: redirectUri,
-    scope: "openid",
+    scope: "openid templates:edit",
     state: "state-1",
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",

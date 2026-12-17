@@ -39,7 +39,7 @@ Die Rolle `admin` gibt Zugriff auf `/verwaltung` und die Admin-Endpunkte. d.velo
 - **Vorlagen** zeigen den geladenen Git-Stand. Ein manueller Sync nutzt denselben Git-Klon wie der Push-Webhook. Im d.velop-Betrieb kann die Administration die Zuordnungen eines Repositorys prüfen.
 - **Aufträge** zeigen den Fortschritt aller Serienbrief-Batches. Der Abbruch stoppt wartende Vorgänge. Bereits übernommene Vorgänge können abschließen. Die Empfängerdateien bleiben über die bestehenden Eigentümer-Endpunkte geschützt.
 - **Protokoll** speichert Zeitpunkt, Akteur-ID, Aktion, Kanal, Ergebnis und technische Objekt-ID in PostgreSQL. Die Administration kann filtern und als CSV exportieren. `AUDIT_RETENTION_DAYS=0` bewahrt Einträge dauerhaft auf. Ein positiver Wert aktiviert die Löschung älterer Einträge beim Start und stündlich im Betrieb.
-- **Zugänge** verwalten API-Schlüssel und MCP-Freigaben. Fachverfahren senden den Schlüssel im Header `X-API-Key`. Er kann eigene PDF-Renders und je nach Scope eigene Download-Batches erstellen und abrufen. Better Auth speichert den Hash. Die Oberfläche zeigt den Schlüssel einmal bei der Erstellung an. MCP-Freigaben lassen sich je Konto und Client widerrufen.
+- **Zugänge** verwalten API-Schlüssel und MCP-Freigaben. Fachverfahren senden den Schlüssel im Header `X-API-Key`. Er kann eigene PDF-Renders und je nach Scope eigene Download-Batches erstellen und abrufen. Better Auth speichert den Hash. Die Oberfläche zeigt den Schlüssel einmal bei der Erstellung an. MCP-Clients benötigen den OAuth-Scope `templates:edit` im Token und in der Einwilligung. Sie können nur in den für den Benutzer mit `edit` freigegebenen Pfaden arbeiten. MCP-Freigaben lassen sich je Konto und Client widerrufen.
 
 ## 2. Vorlagenpflege & Nutzung
 

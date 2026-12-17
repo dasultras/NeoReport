@@ -56,7 +56,7 @@ test("revoking a legacy MCP grant leaves the same client's other grant active af
   await database.insert(oauthClient).values({ id: "client", clientId, name: "Test Agent", redirectUris: [] });
   const consent = {
     clientId,
-    scopes: ["openid"],
+    scopes: ["openid", "templates:edit"],
     resources: [`${origin}/api/mcp`],
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -75,13 +75,13 @@ test("revoking a legacy MCP grant leaves the same client's other grant active af
     userName: "Alice",
     clientId,
     clientName: "Test Agent",
-    scopes: ["openid"],
+    scopes: ["openid", "templates:edit"],
     createdAt: consent.createdAt.toISOString(),
   });
 
-  async function legacyToken(userId: string) {
+  async function legacyToken(userId: string, scope = "openid templates:edit") {
     const { token } = await auth.api.signJWT({
-      body: { payload: { sub: userId, azp: clientId, aud: `${origin}/api/mcp`, iss: `${origin}/api/auth` } },
+      body: { payload: { scope, sub: userId, azp: clientId, aud: `${origin}/api/mcp`, iss: `${origin}/api/auth` } },
     });
     return token;
   }
@@ -98,9 +98,19 @@ test("revoking a legacy MCP grant leaves the same client's other grant active af
     });
   }
 
+  const insufficient = await mcp(await legacyToken(alice.id, "openid"));
+  expect(insufficient.status).toBe(403);
+  expect(insufficient.headers.get("WWW-Authenticate")).toContain('error="insufficient_scope"');
+  expect(insufficient.headers.get("WWW-Authenticate")).toContain("templates:edit");
   const aliceToken = await legacyToken(alice.id);
   const bobToken = await legacyToken(bob.id);
   expect((await mcp(aliceToken)).status).toBe(200);
+  await database
+    .update(oauthConsent)
+    .set({ scopes: ["openid"] })
+    .where(eq(oauthConsent.id, "alice-grant"));
+  expect((await mcp(aliceToken)).status).toBe(401);
+  await database.update(oauthConsent).set({ scopes: consent.scopes }).where(eq(oauthConsent.id, "alice-grant"));
   const revoked = await app.request(`${grants}/alice-grant`, { method: "DELETE", headers: { Cookie: cookie } });
   expect(revoked.status).toBe(204);
   expect(await database.select().from(auditEvent).where(eq(auditEvent.action, "mcp.revoke"))).toMatchObject([

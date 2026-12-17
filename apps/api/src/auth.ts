@@ -22,6 +22,7 @@ const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : "";
 const baseURL = appPath ? new URL(`${appPath}/api/auth`, env.BETTER_AUTH_URL).href : env.BETTER_AUTH_URL;
 
 export const mcpResource = new URL(`${appPath}/api/mcp`, env.BETTER_AUTH_URL).href;
+export const mcpEditScope = "templates:edit";
 export const mcpConsentClaim = "neoreport_consent_id";
 export const machineKeyScope = z.enum(["render", "batch"]);
 export const machineKeyNameMaxLength = 100;
@@ -63,6 +64,7 @@ export async function hasMcpConsent(userId: string, clientId: string, consentId:
       and(
         eq(oauthConsent.userId, userId),
         eq(oauthConsent.clientId, clientId),
+        arrayContains(oauthConsent.scopes, [mcpEditScope]),
         consentId === undefined
           ? notExists(
               database
@@ -172,6 +174,7 @@ export const auth = betterAuth({
       loginPage: `${appPath}/anmelden`,
       consentPage: `${appPath}/zugriff`,
       resource: mcpResource,
+      scopes: ["openid", "profile", "email", "offline_access", mcpEditScope],
       extensions: [
         {
           claims: {
