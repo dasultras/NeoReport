@@ -1,3 +1,8 @@
+import { $ } from "bun";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadTemplateRepo, templateRepos } from "./templates";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
@@ -31,7 +36,7 @@ beforeAll(async () => {
   await provisionMembership(db, jan.id);
   const org = await db.query.organization.findFirst();
   app.use(async (c, next) => {
-    c.set("user", jan);
+    c.set("user", c.req.header("X-Reviewer") ? { ...jan, id: "mira", name: "Mira" } : jan);
     c.set("membership", { role: c.req.header("X-Test-Role") === "member" ? "member" : "admin", organization: org! });
     await next();
   });
@@ -91,3 +96,53 @@ test("keeps a stable group key, independent manual members and external mappings
   ]);
   expect(audit.every((row) => row.actorId === jan.id)).toBe(true);
 });
+
+test("requires a different admin, the reviewed commit and an unchanged repository for access changes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "nr-review-"));
+  const source = { id: "hr", name: "Personal", url: join(dir, "origin.git"), branch: "main" };
+  const request = (body: object, reviewer = false) =>
+    app.request("/api/v1/admin/access/" + source.id, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(reviewer ? { "X-Reviewer": "mira" } : {}) },
+      body: JSON.stringify(body),
+    });
+  try {
+    await db.insert(user).values({ ...jan, id: "mira", email: "mira@example.test" });
+    await provisionMembership(db, "mira");
+    const seed = join(dir, "seed");
+    await $`git init --quiet -b main ${seed}`;
+    await Bun.write(join(seed, "templates/hr/main.typ"), "Contract");
+    await Bun.write(join(seed, "templates/hr/schema.json"), '{"x-template-id":"contract"}');
+    await $`git -C ${seed} add .`;
+    await $`git -C ${seed} -c user.name=Test -c user.email=test@example.test commit --quiet -m initial`;
+    await $`git clone --quiet --bare ${seed} ${source.url}`;
+    const repo = await loadTemplateRepo(source, dir);
+    const group = await change({ name: "Leitung", key: "lead" });
+    expect(group.status).toBe(201);
+    const propose = (folder: string, grants: object) =>
+      request({ base: repo.commitSha, changes: [{ path: folder, grants }] });
+    expect((await propose("../outside", {})).status).toBe(400);
+    expect((await propose("templates/hr", { unknown: ["use"] })).status).toBe(400);
+    expect((await propose("templates/hr", { lead: ["root"] })).status).toBe(400);
+    const proposal = await propose("templates/hr", { lead: ["use"] });
+    expect(proposal.status).toBe(200);
+    const { sha } = (await proposal.json()) as { sha: string };
+    expect(templateRepos.get("hr")!.access.size).toBe(0);
+    expect((await request({ publish: sha })).status).toBe(403);
+    expect((await request({ publish: "0".repeat(40) }, true)).status).toBe(409);
+    expect((await request({ publish: sha }, true)).status).toBe(200);
+    expect(templateRepos.get("hr")!.access.get("templates/hr/access.json")).toEqual({ lead: ["use"] });
+    expect((await propose("", {})).status).toBe(409);
+    const next = await request({ base: sha, changes: [{ path: "templates/hr", grants: null }] });
+    const second = (await next.json()) as { sha: string };
+    await $`git -C ${seed} pull --quiet ${source.url} main`;
+    await $`git -C ${seed} -c user.name=Test -c user.email=test@example.test commit --quiet --allow-empty -m changed`;
+    await $`git -C ${seed} push --quiet ${source.url} main`;
+    expect((await request({ publish: second.sha }, true)).status).toBe(409);
+    expect((await request({ discard: second.sha }, true)).status).toBe(200);
+    expect(await $`git ls-remote --heads ${source.url} 'refs/heads/neoreport/reviews/*'`.text()).toBe("");
+  } finally {
+    templateRepos.delete("hr");
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);

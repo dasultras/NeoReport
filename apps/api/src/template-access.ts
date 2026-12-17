@@ -1,3 +1,4 @@
+import { actions, resolveAccess, type AccessRules, type Action, type Grants } from "@neoreport/shared/access";
 import type { AppDatabase } from "@neoreport/shared/db";
 import { groupMember, localGroup, member } from "@neoreport/shared/db/schema";
 import { eq } from "drizzle-orm";
@@ -6,11 +7,6 @@ import { lstat } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { RJSFSchema } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
-
-const actions = ["use", "edit", "publish"] as const;
-type Action = (typeof actions)[number];
-type Grants = Record<string, Action[]>;
-export type AccessRules = Map<string, Grants>;
 
 export const groupKey = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const schema: RJSFSchema = {
@@ -34,7 +30,7 @@ const schema: RJSFSchema = {
 const validator = customizeValidator();
 export const accessFile = /(^|\/)access\.json$/i;
 
-function validRule(value: unknown): value is { grants: Grants } {
+export function validRule(value: unknown): value is { grants: Grants } {
   return validator.validateFormData(value, schema).errors.length === 0;
 }
 
@@ -55,20 +51,6 @@ export function validateGroups(rules: AccessRules, groups: ReadonlySet<string>):
     for (const key of Object.keys(grants)) {
       if (!groups.has(key)) throw new Error(`Unknown group ${key} in ${path}`);
     }
-  }
-}
-
-export function resolveAccess(rules: AccessRules, folder: string, groups: ReadonlySet<string>) {
-  if (folder && folder.split("/").some((part) => !part || part === "." || part === ".."))
-    return { path: null, grants: {} };
-  for (let dir = folder; ; dir = posix.dirname(dir)) {
-    const path = posix.join(dir, "access.json");
-    const rule = rules.get(path);
-    if (rule) {
-      const grants = Object.fromEntries(Object.entries(rule).filter(([key]) => groups.has(key)));
-      return { path, grants };
-    }
-    if (!dir || dir === ".") return { path: null, grants: {} };
   }
 }
 

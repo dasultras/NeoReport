@@ -1,13 +1,19 @@
+import { $ } from "bun";
+import { dirname, join } from "node:path";
+import { mkdtemp, rm, unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { AppDatabase } from "@neoreport/shared/db";
-import { groupMapping, groupMember, localGroup, member, user } from "@neoreport/shared/db/schema";
+import { accessReview, groupMapping, groupMember, localGroup, member, user } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
 import { and, eq } from "drizzle-orm";
 import { writeAudit, type AuditAction } from "./admin-audit";
 import { type AppEnv, requireAdmin } from "./rbac";
-import { groupKey } from "./template-access";
+import { actions, rulePath } from "@neoreport/shared/access";
+import { accessFolders, gitEnv, loadTemplateRepo, templateRepos } from "./templates";
+import { groupKey, validRule } from "./template-access";
 
-const path = "/api/v1/admin/groups";
+const groupPath = "/api/v1/admin/groups";
 const admin = { middleware: requireAdmin };
 const name = z
   .string()
@@ -15,7 +21,7 @@ const name = z
   .min(1)
   .max(120)
   .refine((value) => !value.includes("\0"));
-const group = z.strictObject({ key: z.string().regex(groupKey), name });
+const groupSchema = z.strictObject({ key: z.string().regex(groupKey), name });
 const mapping = z.object({ issuer: z.string(), externalGroup: name });
 const update = z.union([
   z.strictObject({ name }),
@@ -24,13 +30,43 @@ const update = z.union([
   z.strictObject({ addMapping: name }),
   z.strictObject({ removeMapping: mapping }),
 ]);
-const result = {
+const grantsSchema = z.record(z.string().regex(groupKey), z.array(z.enum(actions))).nullable();
+const changesSchema = z.array(z.strictObject({ path: z.string(), grants: grantsSchema })).min(1);
+const hash = z.string().regex(/^[a-f0-9]{40}$/);
+const reviewRoute = createRoute({
+  method: "post",
+  path: "/api/v1/admin/access/{repository}",
+  ...admin,
+  request: {
+    params: z.object({ repository: z.string() }),
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: z.union([
+            z.strictObject({ base: hash, changes: changesSchema }),
+            z.strictObject({ publish: hash }),
+            z.strictObject({ discard: hash }),
+          ]),
+        },
+      },
+    },
+  },
+  responses: {
+    200: { description: "Reviewed Git commit", content: { "application/json": { schema: z.object({ sha: hash }) } } },
+    400: { description: "Invalid access change" },
+    403: { description: "Independent administrator required" },
+    409: { description: "Review or repository changed" },
+    502: { description: "Repository unavailable" },
+  },
+});
+const groupResult = {
   description: "Local group ID",
   content: { "application/json": { schema: z.object({ id: z.uuid() }) } },
 };
 const listRoute = createRoute({
   method: "get",
-  path,
+  path: groupPath,
   ...admin,
   responses: {
     200: {
@@ -38,7 +74,33 @@ const listRoute = createRoute({
       content: {
         "application/json": {
           schema: z.object({
-            groups: z.array(group.extend({ id: z.uuid(), members: z.array(z.string()), mappings: z.array(mapping) })),
+            repositories: z.array(
+              z.object({
+                id: z.string(),
+                name: z.string(),
+                commitSha: z.string(),
+                review: z
+                  .object({
+                    sha: hash,
+                    base: hash,
+                    changes: changesSchema,
+                    authorId: z.string(),
+                    own: z.boolean(),
+                    stale: z.boolean(),
+                  })
+                  .optional(),
+                folders: z.array(
+                  z.object({
+                    path: z.string(),
+                    grants: grantsSchema,
+                    template: z.object({ id: z.string(), title: z.string() }).optional(),
+                  }),
+                ),
+              }),
+            ),
+            groups: z.array(
+              groupSchema.extend({ id: z.uuid(), members: z.array(z.string()), mappings: z.array(mapping) }),
+            ),
             users: z.array(z.object({ id: z.string(), name: z.string(), email: z.string() })),
           }),
         },
@@ -49,26 +111,30 @@ const listRoute = createRoute({
 });
 const createGroup = createRoute({
   method: "post",
-  path,
+  path: groupPath,
   ...admin,
-  request: { body: { required: true, content: { "application/json": { schema: group } } } },
-  responses: { 201: result, 409: { description: "Duplicate group key" }, 403: { description: "Forbidden" } },
+  request: { body: { required: true, content: { "application/json": { schema: groupSchema } } } },
+  responses: { 201: groupResult, 409: { description: "Duplicate group key" }, 403: { description: "Forbidden" } },
 });
 const changeGroup = createRoute({
   method: "post",
-  path: `${path}/{id}`,
+  path: `${groupPath}/{id}`,
   ...admin,
   request: {
     params: z.object({ id: z.uuid() }),
     body: { required: true, content: { "application/json": { schema: update } } },
   },
-  responses: { 200: result, 404: { description: "Group or user not found" }, 403: { description: "Forbidden" } },
+  responses: { 200: groupResult, 404: { description: "Group or user not found" }, 403: { description: "Forbidden" } },
 });
+
+function sourceHash(source: { url: string; branch: string }) {
+  return new Bun.CryptoHasher("sha256").update(JSON.stringify([source.url, source.branch])).digest("hex");
+}
 
 export function adminGroupRoutes(db: AppDatabase) {
   return new OpenAPIHono<AppEnv>()
     .openapi(listRoute, async (c) => {
-      const [groups, users, members, mappings] = await Promise.all([
+      const [groups, users, members, mappings, reviews] = await Promise.all([
         db.select().from(localGroup).orderBy(localGroup.name),
         db
           .select({ id: user.id, name: user.name, email: user.email })
@@ -78,10 +144,30 @@ export function adminGroupRoutes(db: AppDatabase) {
           .orderBy(user.name),
         db.select().from(groupMember),
         db.select().from(groupMapping),
+        db.select().from(accessReview),
       ]);
       c.header("Cache-Control", "private, no-store");
       return c.json(
         {
+          repositories: [...templateRepos.values()].map((repo) => {
+            const review = reviews.find((item) => item.repository === repo.source.id);
+            return {
+              id: repo.source.id,
+              name: repo.source.name,
+              commitSha: repo.commitSha,
+              folders: accessFolders(repo),
+              review: review
+                ? {
+                    sha: review.sha,
+                    base: review.base,
+                    authorId: review.authorId,
+                    changes: review.changes,
+                    own: review.authorId === c.get("user").id,
+                    stale: review.base !== repo.commitSha || review.sourceHash !== sourceHash(repo.source),
+                  }
+                : undefined,
+            };
+          }),
           groups: groups.map((item) => ({
             ...item,
             members: members.filter((row) => row.groupId === item.id).map((row) => row.userId),
@@ -93,6 +179,123 @@ export function adminGroupRoutes(db: AppDatabase) {
         },
         200,
       );
+    })
+    .openapi(reviewRoute, async (c) => {
+      const { repository } = c.req.valid("param");
+      const input = c.req.valid("json");
+      const repo = templateRepos.get(repository);
+      if (!repo) return c.body(null, 409);
+      const actor = c.get("user");
+      const groups = new Set((await db.select({ key: localGroup.key }).from(localGroup)).map((g) => g.key));
+      const { source, commitSha: base } = repo;
+      const key = eq(accessReview.repository, repository);
+      const dir = await mkdtemp(join(tmpdir(), "neoreport-access-"));
+      try {
+        const result = await db.transaction(async (tx) => {
+          const [current] = await tx.select().from(accessReview).where(key).for("update");
+          const audit = async (action: AuditAction, sha: string) =>
+            writeAudit(tx, {
+              actorId: actor.id,
+              action,
+              channel: c.get("dvelopHeaders") ? "develop" : "browser",
+              outcome: "succeeded",
+              objectId: repository + "/" + sha,
+            });
+          if ("discard" in input) {
+            if (current?.sha !== input.discard) return 409;
+            if (current.sourceHash === sourceHash(source)) {
+              const ref = "refs/heads/neoreport/reviews/" + current.sha;
+              const env = await gitEnv(source, dir);
+              const remote = await $`git ls-remote --refs ${source.url} ${ref}`.env(env).quiet().text();
+              if (remote.split("\t")[0] === current.sha)
+                await $`git -C ${repo.dir} push --quiet ${source.url} ${":" + ref}`.env(env).quiet();
+            }
+            await tx.delete(accessReview).where(key);
+            await audit("access.discard", current.sha);
+            return current.sha;
+          }
+          if ("publish" in input) {
+            if (
+              !current ||
+              current.sha !== input.publish ||
+              current.base !== base ||
+              current.sourceHash !== sourceHash(source)
+            )
+              return 409;
+            if (current.authorId === actor.id) return 403;
+          } else if (current || input.base !== base) return 409;
+          const changes = "changes" in input ? input.changes : current!.changes;
+          const paths = new Set(accessFolders(repo).map((folder) => folder.path));
+          for (const { path, grants } of changes) {
+            if (!paths.delete(path) || path.split("/").some((part) => part.startsWith("."))) return 400;
+            if (
+              grants === null
+                ? !repo.access.has(rulePath(path))
+                : !validRule({ grants }) || Object.keys(grants).some((group) => !groups.has(group))
+            )
+              return 400;
+          }
+          const env = await gitEnv(source, dir);
+          const target = "refs/heads/" + source.branch;
+          const remote = await $`git ls-remote --exit-code --refs ${source.url} ${target}`.env(env).quiet().text();
+          if (remote.split("\t")[0] !== base || templateRepos.get(repository) !== repo) return 409;
+          const work = join(dir, "review");
+          await $`git clone --quiet --no-hardlinks -- ${repo.dir} ${work}`.quiet();
+          if ("publish" in input) {
+            const ref = "refs/heads/neoreport/reviews/" + input.publish;
+            await $`git -C ${work} fetch --quiet --no-tags ${source.url} ${ref}`.env(env).quiet();
+            if ((await $`git -C ${work} rev-parse FETCH_HEAD`.text()).trim() !== input.publish) return 409;
+            if (templateRepos.get(repository) !== repo) return 409;
+            await $`git -C ${work} push --quiet --atomic ${source.url} ${input.publish + ":" + target} ${":" + ref}`
+              .env(env)
+              .quiet();
+            await tx.delete(accessReview).where(key);
+            await audit("access.publish", input.publish);
+            return input.publish;
+          }
+          await Promise.all(
+            changes.map(async ({ path, grants }) => {
+              const file = join(work, rulePath(path));
+              if (grants === null) await unlink(file);
+              else await Bun.write(file, JSON.stringify({ grants }, null, 2) + "\n");
+            }),
+          );
+          const files = changes.map((change) => rulePath(change.path));
+          await $`git --literal-pathspecs -C ${work} add -f -- ${files}`.quiet();
+          if ((await $`git -C ${work} diff --cached --quiet`.quiet().nothrow()).exitCode === 0) return 400;
+          await $`git -C ${work} -c user.name=${actor.name} -c user.email=${actor.email} commit --quiet -m ${"chore(access): update template grants"}`.quiet();
+          const sha = (await $`git -C ${work} rev-parse HEAD`.text()).trim();
+          const diff = (await $`git -C ${work} diff --name-only -z ${base} ${sha}`.text()).split("\0").filter(Boolean);
+          if (diff.some((file) => !files.includes(file))) return 400;
+          const verified = await Promise.all(
+            changes.map(async ({ path, grants }) => {
+              const blob = await $`git -C ${work} show ${sha + ":" + rulePath(path)}`.quiet().nothrow();
+              return grants === null
+                ? blob.exitCode !== 0
+                : blob.exitCode === 0 && blob.text() === JSON.stringify({ grants }, null, 2) + "\n";
+            }),
+          );
+          if (verified.includes(false)) return 400;
+          const [created] = await tx
+            .insert(accessReview)
+            .values({ repository, sha, base, sourceHash: sourceHash(source), authorId: actor.id, changes })
+            .onConflictDoNothing()
+            .returning();
+          if (!created) return 409;
+          await $`git -C ${work} push --quiet ${source.url} ${sha + ":refs/heads/neoreport/reviews/" + sha}`
+            .env(env)
+            .quiet();
+          await audit("access.submit", sha);
+          return sha;
+        });
+        if (typeof result === "number") return c.body(null, result);
+        if ("publish" in input) await loadTemplateRepo(source, dirname(dirname(repo.dir)), groups);
+        return c.json({ sha: result }, 200);
+      } catch {
+        return c.body(null, 502);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
     })
     .openapi(createGroup, async (c) => {
       const created = await db.transaction(async (tx) => {

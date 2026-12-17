@@ -24,6 +24,9 @@ describe("environment", () => {
       { ...source, branch: "main" },
     ]);
     expect(() => parseEnv({ TEMPLATE_REPOSITORIES: JSON.stringify([source, source]) })).toThrow();
+    expect(() =>
+      parseEnv({ TEMPLATE_REPOSITORIES: JSON.stringify([{ ...source, branch: "neoreport/reviews/unsafe" }]) }),
+    ).toThrow();
   });
 
   test("accepts a Paperless-ngx DMS adapter", () => {

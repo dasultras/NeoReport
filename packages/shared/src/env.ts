@@ -15,7 +15,9 @@ export const templateSourceSchema = z.strictObject({
     .string()
     .min(1)
     .regex(/^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/)
-    .refine((branch) => !branch.startsWith("mcp/") && !branch.includes(".."))
+    .refine(
+      (branch) => !branch.startsWith("mcp/") && !branch.startsWith("neoreport/reviews/") && !branch.includes(".."),
+    )
     .default("main"),
   sshKeyFile: z.string().min(1).optional(),
   knownHostsFile: z.string().min(1).optional(),

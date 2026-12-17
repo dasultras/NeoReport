@@ -5,7 +5,8 @@ import type { TemplateSource } from "@neoreport/shared/env";
 import { findSchemaDefinition, type RJSFSchema } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
 import { $ } from "bun";
-import { accessFile, validateGroups, type AccessRules, readRule } from "./template-access";
+import { rulePath, type AccessRules } from "@neoreport/shared/access";
+import { accessFile, validateGroups, readRule } from "./template-access";
 
 export type Template = { id: string; path: string; title: string; description?: string; schema: RJSFSchema };
 export type TemplateRepo = {
@@ -73,6 +74,25 @@ export function loadTemplateRepo(
     ),
   );
   return next;
+}
+
+export function accessFolders(repo: TemplateRepo) {
+  const templates = new Map([...repo.templates.values()].map(({ path, id, title }) => [path, { id, title }]));
+  const paths = new Set([""]);
+  for (const file of [...repo.files, ...repo.access.keys()]) {
+    if (!file.startsWith("templates/") && !repo.access.has(file)) continue;
+    const parts = file.split("/");
+    parts.pop();
+    while (parts.length) {
+      const path = parts.join("/");
+      if (paths.has(path)) break;
+      paths.add(path);
+      parts.pop();
+    }
+  }
+  return [...paths]
+    .toSorted()
+    .map((path) => ({ path, template: templates.get(path), grants: repo.access.get(rulePath(path)) ?? null }));
 }
 
 export async function gitEnv(source: TemplateSource, baseDir: string): Promise<Record<string, string | undefined>> {

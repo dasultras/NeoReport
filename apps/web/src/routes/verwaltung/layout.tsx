@@ -20,7 +20,7 @@ export function VerwaltungLayout() {
           </Link>
           <Link to="/verwaltung/gruppen" className={navLink}>
             <Users aria-hidden="true" />
-            Gruppen
+            Berechtigungen
           </Link>
           <Link to="/verwaltung/auftraege" className={navLink}>
             <Activity aria-hidden="true" />

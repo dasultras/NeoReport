@@ -10,11 +10,15 @@ import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { useDocumentTitle } from "@/lib/document-title";
 
+import { AccessView, UsersView } from "./freigaben";
+
 const endpoint = api.api.v1.admin.groups;
 type Change = InferRequestType<(typeof endpoint)[":id"]["$post"]>["json"];
 
 export function VerwaltungGruppenPage() {
-  const { groups, users } = useLoaderData({ from: "/app/verwaltung/gruppen" });
+  const directory = useLoaderData({ from: "/app/verwaltung/gruppen" });
+  const { groups, users } = directory;
+  const [section, setSection] = useState("Freigaben");
   const router = useRouter();
   const [selected, setSelected] = useState<string>();
   const [adding, setAdding] = useState(false);
@@ -22,7 +26,7 @@ export function VerwaltungGruppenPage() {
   const [busy, setBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);
-  useDocumentTitle("Gruppen");
+  useDocumentTitle("Berechtigungen");
   const current = groups.find((group) => group.id === selected) ?? groups[0];
 
   async function save(change: Change | { name: string; key: string }) {
@@ -54,114 +58,144 @@ export function VerwaltungGruppenPage() {
     <>
       <header className="flex flex-wrap items-center justify-between gap-4">
         <h1 tabIndex={-1} ref={heading} className="text-3xl font-bold tracking-[-0.03em] outline-none">
-          Gruppen
+          Berechtigungen
         </h1>
-        <Button disabled={busy || adding} onClick={() => setAdding(true)}>
-          Gruppe hinzufügen
-        </Button>
-      </header>
-      {adding && (
-        <Card>
-          <CardContent>
-            <form
-              className="grid gap-4 sm:grid-cols-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const fields = new FormData(event.currentTarget);
-                void save({ name: String(fields.get("name")), key: String(fields.get("key")) });
-              }}
+        <div className="flex flex-wrap gap-1">
+          {["Freigaben", "Gruppen", "Benutzer"].map((tab) => (
+            <Button
+              aria-pressed={section === tab}
+              key={tab}
+              variant={section === tab ? "default" : "ghost"}
+              onClick={() => setSection(tab)}
             >
-              <Field>
-                <FieldLabel htmlFor="group-name">Gruppenname</FieldLabel>
-                <Input id="group-name" name="name" required maxLength={120} placeholder="Personalabteilung" />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="group-key">Gruppenschlüssel</FieldLabel>
-                <Input id="group-key" name="key" pattern="[a-z0-9][a-z0-9\-]{0,62}" required placeholder="personal" />
-                <p className="text-sm text-muted-foreground">Bleibt für Freigaben unveränderlich.</p>
-              </Field>
-              <div className="flex gap-2">
-                <Button type="submit" disabled={busy}>
-                  Anlegen
-                </Button>
-                <Button type="button" variant="outline" disabled={busy} onClick={() => setAdding(false)}>
-                  Abbrechen
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-      )}
-      {current ? (
-        <Card>
-          <CardContent className="grid items-start gap-6 lg:grid-cols-[minmax(10rem,1fr)_2fr]">
-            <nav aria-label="Lokale Gruppen" className="flex min-w-0 flex-col gap-1">
-              {groups.map((group) => (
-                <Button
-                  key={group.id}
-                  disabled={busy || adding}
-                  variant={group === current ? "secondary" : "ghost"}
-                  aria-pressed={group === current}
-                  className="h-11 justify-between"
-                  onClick={() => {
-                    setSelected(group.id);
-                    setQuery("");
+              {tab}
+            </Button>
+          ))}
+        </div>
+      </header>
+      <div hidden={section !== "Freigaben"}>
+        <AccessView directory={directory} />
+      </div>
+      {section === "Benutzer" && <UsersView directory={directory} />}
+      {section === "Gruppen" && (
+        <>
+          <div className="flex justify-end">
+            <Button disabled={busy || adding} onClick={() => setAdding(true)}>
+              Gruppe hinzufügen
+            </Button>
+          </div>
+          {adding && (
+            <Card>
+              <CardContent>
+                <form
+                  className="grid gap-4 sm:grid-cols-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const fields = new FormData(event.currentTarget);
+                    void save({ name: String(fields.get("name")), key: String(fields.get("key")) });
                   }}
                 >
-                  <span className="truncate">{group.name}</span>
-                  <span className="text-muted-foreground">{group.members.length}</span>
-                </Button>
-              ))}
-            </nav>
-            <section key={current.id} className="flex min-w-0 flex-col gap-4">
-              <div>
-                <h2 className="text-xl font-semibold wrap-anywhere">{current.name}</h2>
-                <code className="text-sm wrap-anywhere text-muted-foreground">{current.key}</code>
-              </div>
-              <form
-                className="flex gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void save({ name: String(new FormData(event.currentTarget).get("name")) });
-                }}
-              >
-                <Input name="name" aria-label="Neuer Name" defaultValue={current.name} required maxLength={120} />
-                <Button type="submit" variant="outline" disabled={busy || adding}>
-                  Umbenennen
-                </Button>
-              </form>
-              <h3 className="font-semibold">Manuelle Mitglieder</h3>
-              <Input
-                type="search"
-                aria-label="Benutzer suchen"
-                placeholder="Name oder E-Mail suchen"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-              <div className="max-h-96 divide-y overflow-auto">
-                {users
-                  .filter((user) => (user.name + " " + user.email).toLowerCase().includes(query.trim().toLowerCase()))
-                  .map((user) => (
-                    <label key={user.id} className="flex min-h-11 items-center gap-3 p-2 text-sm">
-                      <Checkbox
-                        checked={current.members.includes(user.id)}
-                        disabled={busy || adding}
-                        onCheckedChange={(checked) =>
-                          void save(checked ? { addUser: user.id } : { removeUser: user.id })
-                        }
-                      />
-                      <span className="min-w-0 wrap-anywhere">
-                        {user.name}
-                        <span className="block text-muted-foreground">{user.email}</span>
-                      </span>
-                    </label>
+                  <Field>
+                    <FieldLabel htmlFor="group-name">Gruppenname</FieldLabel>
+                    <Input id="group-name" name="name" required maxLength={120} placeholder="Personalabteilung" />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="group-key">Gruppenschlüssel</FieldLabel>
+                    <Input
+                      id="group-key"
+                      name="key"
+                      pattern="[a-z0-9][a-z0-9\-]{0,62}"
+                      required
+                      placeholder="personal"
+                    />
+                    <p className="text-sm text-muted-foreground">Bleibt für Freigaben unveränderlich.</p>
+                  </Field>
+                  <div className="flex gap-2">
+                    <Button type="submit" disabled={busy}>
+                      Anlegen
+                    </Button>
+                    <Button type="button" variant="outline" disabled={busy} onClick={() => setAdding(false)}>
+                      Abbrechen
+                    </Button>
+                  </div>
+                </form>
+              </CardContent>
+            </Card>
+          )}
+          {current ? (
+            <Card>
+              <CardContent className="grid items-start gap-6 lg:grid-cols-[minmax(10rem,1fr)_2fr]">
+                <nav aria-label="Lokale Gruppen" className="flex min-w-0 flex-col gap-1">
+                  {groups.map((group) => (
+                    <Button
+                      key={group.id}
+                      disabled={busy || adding}
+                      variant={group === current ? "secondary" : "ghost"}
+                      aria-pressed={group === current}
+                      className="h-11 justify-between"
+                      onClick={() => {
+                        setSelected(group.id);
+                        setQuery("");
+                      }}
+                    >
+                      <span className="truncate">{group.name}</span>
+                      <span className="text-muted-foreground">{group.members.length}</span>
+                    </Button>
                   ))}
-              </div>
-            </section>
-          </CardContent>
-        </Card>
-      ) : (
-        !adding && <p>Noch keine lokalen Gruppen.</p>
+                </nav>
+                <section key={current.id} className="flex min-w-0 flex-col gap-4">
+                  <div>
+                    <h2 className="text-xl font-semibold wrap-anywhere">{current.name}</h2>
+                    <code className="text-sm wrap-anywhere text-muted-foreground">{current.key}</code>
+                  </div>
+                  <form
+                    className="flex gap-2"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void save({ name: String(new FormData(event.currentTarget).get("name")) });
+                    }}
+                  >
+                    <Input name="name" aria-label="Neuer Name" defaultValue={current.name} required maxLength={120} />
+                    <Button type="submit" variant="outline" disabled={busy || adding}>
+                      Umbenennen
+                    </Button>
+                  </form>
+                  <h3 className="font-semibold">Manuelle Mitglieder</h3>
+                  <Input
+                    type="search"
+                    aria-label="Benutzer suchen"
+                    placeholder="Name oder E-Mail suchen"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                  <div className="max-h-96 divide-y overflow-auto">
+                    {users
+                      .filter((user) =>
+                        (user.name + " " + user.email).toLowerCase().includes(query.trim().toLowerCase()),
+                      )
+                      .map((user) => (
+                        <label key={user.id} className="flex min-h-11 items-center gap-3 p-2 text-sm">
+                          <Checkbox
+                            checked={current.members.includes(user.id)}
+                            disabled={busy || adding}
+                            onCheckedChange={(checked) =>
+                              void save(checked ? { addUser: user.id } : { removeUser: user.id })
+                            }
+                          />
+                          <span className="min-w-0 wrap-anywhere">
+                            {user.name}
+                            <span className="block text-muted-foreground">{user.email}</span>
+                          </span>
+                        </label>
+                      ))}
+                  </div>
+                </section>
+              </CardContent>
+            </Card>
+          ) : (
+            !adding && <p>Noch keine lokalen Gruppen.</p>
+          )}
+        </>
       )}
     </>
   );

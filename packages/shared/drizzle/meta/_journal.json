@@ -64,6 +64,13 @@
       "when": 1797495935399,
       "tag": "0008_curly_blazing_skull",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797498218678,
+      "tag": "0009_steady_prism",
+      "breakpoints": true
     }
   ]
 }

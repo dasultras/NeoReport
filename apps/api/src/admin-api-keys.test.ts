@@ -155,6 +155,26 @@ test("machine credentials access only their own renders and download batches wit
   expect((await request("/api/v1/render", { secret: renderOnly, body })).status).toBe(404);
   const [group] = await database.insert(localGroup).values({ key: "hr", name: "Personal" }).returning();
   repo.access.set("access.json", { hr: ["use"] });
+  repo.access.set("templates/brief/access.json", {});
+  const directory = await request("/api/v1/admin/groups", { cookie });
+  const data = await directory.json();
+  expect(data).toMatchObject({
+    repositories: [
+      expect.objectContaining({
+        id: "demo",
+        name: "Demo",
+        commitSha: repo.commitSha,
+        folders: expect.arrayContaining([
+          { path: "", grants: { hr: ["use"] } },
+          { path: "templates", grants: null },
+          { path: "templates/brief", grants: {}, template: { id: "brief", title: expect.any(String) } },
+        ]),
+      }),
+    ],
+  });
+  expect(JSON.stringify(data)).not.toContain("test-hook-secret");
+  expect(JSON.stringify(data)).not.toContain(repo.dir);
+  repo.access.delete("templates/brief/access.json");
   expect((await request("/api/v1/templates/demo/rechnung", { cookie })).status).toBe(404);
   await database.insert(groupMember).values({ userId: id, groupId: group!.id });
   expect((await request("/api/v1/templates/finance/rechnung", { cookie })).status).toBe(404);

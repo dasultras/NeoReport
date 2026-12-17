@@ -1027,6 +1027,7 @@ test("issues a once-visible scoped API key and revokes its real access", async (
 test("creates a local group and manages its members independently from the repository", async ({ page, context }) => {
   await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
   await page.goto(adminBase + "/verwaltung/gruppen");
+  await page.getByRole("button", { name: "Gruppen", exact: true }).click();
   await page.getByRole("button", { name: "Gruppe hinzufügen" }).click();
   await page.getByLabel("Gruppenname").fill("Personalabteilung");
   await page.getByLabel("Gruppenschlüssel").fill("personal");
@@ -1036,6 +1037,8 @@ test("creates a local group and manages its members independently from the repos
   await first.click();
   await expect(first).toBeChecked();
   await page.reload();
+  await page.getByRole("button", { name: "Gruppen", exact: true }).click();
+  await page.getByRole("button", { name: /^Personalabteilung/ }).click();
   await expect(first).toBeChecked();
   await capturePrMedia(page, "lokale-gruppen");
   await first.click();
@@ -1064,4 +1067,40 @@ test("keeps provisioned sources locked while creating and editing another reposi
   await capturePrMedia(page, "vorlagenquellen");
   const catalog = await page.request.get(adminBase + "/api/v1/templates");
   expect(await catalog.json()).not.toContainEqual(expect.objectContaining({ templateRepoId: "personal-team" }));
+});
+
+test("shares one draft across the three access views and separates submission from publication", async ({
+  page,
+  context,
+}) => {
+  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await page.goto(adminBase + "/verwaltung/gruppen");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect(page.getByLabel("Repository filtern")).toHaveValue("");
+  await page.getByLabel("Pfad suchen").fill("templates/rechnung");
+  await button("E2E für templates/rechnung").click();
+  await page.getByRole("menuitemcheckbox", { name: "Veröffentlichen" }).click();
+  await page.keyboard.press("Escape");
+  await button("Gruppenmatrix").click();
+  await expect(
+    page.getByRole("checkbox", { name: "Veröffentlichen für templates/rechnung", exact: true }),
+  ).toBeChecked();
+  await expect(page.getByLabel("Pfad suchen")).toHaveValue("templates/rechnung");
+  await button("Details").click();
+  await button("E2E").click();
+  await expect(page.getByText("Manuell", { exact: true }).first()).toBeVisible();
+  await button("Alle anzeigen").click();
+  await button("Ordner").click();
+  await expect(page.getByText("templates/rechnung/access.json", { exact: true }).first()).toBeVisible();
+  await capturePrMedia(page, "berechtigungen");
+  await button("Zur Prüfung einreichen").click();
+  await expect(page.getByText("Wartet auf eine zweite Person")).toBeVisible();
+  await page.reload();
+  await expect(button("Veröffentlichen")).toHaveCount(0);
+  await button("Entwurf verwerfen").click();
+  await expect(button("Entwurf verwerfen")).toHaveCount(0);
+  await button("Benutzer").click();
+  await button("Ada Admin").click();
+  await page.locator("summary").filter({ hasText: "Rechnung" }).first().click();
+  await expect(page.locator("details[open]").getByText("access.json", { exact: true })).toBeVisible();
 });

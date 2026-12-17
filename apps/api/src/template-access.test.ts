@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 import { render, loadTemplateRepo, templateRepos, scanTemplateRepo } from "./templates";
-import { resolveAccess, validateGroups } from "./template-access";
+import { resolveAccess } from "@neoreport/shared/access";
+import { validateGroups } from "./template-access";
 
 const source = { id: "test", name: "Test", branch: "main", url: "file:///test" };
 const dirs: string[] = [];

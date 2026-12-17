@@ -1,0 +1,69 @@
+import { actions, resolveAccess, rulePath, type Grants, type Action, type AccessRules } from "@neoreport/shared/access";
+import type { InferResponseType } from "hono/client";
+import type { api } from "./api";
+
+export type Directory = InferResponseType<typeof api.api.v1.admin.groups.$get, 200>;
+type Repository = Directory["repositories"][number];
+export type Changes = Map<string, Grants | null>;
+export const labels = { use: "Nutzen", edit: "Bearbeiten", publish: "Veröffentlichen" } satisfies Record<
+  Action,
+  string
+>;
+
+export function accessRows(repo: Repository, changes: Changes) {
+  const active: AccessRules = new Map();
+  for (const folder of repo.folders) if (folder.grants) active.set(rulePath(folder.path), folder.grants);
+  const draft = new Map(active);
+  for (const [path, rule] of changes) {
+    if (rule === null) draft.delete(rulePath(path));
+    else draft.set(rulePath(path), rule);
+  }
+  return repo.folders.map((folder) => {
+    const { path } = folder;
+    const before = resolveAccess(active, path);
+    const after = resolveAccess(draft, path);
+    const own = after.path === rulePath(path);
+    return {
+      repo,
+      path,
+      template: folder.template,
+      original: folder.grants,
+      before,
+      after,
+      own,
+      changed: changes.has(path),
+      title: path.split("/").at(-1) || repo.name,
+      key: repo.id + "/" + path,
+    };
+  });
+}
+export type Row = ReturnType<typeof accessRows>[number];
+
+export function setGrant(grants: Grants, group: string, action: Action, allow: boolean) {
+  const result = { ...grants };
+  const selected = actions.filter((item) => (item === action ? allow : grants[group]?.includes(item)));
+  if (selected.length) result[group] = selected;
+  else delete result[group];
+  return result;
+}
+
+export function userActions(grants: Grants, keys: string[]) {
+  return actions.filter((action) => keys.some((key) => grants[key]?.includes(action)));
+}
+
+export function impact(rows: Row[], { groups, users }: Directory) {
+  const memberships = users.map((user) => ({
+    user,
+    keys: groups.filter((g) => g.members.includes(user.id)).map((g) => g.key),
+  }));
+  return rows.flatMap((row) => {
+    if (!row.template || row.before.grants === row.after.grants) return [];
+    return memberships.flatMap(({ user, keys }) => {
+      const before = userActions(row.before.grants, keys);
+      const after = userActions(row.after.grants, keys);
+      const added = after.filter((a) => !before.includes(a));
+      const lost = before.filter((a) => !after.includes(a));
+      return added.length || lost.length ? [{ row, user, added, lost }] : [];
+    });
+  });
+}

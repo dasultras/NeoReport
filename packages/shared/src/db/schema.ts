@@ -10,6 +10,7 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { Grants } from "../access";
 import { user } from "./auth-schema";
 
 export * from "./auth-schema";
@@ -50,6 +51,15 @@ export const templateRepository = pgTable("template_repository", {
   name: text("name").notNull(),
   url: text("url").notNull(),
   branch: text("branch").notNull(),
+});
+
+export const accessReview = pgTable("access_review", {
+  repository: text("repository").primaryKey(),
+  sourceHash: text("source_hash").notNull(),
+  base: text("base").notNull(),
+  sha: text("sha").notNull(),
+  authorId: text("author_id").notNull(),
+  changes: jsonb("changes").$type<{ path: string; grants: Grants | null }[]>().notNull(),
 });
 
 export const renderTarget = pgEnum("render_target", ["download", "create", "version"]);
@@ -101,6 +111,9 @@ export const auditActions = [
   "batch.retry",
   "batch.cancel",
   "repo.sync",
+  "access.submit",
+  "access.publish",
+  "access.discard",
   "group.create",
   "group.rename",
   "group.member.add",
