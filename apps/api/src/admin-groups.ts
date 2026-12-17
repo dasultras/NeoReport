@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { AppDatabase } from "@neoreport/shared/db";
 import { accessReview, groupMapping, groupMember, localGroup, member, user } from "@neoreport/shared/db/schema";
-import { parseEnv } from "@neoreport/shared/env";
+import { parseEnv, templateSourceSchema } from "@neoreport/shared/env";
 import { and, eq } from "drizzle-orm";
 import { writeAudit, type AuditAction } from "./admin-audit";
 import { type AppEnv, requireAdmin } from "./rbac";
@@ -39,7 +39,7 @@ const reviewRoute = createRoute({
   path: "/api/v1/admin/access/{repository}",
   ...admin,
   request: {
-    params: z.object({ repository: z.string() }),
+    params: z.object({ repository: templateSourceSchema.shape.id }),
     body: {
       required: true,
       content: {
@@ -200,9 +200,26 @@ export function adminGroupRoutes(db: AppDatabase) {
     .openapi(reviewRoute, async (c) => {
       const { repository } = c.req.valid("param");
       const input = c.req.valid("json");
-      const repo = templateRepos.get(repository);
-      if (!repo) return c.body(null, 409);
       const actor = c.get("user");
+      const [action, attempted]: [AuditAction, string] =
+        "publish" in input
+          ? ["access.publish", input.publish]
+          : "discard" in input
+            ? ["access.discard", input.discard]
+            : ["access.submit", input.base];
+      const event = (outcome: "succeeded" | "failed", sha: string) =>
+        ({
+          actorId: actor.id,
+          action,
+          channel: c.get("dvelopHeaders") ? "develop" : "browser",
+          outcome,
+          objectId: repository + "/" + sha,
+        }) as const;
+      const repo = templateRepos.get(repository);
+      if (!repo) {
+        await writeAudit(db, event("failed", attempted));
+        return c.body(null, 409);
+      }
       const groups = new Set((await db.select({ key: localGroup.key }).from(localGroup)).map((g) => g.key));
       const { source, commitSha: base } = repo;
       const key = eq(accessReview.repository, repository);
@@ -210,14 +227,6 @@ export function adminGroupRoutes(db: AppDatabase) {
       try {
         const result = await db.transaction(async (tx) => {
           const [current] = await tx.select().from(accessReview).where(key).for("update");
-          const audit = async (action: AuditAction, sha: string) =>
-            writeAudit(tx, {
-              actorId: actor.id,
-              action,
-              channel: c.get("dvelopHeaders") ? "develop" : "browser",
-              outcome: "succeeded",
-              objectId: repository + "/" + sha,
-            });
           if ("discard" in input) {
             if (current?.sha !== input.discard) return 409;
             if (current.sourceHash === sourceHash(source)) {
@@ -228,7 +237,7 @@ export function adminGroupRoutes(db: AppDatabase) {
                 await $`git -C ${repo.dir} push --quiet ${source.url} ${":" + ref}`.env(env).quiet();
             }
             await tx.delete(accessReview).where(key);
-            await audit("access.discard", current.sha);
+            await writeAudit(tx, event("succeeded", current.sha));
             return current.sha;
           }
           if ("publish" in input) {
@@ -267,7 +276,7 @@ export function adminGroupRoutes(db: AppDatabase) {
               .env(env)
               .quiet();
             await tx.delete(accessReview).where(key);
-            await audit("access.publish", input.publish);
+            await writeAudit(tx, event("succeeded", input.publish));
             return input.publish;
           }
           await Promise.all(
@@ -302,10 +311,13 @@ export function adminGroupRoutes(db: AppDatabase) {
           await $`git -C ${work} push --quiet ${source.url} ${sha + ":refs/heads/neoreport/reviews/" + sha}`
             .env(env)
             .quiet();
-          await audit("access.submit", sha);
+          await writeAudit(tx, event("succeeded", sha));
           return sha;
         });
-        if (typeof result === "number") return c.body(null, result);
+        if (typeof result === "number") {
+          await writeAudit(db, event("failed", attempted));
+          return c.body(null, result);
+        }
         if ("publish" in input) await loadTemplateRepo(source, dirname(dirname(repo.dir)), groups);
         return c.json({ sha: result }, 200);
       } catch {

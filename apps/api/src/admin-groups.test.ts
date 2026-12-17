@@ -133,6 +133,14 @@ test("requires a different admin, the reviewed commit and an unchanged repositor
     expect((await request({ publish: sha })).status).toBe(403);
     expect((await request({ publish: "0".repeat(40) }, true)).status).toBe(409);
     expect((await request({ publish: sha }, true)).status).toBe(200);
+    const events = await db.select().from(auditEvent);
+    expect(events.filter((event) => event.objectId === "hr/" + sha)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ action: "access.submit", actorId: jan.id, outcome: "succeeded" }),
+        expect.objectContaining({ action: "access.publish", actorId: jan.id, outcome: "failed" }),
+        expect.objectContaining({ action: "access.publish", actorId: "mira", outcome: "succeeded" }),
+      ]),
+    );
     expect(templateRepos.get("hr")!.access.get("templates/hr/access.json")).toEqual({ lead: ["use"] });
     expect((await propose("", {})).status).toBe(409);
     const next = await request({ base: sha, changes: [{ path: "templates/hr", grants: null }] });
