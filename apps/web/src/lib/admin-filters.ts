@@ -4,6 +4,17 @@ export const adminBatchStatuses = ["laufend", "fehlgeschlagen", "abgebrochen", "
 
 export const auditActionLabels = {
   login: "Anmeldung",
+  "oidc.stage": "Anbieterwechsel vorbereitet",
+  "oidc.switch": "Anbieter gewechselt",
+  "oidc.link": "OIDC-Konto verknüpft",
+  "oidc.cancel": "Anbieterwechsel abgebrochen",
+  "oidc.recovery.issue": "Notfallzugang angefordert",
+  "oidc.recovery.redeem": "Notfallzugang eingelöst",
+  "template.submit": "Vorlagen zur Prüfung eingereicht",
+  "template.publish": "Vorlagen veröffentlicht",
+  "template.discard": "Vorlagenprüfung verworfen",
+  "template.preview": "Vorschau geöffnet",
+  "template.access": "Vorlagenzugriff geprüft",
   "role.save": "Rolle gespeichert",
   "role.assign": "Rollen zugewiesen",
   "role.remove": "Rolle gelöscht",

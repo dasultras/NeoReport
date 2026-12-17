@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export const actions = ["use", "edit", "publish"] as const;
 export type Action = (typeof actions)[number];
 export type Grants = Record<string, Action[]>;
@@ -27,3 +29,14 @@ export function resolveAccess(
     segments.pop();
   }
 }
+
+export const accessDecision = z.object({
+  repository: z.string(),
+  commit: z.string(),
+  folder: z.string().nullable(),
+  rule: z.string().nullable(),
+  action: z.enum(actions),
+  sources: z.record(z.string(), z.array(z.enum(["manual", "oidc", "dms"]))),
+  reason: z.enum(["granted", "no-grant", "no-rule"]),
+});
+export type AccessDecision = z.infer<typeof accessDecision>;

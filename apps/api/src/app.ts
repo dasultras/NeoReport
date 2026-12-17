@@ -53,6 +53,7 @@ import {
   templatesDir,
   validatePayload,
 } from "./templates";
+import { auditAccess } from "./admin-audit";
 import { activeGroups, permitted, usableTemplate, canReadResource } from "./template-access";
 import { verifyWebhook } from "./webhook";
 
@@ -548,7 +549,7 @@ export const app = new OpenAPIHono<AppEnv>();
 
 function templateCatalog(repo: TemplateRepo, groups: ReadonlySet<string>) {
   return [...repo.templates.values()]
-    .filter((template) => permitted(repo, template.path, groups, "use"))
+    .filter((template) => permitted(repo, template.path, groups, "use", "catalog"))
     .map(({ id, title, description }) => ({
       templateRepoId: repo.source.id,
       repositoryName: repo.source.name,
@@ -652,10 +653,20 @@ app.use("/api/v1/*", async (c, next) => {
     c.req.path.startsWith("/api/v1/batches") ||
     (c.req.path === templatesRoute.path && c.req.query("usage") === "batch");
   if (!batch) {
-    for (const key of c.get("dmsUseGroups") ?? []) groups.add(key);
+    for (const key of c.get("dmsUseGroups") ?? []) groups.include(key, "dms");
   }
   c.set("templateGroups", groups);
-  await next();
+  try {
+    await next();
+  } finally {
+    const key = c.get("apiKeyId");
+    await auditAccess(
+      database,
+      groups,
+      key ?? c.get("user").id,
+      key ? "api" : c.get("dvelopHeaders") ? "develop" : "browser",
+    ).catch(() => console.error("Could not audit template access"));
+  }
 });
 
 const routes = app

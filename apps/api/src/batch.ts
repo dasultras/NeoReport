@@ -9,6 +9,7 @@ import { errorMessage, errorSchema } from "./errors";
 import { type PdfStore, PdfTooLargeError, pdfHeaders } from "./pdf-store";
 import { machineKeyConfigIds } from "./auth";
 import { type AppEnv, membership, canWrite, renderOwner, requireAction, requireWriter } from "./rbac";
+import { auditAccess } from "./admin-audit";
 import { activeGroups, usableTemplate } from "./template-access";
 import { payloadMaxBytes, render, templateRepos, validatePayload } from "./templates";
 
@@ -20,7 +21,7 @@ type BatchJob = { renderId: string; payload: Record<string, unknown> };
 type BatchDeps = { boss: PgBoss; database: AppDatabase; dms?: DmsAdapter; pdfs: PdfStore };
 
 async function batchTemplate(
-  db: Pick<AppDatabase, "select">,
+  db: Pick<AppDatabase, "select" | "insert">,
   row: Pick<typeof renders.$inferSelect, "userId" | "apiKeyId" | "templateRepoId" | "templateId">,
 ) {
   const access = await membership(row.userId, db);
@@ -40,7 +41,9 @@ async function batchTemplate(
     if (!key || (key.expiry && key.expiry <= new Date())) return;
   }
   const repo = templateRepos.get(row.templateRepoId);
-  const template = usableTemplate(repo, row.templateId, await activeGroups(db, row.userId));
+  const groups = await activeGroups(db, row.userId);
+  const template = usableTemplate(repo, row.templateId, groups);
+  await auditAccess(db, groups, row.apiKeyId ?? row.userId, "system");
   if (repo && template) return { repo, template };
 }
 

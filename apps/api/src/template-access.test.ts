@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { $ } from "bun";
 import { render, loadTemplateRepo, templateRepos, scanTemplateRepo } from "./templates";
 import { resolveAccess } from "@neoreport/shared/access";
-import { validateGroups } from "./template-access";
+import { validateGroups, hasGrant, permitted, AccessGroups } from "./template-access";
 
 const source = { id: "test", name: "Test", branch: "main", url: "file:///test" };
 const dirs: string[] = [];
@@ -128,3 +128,51 @@ test.each(["/templates/other/main.typ", "/templates/contract/private/salary.txt"
     await expect(render(repo, repo.templates.get("contract")!, {})).rejects.toThrow("file not found");
   },
 );
+
+test("keeps DMS-only grants out of editing and publication even for a group with both actions", async () => {
+  const repo = await scanTemplateRepo(await fixture({ "access.json": root }), source);
+  const groups = new AccessGroups();
+  groups.include("leadership", "dms");
+  expect(permitted(repo, "templates/hr", groups, "use")).toBe(true);
+  expect(permitted(repo, "templates/hr", groups, "publish")).toBe(false);
+  expect(hasGrant(repo, groups, "publish")).toBe(false);
+  groups.include("leadership", "manual");
+  expect(hasGrant(repo, groups, "publish")).toBe(true);
+  expect(permitted(repo, "templates/hr", groups, "publish")).toBe(true);
+  expect([...groups.decisions.values()]).toMatchObject([
+    {
+      repository: "test",
+      commit: repo.commitSha,
+      rule: "access.json",
+      action: "use",
+      sources: { leadership: ["dms"] },
+      reason: "granted",
+    },
+    { action: "publish", reason: "no-grant", sources: {} },
+    { action: "publish", reason: "granted", sources: { leadership: ["manual"] } },
+  ]);
+});
+test("distinguishes no rule from a rule without the action and deduplicates repeated checks", async () => {
+  const repo = await scanTemplateRepo(await fixture({ "hr/access.json": root }), source);
+  const groups = new AccessGroups();
+  groups.include("service", "oidc");
+  for (const folder of ["hr", "hr", "finance"]) expect(permitted(repo, folder, groups, "use")).toBe(false);
+  expect([...groups.decisions.values()]).toMatchObject([
+    { rule: "hr/access.json", reason: "no-grant" },
+    { rule: null, reason: "no-rule" },
+  ]);
+});
+
+test("catalogs aggregate by effective rule without hiding individual access", async () => {
+  const repo = await scanTemplateRepo(await fixture({ "access.json": root, "hr/access.json": root }), source);
+  const groups = new AccessGroups();
+  groups.include("leadership", "manual");
+  for (const folder of ["hr/contracts", "hr/letters", "finance"])
+    expect(permitted(repo, folder, groups, "use", "catalog")).toBe(true);
+  expect(permitted(repo, "hr/contracts", groups, "use")).toBe(true);
+  expect([...groups.decisions.values()]).toMatchObject([
+    { rule: "hr/access.json", folder: null },
+    { rule: "access.json", folder: null },
+    { rule: "hr/access.json", folder: "hr/contracts" },
+  ]);
+});

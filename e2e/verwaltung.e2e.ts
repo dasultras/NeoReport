@@ -700,6 +700,23 @@ test("shows persisted events and exports the active audit filters", async ({ con
   await capturePrMedia(page, "verwaltung-protokoll");
 });
 
+test("explains the effective template permission and its Git revision in the audit log", async ({ context, page }) => {
+  await signInAdmin(context);
+  const catalog = await page.request.get(adminBase + "/api/v1/templates");
+  expect(catalog.ok()).toBe(true);
+  expect((await page.request.get(adminBase + "/api/v1/templates/demo/rechnung")).ok()).toBe(true);
+  await page.goto(adminBase + "/verwaltung/protokoll?zeitraum=alle&aktion=template.access");
+  await page.getByLabel("Aktion").selectOption("template.access");
+  const table = page.getByRole("table", { name: "Protokolleinträge" });
+  await expect(table.getByText("Liste · Nutzen").first()).toBeVisible();
+  const row = table.locator("tbody tr").filter({ hasText: "demo/templates/rechnung" }).first();
+  await row.getByText("Nutzen", { exact: true }).click();
+  await expect(row).toContainText("access.json");
+  await expect(row).toContainText(/Commit [0-9a-f]{40}/);
+  await expect(row).toContainText("Manuell");
+  await capturePrMedia(page, "vorlagenzugriff");
+});
+
 test("keeps the audit log in server order and resets paging when filters change", async ({ context, page }) => {
   await signInAdmin(context);
   const entries = Array.from({ length: 10 }, (_, index) => ({

@@ -1,4 +1,6 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
+import { accessDecision } from "@neoreport/shared/access";
+import type { AccessGroups } from "./template-access";
 import type { AppDatabase } from "@neoreport/shared/db";
 import { auditActions, auditChannels, auditEvent, auditOutcomes } from "@neoreport/shared/db/schema";
 import { and, count, desc, eq, gte, ilike, lt, or, sql } from "drizzle-orm";
@@ -33,6 +35,30 @@ export async function writeAudit(
   await database.insert(auditEvent).values({ actorId, action, channel, outcome, objectId });
 }
 
+export async function auditAccess(
+  db: Pick<AppDatabase, "insert">,
+  groups: AccessGroups,
+  actorId: string,
+  channel: AuditChannel,
+) {
+  const rows = [...groups.decisions.values()].map(
+    (decision) =>
+      ({
+        actorId,
+        channel,
+        action: "template.access",
+        outcome: decision.reason === "granted" ? "succeeded" : "failed",
+        objectId: [decision.repository, decision.folder ?? decision.rule].filter(Boolean).join("/"),
+        decision,
+      }) as const,
+  );
+  const inserts = [];
+  const pageSize = 1000;
+  for (let i = 0; i < rows.length; i += pageSize)
+    inserts.push(db.insert(auditEvent).values(rows.slice(i, i + pageSize)));
+  await Promise.all(inserts);
+}
+
 const actionSchema = z.enum(auditActions);
 const channelSchema = z.enum(auditChannels);
 const pageLimit = 100;
@@ -56,6 +82,7 @@ const entrySchema = z.object({
   channel: channelSchema,
   outcome: z.enum(auditOutcomes),
   objectId: z.string().nullable(),
+  decision: accessDecision.nullable(),
 });
 
 const listRoute = createRoute({
@@ -111,6 +138,7 @@ function auditFilter({ since, q, action, channel }: z.infer<typeof filtersSchema
           ilike(auditEvent.channel, search),
           ilike(auditEvent.outcome, search),
           ilike(auditEvent.objectId, search),
+          ilike(sql`${auditEvent.decision}::text`, search),
         )
       : undefined,
   );
@@ -157,7 +185,16 @@ export function adminAuditRoutes(database: AppDatabase) {
           start(controller) {
             controller.enqueue(
               encoder.encode(
-                csvLine(["Zeitpunkt", "Akteur-ID", "Aktion", "Zugang", "Ergebnis", "Objekt-ID", "Ereignis-ID"]),
+                csvLine([
+                  "Zeitpunkt",
+                  "Akteur-ID",
+                  "Aktion",
+                  "Zugang",
+                  "Ergebnis",
+                  "Objekt-ID",
+                  "Ereignis-ID",
+                  "Berechtigungsentscheidung",
+                ]),
               ),
             );
           },
@@ -182,6 +219,7 @@ export function adminAuditRoutes(database: AppDatabase) {
                     row.outcome,
                     row.objectId ?? "",
                     row.id,
+                    row.decision ? JSON.stringify(row.decision) : "",
                   ]),
                 )
                 .join("");

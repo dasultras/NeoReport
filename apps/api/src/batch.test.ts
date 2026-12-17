@@ -41,10 +41,12 @@ const untouched = new Proxy({} as never, {
 
 function fakeDatabase(row: Row | undefined) {
   const updates: Partial<Row>[] = [];
+  const decisions: unknown[] = [];
   const database = {
     select: (fields?: unknown) => ({
       from: () => (fields ? queryResult([{ key: "hr", role: "member" }]) : { where: async () => (row ? [row] : []) }),
     }),
+    insert: () => ({ values: (rows: unknown[]) => decisions.push(...rows) }),
     update: () => ({
       set: (values: Partial<Row>) => ({
         where: async () => {
@@ -53,7 +55,7 @@ function fakeDatabase(row: Row | undefined) {
       }),
     }),
   } as unknown as AppDatabase;
-  return { database, updates };
+  return { database, updates, decisions };
 }
 
 function queryResult(rows: unknown[]) {
@@ -216,11 +218,19 @@ describe("POST /api/v1/batches validates every item before anything is stored", 
 describe("batch worker", () => {
   test("download stores a PDF/A-3b in the shared PDF store", async () => {
     const row = renderRow({});
-    const { database, updates } = fakeDatabase(row);
+    const { database, updates, decisions } = fakeDatabase(row);
 
     await runBatchItem({ database, pdfs }, { renderId: row.id, payload: example });
 
     expect(updates).toEqual([{ status: "succeeded", error: null, commitSha: repo.commitSha }]);
+    expect(decisions).toMatchObject([
+      {
+        actorId: "alice",
+        channel: "system",
+        action: "template.access",
+        decision: { repository: "demo", commit: repo.commitSha, rule: "access.json", reason: "granted" },
+      },
+    ]);
     const pdf = await pdfs.read(row.id);
     expect(await extractEnvelope(pdf!)).toMatchObject({ manifest: { templateRepoId: "demo", templateId: "rechnung" } });
   }, 30_000);

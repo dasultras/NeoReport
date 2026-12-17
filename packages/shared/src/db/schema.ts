@@ -11,7 +11,7 @@ import {
   uuid,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import type { Grants } from "../access";
+import type { AccessDecision, Grants } from "../access";
 import { user, organization } from "./auth-schema";
 
 export * from "./auth-schema";
@@ -113,6 +113,21 @@ export const accessReview = pgTable("access_review", {
   changes: jsonb("changes").$type<{ path: string; grants: Grants | null }[]>().notNull(),
 });
 
+export const templateReview = pgTable(
+  "template_review",
+  {
+    repository: text("repository").notNull(),
+    sourceHash: text("source_hash").notNull(),
+    base: text("base").notNull(),
+    sha: text("sha").notNull(),
+    authorId: text("author_id").notNull(),
+    branch: text("branch").notNull(),
+    paths: jsonb("paths").$type<string[]>().notNull(),
+    templates: jsonb("templates").$type<{ id: string; path: string; title: string }[]>().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.repository, table.sha] })],
+);
+
 export const renderTarget = pgEnum("render_target", ["download", "create", "version"]);
 export const renderStatus = pgEnum("render_status", ["pending", "succeeded", "failed", "cancelled"]);
 
@@ -154,6 +169,17 @@ export const render = pgTable(
 );
 
 export const auditActions = [
+  "oidc.stage",
+  "oidc.switch",
+  "oidc.link",
+  "oidc.cancel",
+  "oidc.recovery.issue",
+  "oidc.recovery.redeem",
+  "template.submit",
+  "template.publish",
+  "template.discard",
+  "template.preview",
+  "template.access",
   "role.save",
   "role.assign",
   "role.remove",
@@ -200,6 +226,7 @@ export const auditEvent = pgTable(
     channel: text("channel", { enum: auditChannels }).notNull(),
     outcome: text("outcome", { enum: auditOutcomes }).notNull(),
     objectId: text("object_id"),
+    decision: jsonb("decision").$type<AccessDecision>(),
   },
   (table) => [index("audit_event_created_at_id_idx").on(table.createdAt, table.id)],
 );
@@ -257,3 +284,24 @@ export const mcpRevocation = pgTable(
   },
   (table) => [primaryKey({ columns: [table.userId, table.clientId] })],
 );
+
+export const oidcSettings = pgTable("oidc_settings", {
+  id: text("id", { enum: ["active", "pending", "environment"] }).primaryKey(),
+  revision: uuid("revision").defaultRandom().notNull(),
+  issuer: text("issuer").notNull(),
+  clientId: text("client_id").notNull(),
+  discoveryUrl: text("discovery_url").notNull(),
+  encryptedSecret: text("encrypted_secret"),
+});
+
+export const oidcChallenge = pgTable("oidc_challenge", {
+  digest: text("digest").primaryKey(),
+  purpose: text("purpose", { enum: ["recovery", "redeem", "link"] }).notNull(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  sessionId: text("session_id"),
+  revision: uuid("revision"),
+  identity: text("identity").unique(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});

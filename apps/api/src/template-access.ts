@@ -1,4 +1,11 @@
-import { actions, resolveAccess, type AccessRules, type Action, type Grants } from "@neoreport/shared/access";
+import {
+  actions,
+  resolveAccess,
+  type AccessDecision,
+  type AccessRules,
+  type Action,
+  type Grants,
+} from "@neoreport/shared/access";
 import type { AppDatabase } from "@neoreport/shared/db";
 import { groupMember, localGroup, member } from "@neoreport/shared/db/schema";
 import { eq } from "drizzle-orm";
@@ -55,7 +62,20 @@ export function validateGroups(rules: AccessRules, groups: ReadonlySet<string>):
   }
 }
 
-export async function activeGroups(database: Pick<AppDatabase, "select">, userId: string): Promise<Set<string>> {
+type Source = AccessDecision["sources"][string][number];
+
+export class AccessGroups extends Set<string> {
+  readonly sources = new Map<string, Source[]>();
+  readonly decisions = new Map<string, AccessDecision>();
+
+  include(key: string, source: Source) {
+    this.add(key);
+    const list = this.sources.get(key) ?? [];
+    if (!list.includes(source)) this.sources.set(key, [...list, source]);
+  }
+}
+
+export async function activeGroups(database: Pick<AppDatabase, "select">, userId: string) {
   const [memberships, external] = await Promise.all([
     database
       .select({ key: localGroup.key })
@@ -65,12 +85,54 @@ export async function activeGroups(database: Pick<AppDatabase, "select">, userId
       .where(eq(groupMember.userId, userId)),
     externalMemberships(database, userId),
   ]);
-  return new Set([...memberships, ...external].map((row) => row.key));
+  const groups = new AccessGroups();
+  for (const { key } of memberships) groups.include(key, "manual");
+  for (const { key } of external) groups.include(key, "oidc");
+  return groups;
 }
 
-export function permitted(repo: TemplateRepo, folder: string, groups: ReadonlySet<string>, action: Action): boolean {
-  const { grants } = resolveAccess(repo.access, folder, groups);
-  return Object.values(grants).some((allowed) => allowed.includes(action));
+function grantedBy(groups: ReadonlySet<string>, key: string, action: Action) {
+  if (!groups.has(key)) return [];
+  const sources = groups instanceof AccessGroups ? (groups.sources.get(key) ?? []) : ["manual" as const];
+  return action === "use" ? sources : sources.filter((source) => source !== "dms");
+}
+
+export function hasGrant(repo: TemplateRepo, groups: ReadonlySet<string>, action: Action) {
+  return [...repo.access.values()].some((rule) =>
+    Object.entries(rule).some(
+      ([key, allowed]) => allowed.includes(action) && grantedBy(groups, key, action).length > 0,
+    ),
+  );
+}
+
+export function permitted(
+  repo: TemplateRepo,
+  folder: string,
+  groups: ReadonlySet<string>,
+  action: Action,
+  scope: "catalog" | "direct" = "direct",
+): boolean {
+  const { path: rule, grants } = resolveAccess(repo.access, folder, groups);
+  const sources: AccessDecision["sources"] = Object.create(null);
+  for (const [key, allowed] of Object.entries(grants)) {
+    if (!allowed.includes(action)) continue;
+    const matches = grantedBy(groups, key, action);
+    if (matches.length) sources[key] = matches;
+  }
+  const granted = Object.keys(sources).length > 0;
+  if (groups instanceof AccessGroups) {
+    const decision: AccessDecision = {
+      repository: repo.source.id,
+      commit: repo.commitSha,
+      folder: scope === "catalog" ? null : folder,
+      rule,
+      action,
+      sources,
+      reason: granted ? "granted" : rule ? "no-grant" : "no-rule",
+    };
+    groups.decisions.set(JSON.stringify(decision), decision);
+  }
+  return granted;
 }
 
 export function usableTemplate(repo: TemplateRepo | undefined, templateId: string, groups: ReadonlySet<string>) {
