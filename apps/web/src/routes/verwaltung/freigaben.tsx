@@ -18,6 +18,7 @@ import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import {
   accessRows,
+  groupActions,
   membershipSources,
   impact,
   labels,
@@ -50,9 +51,10 @@ function PersonRights({ directory, id, rows }: { directory: Directory; id: strin
           <code className="text-xs wrap-anywhere">{row.before.path}</code>
           {groups.map(
             (g) =>
-              row.before.grants[g.key] && (
+              groupActions(row.before.grants, g.key) && (
                 <p key={g.id}>
-                  {g.name} · {membershipSources(g, id).join(", ")} · {actionNames(row.before.grants[g.key]!)}
+                  {g.name} · {membershipSources(g, id).join(", ")} ·{" "}
+                  {actionNames(groupActions(row.before.grants, g.key)!)}
                 </p>
               ),
           )}
@@ -300,7 +302,7 @@ export function AccessView({ directory }: { directory: Directory }) {
             <div className="flex flex-wrap items-center gap-5 rounded-lg bg-muted p-3 text-sm">
               {batch.length} ausgewählt
               {actions.map((action) => {
-                const count = batch.filter((r) => r.after.grants[matrixGroup]?.includes(action)).length;
+                const count = batch.filter((r) => groupActions(r.after.grants, matrixGroup)?.includes(action)).length;
                 return (
                   <label key={action} className="flex items-center gap-2">
                     <Checkbox
@@ -334,7 +336,7 @@ export function AccessView({ directory }: { directory: Directory }) {
                   )}
                   {visible.map((row) => {
                     const name = row.path ? row.key : row.repo.id;
-                    const assigned = groups.filter((g) => row.after.grants[g.key]);
+                    const assigned = groups.filter((g) => groupActions(row.after.grants, g.key));
                     const inherited = !row.own && row.after.path !== null;
                     return (
                       <div
@@ -390,14 +392,16 @@ export function AccessView({ directory }: { directory: Directory }) {
                                   }
                                 >
                                   {g.name}
-                                  <span className="block text-xs">{actionNames(row.after.grants[g.key]!)}</span>
+                                  <span className="block text-xs">
+                                    {actionNames(groupActions(row.after.grants, g.key)!)}
+                                  </span>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent>
                                   {actions.map((a) => (
                                     <DropdownMenuCheckboxItem
                                       key={a}
                                       closeOnClick={false}
-                                      checked={row.after.grants[g.key]?.includes(a)}
+                                      checked={groupActions(row.after.grants, g.key)?.includes(a)}
                                       onCheckedChange={(allow) => toggle([row], g.key, a, allow)}
                                     >
                                       {labels[a]}
@@ -440,7 +444,7 @@ export function AccessView({ directory }: { directory: Directory }) {
                                 aria-label={labels[a] + " für " + name}
                                 className={inherited ? "opacity-60" : ""}
                                 disabled={!editable(row)}
-                                checked={!!row.after.grants[matrixGroup]?.includes(a)}
+                                checked={!!groupActions(row.after.grants, matrixGroup)?.includes(a)}
                                 onCheckedChange={(allow) => toggle([row], matrixGroup, a, allow)}
                               />
                             ))}
@@ -477,7 +481,7 @@ export function AccessView({ directory }: { directory: Directory }) {
                               <label key={a} className="flex min-h-9 items-center gap-2 text-xs">
                                 <Checkbox
                                   disabled={!editable(focused)}
-                                  checked={!!focused.after.grants[g.key]?.includes(a)}
+                                  checked={!!groupActions(focused.after.grants, g.key)?.includes(a)}
                                   onCheckedChange={(allow) => toggle([focused], g.key, a, allow)}
                                 />
                                 {labels[a]}
@@ -550,11 +554,11 @@ export function AccessView({ directory }: { directory: Directory }) {
                           <code className="wrap-anywhere">{rulePath(r.path)}</code>
                           <p>{r.own ? "Eigene Regel" : "Vererben"}</p>
                           {groups
-                            .filter((g) => r.before.grants[g.key] || r.after.grants[g.key])
+                            .filter((g) => groupActions(r.before.grants, g.key) || groupActions(r.after.grants, g.key))
                             .map((g) => (
                               <p key={g.id}>
-                                {g.name} · {actionNames(r.before.grants[g.key] ?? []) || "–"} →{" "}
-                                {actionNames(r.after.grants[g.key] ?? []) || "–"}
+                                {g.name} · {actionNames(groupActions(r.before.grants, g.key) ?? []) || "–"} →{" "}
+                                {actionNames(groupActions(r.after.grants, g.key) ?? []) || "–"}
                               </p>
                             ))}
                         </div>

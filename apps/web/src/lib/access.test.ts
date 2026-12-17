@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { accessRows, impact, setGrant, type Directory, type Changes } from "./access";
+import { accessRows, impact, setGrant, userActions, type Directory, type Changes } from "./access";
 
 const repo: Directory["repositories"][number] = {
   id: "hr",
@@ -46,4 +46,13 @@ test("counts an external member once even if two mappings or a manual source gra
     const groups = directory.groups.map((group) => (group.key === "hr" ? { ...group, members, external } : group));
     expect(impact(rows, { ...directory, groups })).toMatchObject([{ user: { id: "jan" }, lost: ["use"] }]);
   }
+});
+
+test("treats a group named constructor like any other group", () => {
+  const keys = ["constructor"];
+  const empty = accessRows(repo, new Map())[3]!.after.grants;
+  expect(userActions(empty, keys)).toEqual([]);
+  const grants = setGrant(empty, "constructor", "use", true);
+  expect(userActions(grants, keys)).toEqual(["use"]);
+  expect(userActions(setGrant(grants, "constructor", "use", false), keys)).toEqual([]);
 });

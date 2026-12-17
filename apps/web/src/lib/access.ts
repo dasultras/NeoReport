@@ -47,16 +47,20 @@ export function accessRows(repo: Repository, changes: Changes) {
 }
 export type Row = ReturnType<typeof accessRows>[number];
 
+export function groupActions(grants: Grants, key: string) {
+  return Object.hasOwn(grants, key) ? grants[key] : undefined;
+}
+
 export function setGrant(grants: Grants, group: string, action: Action, allow: boolean) {
   const result = { ...grants };
-  const selected = actions.filter((item) => (item === action ? allow : grants[group]?.includes(item)));
+  const selected = actions.filter((item) => (item === action ? allow : groupActions(grants, group)?.includes(item)));
   if (selected.length) result[group] = selected;
   else delete result[group];
   return result;
 }
 
 export function userActions(grants: Grants, keys: string[]) {
-  return actions.filter((action) => keys.some((key) => grants[key]?.includes(action)));
+  return actions.filter((action) => keys.some((key) => groupActions(grants, key)?.includes(action)));
 }
 
 export function impact(rows: Row[], { groups, users }: Directory) {
