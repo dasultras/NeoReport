@@ -16,7 +16,7 @@
 | ------------------ | ------------------------------------------------------ | ------------------------------------------------ |
 | d.velop documents  | Erste Enterprise-Integration                           | Ja; entwickeln aber nur manuelle Tests möglich   |
 | Paperless-ngx      | Dev und CI (Docker Compose, REST)                      | Ja; als Standardprodukt für CI Tests             |
-| Alfresco Community | Feature-Analyse (CMIS, Kontextmenü-Extensions, Rechte) | Nein; Referenz für den DMS-neutrale Entwickelung |
+| Alfresco Community | ACA interactions, SSO, permissions and version control | Yes, local Compose stack and Playwright tests    |
 | Sharepoint         | Feature-Analyse                                        | Nein; Referenz für den DMS-neutrale Entwickelung |
 
 ## Migration

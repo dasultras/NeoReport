@@ -11,6 +11,7 @@ const groupsSchema = z
 
 const dmsSchema = z.union([
   z.object({ DMS_ADAPTER: z.undefined().optional() }),
+  z.object({ DMS_ADAPTER: z.literal("alfresco"), ALFRESCO_URL: httpUrlSchema, ALFRESCO_APP_URL: httpUrlSchema }),
   z.object({ DMS_ADAPTER: z.literal("paperless"), PAPERLESS_URL: httpUrlSchema, PAPERLESS_TOKEN: z.string().min(1) }),
   z.object({
     DMS_ADAPTER: z.literal("dvelop"),
