@@ -61,7 +61,10 @@ const anmeldenRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "anmelden",
   beforeLoad: async () => {
-    if (!new URLSearchParams(window.location.search).has("sig") && (await me)?.sessionSource === "oidc") {
+    const search = new URLSearchParams(window.location.search);
+    if (search.has("oidc") || search.get("error") === "oidc_link" || window.location.hash.startsWith("#recovery="))
+      return;
+    if (!search.has("sig") && (await me)?.sessionSource === "oidc") {
       throw redirect({ to: "/", replace: true });
     }
   },
@@ -466,7 +469,12 @@ const verwaltungZugaengeRoute = createRoute({
     ])
       .then(async ([keys, grants]) => {
         if (!keys.ok || !grants.ok) throw new Error();
-        return { keys: await keys.json(), grants: await grants.json() };
+        const oidc =
+          (await me)?.role === "admin"
+            ? await api.api.v1.admin.oidc.$get({}, { init: { signal: abortController.signal } })
+            : undefined;
+        if (oidc && !oidc.ok) throw new Error();
+        return { keys: await keys.json(), grants: await grants.json(), oidc: await oidc?.json() };
       })
       .catch(() => {
         throw new Error("Die Zugänge konnten nicht geladen werden.");

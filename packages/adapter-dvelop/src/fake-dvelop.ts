@@ -8,7 +8,7 @@ type Category = {
   propertyFields: PropertyField[];
   required: string[];
 };
-type Version = { id: string; blob?: Uint8Array; alterationText: string; creationDate: string };
+type Version = { id: string; blob?: Uint8Array<ArrayBuffer>; alterationText: string; creationDate: string };
 type DmsObject = { id: string; category: string; properties: Record<string, string[]>; versions: Version[] };
 type Extension = { id: string; context: string; uriTemplate: string; [key: string]: unknown };
 const customExtensionPrefix = "dmsapp-custom-";
@@ -167,7 +167,7 @@ function seed() {
   ]);
   return {
     objects,
-    chunks: new Map<string, Uint8Array>(),
+    chunks: new Map<string, Uint8Array<ArrayBuffer>>(),
     children: new Map<string, Set<string>>([[fakeObjects.folder, new Set()]]),
     uniqueTags: new Map<string, string>(),
     extensions: new Map<string, Extension>(),

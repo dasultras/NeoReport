@@ -1,10 +1,10 @@
 import { CircleAlert, LogIn } from "lucide-react";
-import { useState } from "react";
+import { use, useState } from "react";
 import { AuthPage, authPrimaryAction } from "@/components/auth-page";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { appBase, authClient } from "@/lib/api";
+import { appBase, authClient, me } from "@/lib/api";
 import { clientUrl } from "@/lib/dvelop";
 
 export function AnmeldenPage() {
@@ -12,19 +12,53 @@ export function AnmeldenPage() {
     new URLSearchParams(window.location.search).has("error") ? "failed" : "idle",
   );
   const pending = status === "pending";
+  const user = use(me);
+  const search = new URLSearchParams(window.location.search);
+  const revision = search.get("oidc");
+  const [recovery] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("recovery"));
+  const link = recovery || (revision && user?.sessionSource === "oidc");
+
+  if (revision === "linked" || search.get("error") === "oidc_link") {
+    const linked = revision === "linked";
+    return (
+      <AuthPage title="Konto verknüpfen" heading={linked ? "Konto verknüpft" : "Verknüpfung fehlgeschlagen"}>
+        <p>
+          {linked
+            ? "Bis zum Wechsel meldest du dich weiter beim bisherigen Anbieter an."
+            : "Prüfe, ob dein Link noch gültig ist und das neue Konto dir gehört."}
+        </p>
+        <Button onClick={() => location.replace(appBase)}>Zurück zu NeoReport</Button>
+      </AuthPage>
+    );
+  }
 
   async function signIn() {
     setStatus("pending");
     const errorCallbackURL = new URL(`${appBase}anmelden`, window.location.origin);
-    const search = new URLSearchParams(window.location.search);
+    if (link) {
+      if (recovery) history.replaceState(null, "", location.pathname);
+      try {
+        const response = await fetch(appBase + "api/auth/oidc-link", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(recovery ? { recovery } : { revision }),
+        });
+        if (!response.ok) throw new Error();
+        location.replace((await response.json()).url);
+      } catch {
+        setStatus("failed");
+      }
+      return;
+    }
     search.delete("error");
     search.delete("error_description");
     const folder = search.get("alfrescoFolder");
     const documentId = search.get("alfrescoDocument");
     const repo = search.get("dvelopRepo");
     const doc = search.get("dvelopDoc");
-    const callbackURL =
-      repo && doc
+    const callbackURL = revision
+      ? appBase + "anmelden?" + new URLSearchParams({ oidc: revision })
+      : repo && doc
         ? clientUrl(repo, doc, search.get("mode") === "edit" ? "edit" : "create")
         : documentId && /^[a-f0-9-]{36}$/i.test(documentId)
           ? `${appBase}alfresco/${documentId}`
@@ -47,25 +81,48 @@ export function AnmeldenPage() {
   }
 
   return (
-    <AuthPage title="Anmelden">
-      <p className="text-muted-foreground">Melde dich mit dem Konto deiner Organisation an.</p>
+    <AuthPage
+      title="Anmelden"
+      heading={recovery ? "Admin-Zugang wiederherstellen" : revision ? "Neues Konto verknüpfen" : undefined}
+    >
+      <p className="text-muted-foreground">
+        {recovery
+          ? "Melde dich beim aktiven Anbieter an. Dein neues Konto erhält den bestehenden Admin-Zugang."
+          : link
+            ? `Du verknüpfst dein neues Konto mit ${user?.name}. Melde dich nur mit deinem eigenen Konto an.`
+            : revision
+              ? "Melde dich zuerst beim bisherigen Anbieter an."
+              : "Melde dich mit dem Konto deiner Organisation an."}
+      </p>
       {status === "failed" && (
         <Alert variant="destructive">
           <CircleAlert aria-hidden="true" />
           <AlertTitle>Die Anmeldung hat nicht geklappt.</AlertTitle>
-          <AlertDescription>Versuch es noch einmal.</AlertDescription>
+          <AlertDescription>
+            {recovery
+              ? "Fordere einen neuen Einmallink an."
+              : link
+                ? "Prüfe den Link und den neuen Anbieter."
+                : "Versuch es noch einmal."}
+          </AlertDescription>
         </Alert>
       )}
       <Button
         size="lg"
         className={authPrimaryAction}
-        disabled={pending}
+        disabled={pending || Boolean(recovery && status === "failed")}
         focusableWhenDisabled
         aria-busy={pending || undefined}
         onClick={signIn}
       >
         {pending ? <Spinner data-icon="inline-start" /> : <LogIn aria-hidden="true" data-icon="inline-start" />}
-        {pending ? "Weiterleitung…" : "Mit Single Sign-on anmelden"}
+        {pending
+          ? "Weiterleitung…"
+          : recovery
+            ? "Admin-Zugang verknüpfen"
+            : link
+              ? "Beim neuen Anbieter anmelden"
+              : "Mit Single Sign-on anmelden"}
       </Button>
     </AuthPage>
   );

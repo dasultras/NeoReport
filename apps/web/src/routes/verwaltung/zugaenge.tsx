@@ -1,6 +1,6 @@
 import { createColumnHelper } from "@tanstack/react-table";
 import { useLoaderData, useRouter } from "@tanstack/react-router";
-import type { InferResponseType } from "hono/client";
+import type { InferRequestType, InferResponseType } from "hono/client";
 import { Copy, Plus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ConfirmButton } from "@/components/confirm-button";
@@ -390,8 +390,139 @@ function McpAccess({ grants }: { grants: McpGrant[] }) {
   );
 }
 
+function OidcSettings({ settings }: { settings: InferResponseType<typeof admin.oidc.$get, 200> }) {
+  const { pending, locked, issuer, clientId } = settings;
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const router = useRouter();
+  async function save(json: InferRequestType<typeof admin.oidc.$post>["json"]) {
+    setSaving(true);
+    try {
+      const result = await admin.oidc.$post({ json });
+      if (!result.ok) throw new Error();
+      if ("activate" in json) {
+        location.replace(new URL("anmelden", document.baseURI));
+        return;
+      }
+      setEditing(false);
+      await router.invalidate();
+    } catch {
+      toast.add({
+        type: "error",
+        title: "Änderung fehlgeschlagen",
+        description: "Prüfe die Anmeldedaten und lade die Seite neu.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+  const link = pending && new URL("anmelden?oidc=" + pending.id, document.baseURI).href;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>Single Sign-on mit OpenID Connect</h2>
+        </CardTitle>
+        <CardDescription className="wrap-anywhere">
+          Aktiver Anbieter · {issuer} · Client-ID {clientId}
+          {locked && <span className="block">Durch Umgebungsvariablen festgelegt</span>}
+        </CardDescription>
+        {!locked && !pending && !editing && (
+          <CardAction>
+            <Button variant="outline" onClick={() => setEditing(true)}>
+              Anbieter wechseln
+            </Button>
+          </CardAction>
+        )}
+      </CardHeader>
+      {editing && (
+        <CardContent>
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const data = new FormData(event.currentTarget);
+              void save({
+                issuer: String(data.get("issuer")),
+                clientId: String(data.get("clientId")),
+                clientSecret: String(data.get("clientSecret")) || undefined,
+              });
+            }}
+          >
+            <p className="text-sm text-muted-foreground">
+              Registriere beim neuen Anbieter diese Callback-URL{" "}
+              <code className="break-all">{new URL("api/auth/callback/oidc", document.baseURI).href}</code>. Der
+              bisherige Anbieter bleibt bis zur Aktivierung verfügbar.
+            </p>
+            <div className="grid gap-3 md:grid-cols-3">
+              <Field>
+                <FieldLabel htmlFor="oidc-issuer">Issuer-URL</FieldLabel>
+                <Input autoFocus required id="oidc-issuer" name="issuer" type="url" maxLength={2048} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="oidc-client">Client-ID</FieldLabel>
+                <Input required id="oidc-client" name="clientId" maxLength={512} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="oidc-secret">Client-Secret (optional)</FieldLabel>
+                <Input
+                  id="oidc-secret"
+                  type="password"
+                  autoComplete="new-password"
+                  name="clientSecret"
+                  maxLength={4096}
+                />
+              </Field>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={saving} type="submit">
+                Wechsel vorbereiten
+              </Button>
+              <Button disabled={saving} variant="outline" type="button" onClick={() => setEditing(false)}>
+                Abbrechen
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      )}
+      {pending && link && (
+        <CardContent className="flex flex-col gap-3">
+          <p className="font-semibold wrap-anywhere">
+            Neuer Anbieter · {pending.issuer} · Client-ID {pending.clientId}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            {pending.verified
+              ? "Dein neues Konto ist verknüpft."
+              : "Melde dich beim neuen Anbieter an, um dein Konto zu verknüpfen."}{" "}
+            Teile den Link vor der Aktivierung mit allen, die ihre bisherigen Rechte behalten sollen. Verknüpfungen
+            gelten 24 Stunden bis zur Aktivierung.
+          </p>
+          <p className="text-sm">Verknüpfte Konten · {pending.linked}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            {!pending.verified && <Button onClick={() => location.assign(link)}>Neues Konto verknüpfen</Button>}
+            <Button variant="outline" onClick={() => void copy(link)}>
+              <Copy data-icon="inline-start" aria-hidden="true" />
+              Link kopieren
+            </Button>
+            <ConfirmButton
+              label="Anbieter aktivieren"
+              title="Anbieter wechseln und alle abmelden?"
+              description="Alle Sitzungen und MCP-Freigaben enden. Nur verknüpfte Konten behalten beim neuen Anbieter ihre bisherigen Rechte. Externe Gruppen müssen neu bestätigt werden."
+              disabled={!pending.verified || saving}
+              onConfirm={() => void save({ activate: pending.id })}
+            />
+            <Button variant="outline" disabled={saving} onClick={() => void save({ cancel: pending.id })}>
+              Wechsel abbrechen
+            </Button>
+          </div>
+        </CardContent>
+      )}
+    </Card>
+  );
+}
+
 export function VerwaltungZugaengePage() {
-  const { keys, grants } = useLoaderData({ from: "/app/verwaltung/zugaenge" });
+  const { keys, grants, oidc } = useLoaderData({ from: "/app/verwaltung/zugaenge" });
   const heading = useRef<HTMLHeadingElement>(null);
   useDocumentTitle("Zugänge");
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);
@@ -402,10 +533,15 @@ export function VerwaltungZugaengePage() {
         <h1 ref={heading} tabIndex={-1} className="text-3xl font-bold tracking-[-0.03em] outline-none">
           Zugänge
         </h1>
-        <p className="text-muted-foreground">API-Schlüssel für Fachverfahren und MCP-Freigaben für KI-Agents.</p>
+        <p className="text-muted-foreground">
+          {oidc
+            ? "API-Schlüssel, MCP-Freigaben und Single Sign-on."
+            : "API-Schlüssel für Fachverfahren und MCP-Freigaben für KI-Agents."}
+        </p>
       </header>
       <ApiKeys keys={keys} />
       <McpAccess grants={grants} />
+      {oidc && <OidcSettings settings={oidc} />}
     </>
   );
 }

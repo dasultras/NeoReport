@@ -94,8 +94,13 @@ const envSchema = z
       env.OIDC_DISCOVERY_URL ?? `${env.OIDC_ISSUER.replace(/\/+$/, "")}/.well-known/openid-configuration`,
   }));
 
-export type Environment = z.infer<typeof envSchema>;
+export type Environment = z.infer<typeof envSchema> & { OIDC_LOCKED: boolean };
 
 export function parseEnv(source: Record<string, string | undefined>): Environment {
-  return envSchema.parse(source);
+  return {
+    ...envSchema.parse(source),
+    OIDC_LOCKED: [source.OIDC_ISSUER, source.OIDC_CLIENT_ID, source.OIDC_CLIENT_SECRET, source.OIDC_DISCOVERY_URL].some(
+      (setting) => setting !== undefined,
+    ),
+  };
 }

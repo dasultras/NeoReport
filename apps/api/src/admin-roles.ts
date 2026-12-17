@@ -1,6 +1,7 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { AppDatabase } from "@neoreport/shared/db";
 import { account, member, organization, organizationRole } from "@neoreport/shared/db/schema";
+import { oidcProvider } from "./oidc-provider";
 import { currentOidcIdentity } from "./oidc-groups";
 import { and, eq } from "drizzle-orm";
 import { writeAudit } from "./admin-audit";
@@ -50,11 +51,12 @@ export async function permissionsFor(db: AppDatabase, organizationId: string, ro
 
 async function roleState(db: Pick<AppDatabase, "select">, organizationId: string) {
   const roles = await roleCatalog(db, organizationId);
+  const { issuer } = await oidcProvider(db);
   const links = await db
     .select({ id: account.userId, identity: account.accountId })
     .from(account)
     .where(eq(account.providerId, "oidc"));
-  const verified = new Set(links.filter((l) => currentOidcIdentity(l.identity)).map((l) => l.id));
+  const verified = new Set(links.filter((l) => currentOidcIdentity(l.identity, issuer)).map((l) => l.id));
   const users = await db
     .select({ userId: member.userId, role: member.role })
     .from(member)

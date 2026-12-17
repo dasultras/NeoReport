@@ -34,7 +34,10 @@ import { roleRoutes, permissionsFor } from "./admin-roles";
 import { adminGroupRoutes } from "./admin-groups";
 import { adminMcpRoutes } from "./admin-mcp";
 import { auditV1Requests, recordAudit } from "./audit-request";
-import { auth, handleAuthRequest, machineKeyConfigIds } from "./auth";
+import { adminOidcRoutes } from "./admin-oidc";
+import { currentOidcIdentity } from "./oidc-groups";
+import { oidcProvider } from "./oidc-provider";
+import { auth, handleAuthRequest, machineKeyConfigIds, oidcAuth } from "./auth";
 import { batchRoutes } from "./batch";
 import { database } from "./db";
 import { hashOperation, versionPayload } from "./dms-documents";
@@ -68,10 +71,14 @@ const alfresco =
         baseUrl: env.ALFRESCO_URL,
         appUrl: env.ALFRESCO_APP_URL,
         accessToken: async (headers: Headers) => {
-          const accounts = await auth.api.listUserAccounts({ headers });
-          const account = accounts.find(({ providerId }) => providerId === "oidc");
+          const configured = await oidcAuth();
+          const accounts = await configured.api.listUserAccounts({ headers });
+          const { issuer } = await oidcProvider(database);
+          const account = accounts.find(
+            ({ providerId, accountId }) => providerId === "oidc" && currentOidcIdentity(accountId, issuer),
+          );
           if (!account) throw new Error("Missing OIDC account");
-          const { accessToken } = await auth.api.getAccessToken({ headers, body: { accountId: account.id } });
+          const { accessToken } = await configured.api.getAccessToken({ headers, body: { accountId: account.id } });
           if (!accessToken) throw new Error("Missing Alfresco access token");
           return accessToken;
         },
@@ -1121,6 +1128,7 @@ const routes = app
     }
   })
   .route("/", batchRoutes({ boss, database, dms: batchDms, pdfs }))
+  .route("/", adminOidcRoutes)
   .route("/", adminApiKeyRoutes)
   .route("/", adminAuditRoutes(database))
   .route("/", adminGroupRoutes(database))

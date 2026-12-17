@@ -2,6 +2,7 @@ import { defaultOrganization } from "./rbac";
 import { z } from "@hono/zod-openapi";
 import { writeAudit } from "./admin-audit";
 import { decode } from "hono/jwt";
+import { oidcProvider } from "./oidc-provider";
 import { currentOidcIdentity, oidcIdentity } from "./oidc-groups";
 import type { AppDatabase } from "@neoreport/shared/db";
 import {
@@ -56,6 +57,7 @@ export async function linkDmsAccount(
   return db.transaction(async (tx) => {
     const [profile] = await tx.select().from(dmsIdentity).where(eq(dmsIdentity.id, accountId)).for("update");
     if (!profile) return false;
+    const { issuer } = await oidcProvider(tx);
     const links = await tx
       .select({ identity: account.accountId, idToken: account.idToken })
       .from(account)
@@ -68,14 +70,14 @@ export async function linkDmsAccount(
           eq(account.providerId, "oidc"),
         ),
       );
-    const oidc = links.find((l) => currentOidcIdentity(l.identity));
+    const oidc = links.find((l) => currentOidcIdentity(l.identity, issuer));
     if (!oidc) return false;
     if (action === "dms.link.auto") {
       if (!oidc.idToken) return false;
       // INVARIANT: Better Auth verified this stored ID token before accepting the OIDC account.
       const { payload } = decode(oidc.idToken);
       if (
-        payload.iss !== env.OIDC_ISSUER ||
+        payload.iss !== issuer ||
         typeof payload.sub !== "string" ||
         oidcIdentity(payload.iss, payload.sub) !== oidc.identity ||
         payload.email_verified !== true ||

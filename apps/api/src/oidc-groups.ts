@@ -1,12 +1,19 @@
 import type { AppDatabase } from "@neoreport/shared/db";
-import { account, groupMapping, groupProof, member, localGroup } from "@neoreport/shared/db/schema";
-import { parseEnv } from "@neoreport/shared/env";
+import {
+  account,
+  groupMapping,
+  groupProof,
+  member,
+  localGroup,
+  oidcChallenge,
+  oidcSettings,
+} from "@neoreport/shared/db/schema";
+import { configuredProvider } from "./oidc-provider";
 import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { z } from "@hono/zod-openapi";
 
-const configuredIssuer = parseEnv(process.env).OIDC_ISSUER;
-
 export async function pruneGroupProofs(db: AppDatabase) {
+  await db.delete(oidcChallenge).where(lte(oidcChallenge.expiresAt, sql`now()`));
   await db.delete(groupProof).where(lte(groupProof.expiresAt, sql`now()`));
 }
 
@@ -14,7 +21,7 @@ export function oidcIdentity(issuer: string, subject: string): string {
   return JSON.stringify([issuer, subject]);
 }
 
-export function currentOidcIdentity(identity: string) {
+export function currentOidcIdentity(identity: string, configuredIssuer: string) {
   return identity.startsWith("[" + JSON.stringify(configuredIssuer) + ",");
 }
 
@@ -36,6 +43,8 @@ export async function confirmGroups(
 }
 
 export function externalMemberships(db: Pick<AppDatabase, "select">, userId?: string) {
+  const { issuer, locked } = configuredProvider();
+  const active = db.select({ issuer: oidcSettings.issuer }).from(oidcSettings).where(eq(oidcSettings.id, "active"));
   return db
     .select({
       key: localGroup.key,
@@ -56,7 +65,7 @@ export function externalMemberships(db: Pick<AppDatabase, "select">, userId?: st
     .where(
       and(
         eq(account.providerId, "oidc"),
-        eq(groupProof.issuer, configuredIssuer),
+        eq(groupProof.issuer, locked ? issuer : sql`coalesce((${active}),${issuer})`),
         gt(groupProof.expiresAt, sql`now()`),
         userId !== undefined ? eq(account.userId, userId) : undefined,
       ),

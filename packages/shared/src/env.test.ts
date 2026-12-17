@@ -64,6 +64,17 @@ describe("environment", () => {
     expect(() => parseEnv({ ...source, DVELOP_REQUIRE_OIDC: "nope" })).toThrow();
   });
 
+  test("locks sign-in only when a provider setting is explicitly provisioned", () => {
+    expect(parseEnv({}).OIDC_LOCKED).toBe(false);
+    for (const setting of [
+      { OIDC_ISSUER: "https://id.example.test" },
+      { OIDC_CLIENT_SECRET: "secret" },
+      { OIDC_DISCOVERY_URL: "https://id.example.test/discovery" },
+      { OIDC_CLIENT_ID: "test" },
+    ])
+      expect(parseEnv(setting).OIDC_LOCKED).toBe(true);
+  });
+
   test("derives the discovery URL from an issuer with trailing slash", () => {
     expect(parseEnv({ OIDC_ISSUER: "https://login.example.com/tenant/" }).OIDC_DISCOVERY_URL).toBe(
       "https://login.example.com/tenant/.well-known/openid-configuration",

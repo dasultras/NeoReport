@@ -16,13 +16,14 @@ import {
   member,
   user,
 } from "@neoreport/shared/db/schema";
-import { parseEnv, templateSourceSchema } from "@neoreport/shared/env";
+import { templateSourceSchema } from "@neoreport/shared/env";
 import { and, eq, sql } from "drizzle-orm";
 import { writeAudit, type AuditAction } from "./admin-audit";
 import { type AppEnv, requireAdmin, requireAction } from "./rbac";
 import { actions, rulePath } from "@neoreport/shared/access";
 import { accessFolders, gitEnv, loadTemplateRepo, templateRepos } from "./templates";
 import { dmsOrigin, dmsMappings, loginPolicy } from "./dms-access";
+import { oidcProvider } from "./oidc-provider";
 import { externalMemberships } from "./oidc-groups";
 import { groupKey, validRule } from "./template-access";
 
@@ -208,7 +209,7 @@ export function adminGroupRoutes(db: AppDatabase) {
       c.header("Cache-Control", "private, no-store");
       return c.json(
         {
-          oidcIssuer: parseEnv(process.env).OIDC_ISSUER,
+          oidcIssuer: (await oidcProvider(db)).issuer,
           identities,
           dms,
           repositories: [...templateRepos.values()].map((repo) => {
@@ -464,7 +465,7 @@ export function adminGroupRoutes(db: AppDatabase) {
         } else {
           const adding = "addMapping" in change;
           const { issuer, externalGroup } = adding
-            ? { issuer: parseEnv(process.env).OIDC_ISSUER, externalGroup: change.addMapping }
+            ? { issuer: (await oidcProvider(tx)).issuer, externalGroup: change.addMapping }
             : change.removeMapping;
           const changed = adding
             ? await tx

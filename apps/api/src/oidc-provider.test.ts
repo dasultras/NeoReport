@@ -1,0 +1,314 @@
+import { sign } from "hono/jwt";
+import { generateKeyPairSync } from "node:crypto";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
+import {
+  account,
+  auditEvent,
+  groupProof,
+  member,
+  session,
+  oauthClient,
+  oauthConsent,
+  mcpRevocation,
+  oidcChallenge,
+  oidcSettings,
+} from "@neoreport/shared/db/schema";
+import { parseEnv } from "@neoreport/shared/env";
+import { makeSignature } from "better-auth/crypto";
+import { eq, or } from "drizzle-orm";
+import { syncOidcEnvironment, oidcProvider } from "./oidc-provider";
+import { oidcIdentity } from "./oidc-groups";
+
+const url = new URL(parseEnv(process.env).DATABASE_URL);
+const dbName = `neoreport_test_${crypto.randomUUID().replaceAll("-", "")}`;
+const owner = createDatabase(url.href);
+url.pathname = "/" + dbName;
+const adminPath = "/api/v1/admin/oidc";
+let db: typeof import("./db").database;
+let app: typeof import("./app").app;
+let auth: typeof import("./auth").auth;
+
+beforeAll(async () => {
+  await owner.$client.query(`CREATE DATABASE ${dbName}`);
+  process.env.DATABASE_URL = url.href;
+  delete process.env.DMS_ADAPTER;
+  for (const key of ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_DISCOVERY_URL"])
+    delete process.env[key];
+  process.env.BETTER_AUTH_URL = "http://localhost:5173";
+  process.env.BETTER_AUTH_SECRET = crypto.randomUUID();
+  ({ database: db } = await import("./db"));
+  await migrateDatabase(db);
+  ({ app } = await import("./app"));
+  ({ auth } = await import("./auth"));
+});
+
+afterAll(async () => {
+  await db?.$client.end();
+  await owner.$client.query(`DROP DATABASE IF EXISTS ${dbName}`);
+  await owner.$client.end();
+});
+
+async function signIn(name: string, role = "admin") {
+  const { internalAdapter, authCookies, secret } = await auth.$context;
+  const user = await internalAdapter.createUser(
+    { name, email: `${name}@example.test` },
+    { method: "oauth", oauth: { providerId: "oidc" } },
+  );
+  await db.update(member).set({ role }).where(eq(member.userId, user.id));
+  const login = await internalAdapter.createSession(user.id);
+  const cookie = `${authCookies.sessionToken.name}=${encodeURIComponent(`${login.token}.${await makeSignature(login.token, secret)}`)}`;
+  await db.insert(account).values({
+    id: user.id,
+    userId: user.id,
+    providerId: "oidc",
+    accountId: oidcIdentity(parseEnv(process.env).OIDC_ISSUER, user.id),
+  });
+  return { id: user.id, cookie };
+}
+
+function request(cookie: string, body?: object, route = adminPath) {
+  return app.request(route, {
+    method: body ? "POST" : "GET",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: body && JSON.stringify(body),
+  });
+}
+
+test("restricts provider changes to system admins and redacts staged secrets", async () => {
+  const { cookie } = await signIn("owner");
+  const staff = await signIn("staff", "member");
+  const stage = { issuer: "https://next.example.test", clientId: "new", clientSecret: "sensitive" };
+  expect((await request(staff.cookie, stage)).status).toBe(403);
+  expect((await request(cookie, { ...stage, issuer: "http://169.254.169.254" })).status).toBe(400);
+  expect((await request(cookie, stage)).status).toBe(204);
+  const state = (await (await request(cookie)).json()) as { pending: { id: string } };
+  expect(JSON.stringify(state)).not.toContain("sensitive");
+  const [stored] = await db.select().from(oidcSettings).where(eq(oidcSettings.id, "pending"));
+  expect(stored?.encryptedSecret).toBeTruthy();
+  expect(stored?.encryptedSecret).not.toContain("sensitive");
+  expect((await request(cookie, { activate: state.pending.id })).status).toBe(409);
+  expect((await request(cookie, { cancel: state.pending.id })).status).toBe(204);
+});
+
+const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+let nonce: string | null;
+let subject = "new-subject";
+let tokenExchange: (() => Promise<void>) | undefined;
+const provider = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  async fetch(req): Promise<Response> {
+    const path = new URL(req.url).pathname;
+    const profile = { sub: subject, email: "next-staff@example.test", email_verified: true, name: "Same email" };
+    if (path === "/.well-known/openid-configuration")
+      return Response.json({
+        issuer,
+        token_endpoint: issuer + "/token",
+        authorization_endpoint: issuer + "/authorize",
+        userinfo_endpoint: issuer + "/userinfo",
+        jwks_uri: issuer + "/keys",
+        id_token_signing_alg_values_supported: ["RS256"],
+      });
+    if (path === "/keys")
+      return Response.json({
+        keys: [{ ...publicKey.export({ format: "jwk" }), alg: "RS256", use: "sig", kid: "key" }],
+      });
+    if (path === "/token") {
+      await tokenExchange?.();
+      const now = Math.floor(Date.now() / 1000);
+      const id_token = await sign(
+        { ...profile, iss: issuer, aud: "new", iat: now, exp: now + 300, nonce },
+        { ...privateKey.export({ format: "jwk" }), kid: "key" },
+        "RS256",
+      );
+      return Response.json({ access_token: "access", token_type: "Bearer", id_token, expires_in: 300 });
+    }
+    if (path === "/userinfo") return Response.json(profile);
+    return new Response(null, { status: 404 });
+  },
+});
+const issuer: string = provider.url.origin;
+afterAll(() => provider.stop(true));
+
+async function authorize(cookie: string, body: object, route = "/api/auth/oidc-link") {
+  const start = await request(cookie, body, route);
+  expect(start.status).toBe(200);
+  const authorization = new URL(((await start.json()) as { url: string }).url);
+  expect(authorization.origin).toBe(issuer);
+  nonce = authorization.searchParams.get("nonce");
+  const state = authorization.searchParams.get("state");
+  const stateCookie = start.headers
+    .getSetCookie()
+    .map((row) => row.split(";")[0])
+    .join("; ");
+  return (sessionCookie = cookie) =>
+    request(sessionCookie + "; " + stateCookie, undefined, `/api/auth/callback/oidc?state=${state}&code=abc`);
+}
+
+test("binds a verified second login to the original session and local ID, revoking all old sessions and proofs", async () => {
+  const admin = await signIn("next-admin");
+  const staff = await signIn("next-staff", "member");
+  subject = "new-subject";
+  await db.insert(oauthClient).values({ id: "agent", clientId: "agent", redirectUris: [] });
+  await db.insert(oauthConsent).values({
+    id: "grant",
+    clientId: "agent",
+    userId: admin.id,
+    scopes: ["openid", "templates:edit"],
+    resources: [],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  const original = parseEnv(process.env).OIDC_ISSUER;
+  const identity = oidcIdentity(original, admin.id);
+  await db
+    .insert(groupProof)
+    .values({ identity, issuer: original, groups: ["admin"], expiresAt: new Date(Date.now() + 300000) });
+  expect((await request(admin.cookie, { issuer, clientId: "new" })).status).toBe(204);
+  const { pending } = (await (await request(admin.cookie)).json()) as { pending: { id: string } };
+  const wrongSession = await authorize(admin.cookie, { revision: pending.id });
+  expect((await wrongSession(staff.cookie)).headers.get("location")).toContain("error");
+  expect((await request(admin.cookie, { activate: pending.id })).status).toBe(409);
+  subject = "staff-subject";
+  const memberLink = await authorize(staff.cookie, { revision: pending.id });
+  expect((await memberLink()).headers.get("location")).toContain("oidc=linked");
+  const takeover = await authorize(admin.cookie, { revision: pending.id });
+  expect((await takeover()).headers.get("location")).toContain("error");
+  subject = "new-subject";
+  const callback = await authorize(admin.cookie, { revision: pending.id });
+  expect((await callback()).headers.get("location")).toContain("/verwaltung/zugaenge");
+  expect(
+    await db
+      .select()
+      .from(account)
+      .where(eq(account.accountId, oidcIdentity(issuer, subject))),
+  ).toHaveLength(0);
+  expect((await request(admin.cookie, { activate: pending.id })).status).toBe(204);
+  expect(await db.select().from(session)).toHaveLength(0);
+  expect(await db.select().from(groupProof)).toHaveLength(0);
+  expect(await db.select().from(oauthConsent)).toHaveLength(0);
+  expect(await db.select().from(mcpRevocation)).toMatchObject([{ userId: admin.id, clientId: "agent" }]);
+  expect(
+    await db
+      .select()
+      .from(account)
+      .where(eq(account.accountId, oidcIdentity(issuer, subject))),
+  ).toMatchObject([{ userId: admin.id }]);
+  expect(
+    await db
+      .select()
+      .from(account)
+      .where(eq(account.accountId, oidcIdentity(issuer, "staff-subject"))),
+  ).toMatchObject([{ userId: staff.id }]);
+  subject = "same-email-stranger";
+  const stranger = await authorize("", { provider: "oidc", callbackURL: "/" }, "/api/auth/sign-in/social");
+  expect((await stranger()).headers.get("location")).toContain("error");
+  expect(await db.select().from(session)).toHaveLength(0);
+  subject = "new-subject";
+  const delayed = await authorize("", { provider: "oidc", callbackURL: "/" }, "/api/auth/sign-in/social");
+  tokenExchange = async () => {
+    await db.update(oidcSettings).set({ revision: crypto.randomUUID() }).where(eq(oidcSettings.id, "active"));
+  };
+  await delayed();
+  tokenExchange = undefined;
+  expect(await db.select().from(session)).toHaveLength(0);
+  const login = await authorize("", { provider: "oidc", callbackURL: "/" }, "/api/auth/sign-in/social");
+  expect((await login()).headers.get("location")).not.toContain("error");
+  expect(await db.select().from(session)).toMatchObject([{ userId: admin.id }]);
+  expect(await db.select().from(auditEvent).where(eq(auditEvent.action, "oidc.switch"))).toMatchObject([
+    { actorId: admin.id },
+  ]);
+});
+
+async function issue(id: string) {
+  const child = Bun.spawn([process.execPath, "--no-env-file", "apps/api/src/oidc-recover.ts", "--user-id", id], {
+    env: { DATABASE_URL: url.href },
+    cwd: new URL("../../../", import.meta.url).pathname,
+    stderr: "pipe",
+  });
+  const output = await new Response(child.stdout).text();
+  return { code: await child.exited, output, stderr: await new Response(child.stderr).text() };
+}
+
+test("issues single-use, audited CLI recovery only to admins and rejects a different user's subject", async () => {
+  const existing = await signIn("recovery");
+  const nonAdmin = await signIn("member", "member");
+  await db
+    .insert(oidcSettings)
+    .values({ id: "active", issuer, clientId: "new", discoveryUrl: issuer + "/.well-known/openid-configuration" })
+    .onConflictDoNothing();
+  subject = "taken";
+  await db
+    .insert(account)
+    .values({ id: "other-user", providerId: "oidc", accountId: oidcIdentity(issuer, subject), userId: nonAdmin.id });
+  expect((await issue(nonAdmin.id)).code).not.toBe(0);
+  const expired = await issue(existing.id);
+  await db
+    .update(oidcChallenge)
+    .set({ expiresAt: new Date(0) })
+    .where(eq(oidcChallenge.userId, existing.id));
+  const expiredToken = new URLSearchParams(new URL(expired.output.trim()).hash.slice(1)).get("recovery");
+  expect((await request("", { recovery: expiredToken }, "/api/auth/oidc-link")).status).toBe(403);
+  const ticket = await issue(existing.id);
+  expect(ticket.code, ticket.stderr).toBe(0);
+  const recovery = new URLSearchParams(new URL(ticket.output.trim()).hash.slice(1)).get("recovery");
+  expect(recovery).toHaveLength(64);
+  const callback = await authorize("", { recovery });
+  expect((await request("", { recovery }, "/api/auth/oidc-link")).status).toBe(403);
+  expect((await callback()).headers.get("location")).toContain("error");
+  const second = await issue(existing.id);
+  subject = "fresh-recovery";
+  const fresh = await authorize("", {
+    recovery: new URLSearchParams(new URL(second.output.trim()).hash.slice(1)).get("recovery"),
+  });
+  expect((await fresh()).headers.get("location")).toEndWith("/anmelden");
+  expect(
+    await db
+      .select()
+      .from(account)
+      .where(eq(account.accountId, oidcIdentity(issuer, subject))),
+  ).toMatchObject([{ userId: existing.id }]);
+  const audit = await db
+    .select()
+    .from(auditEvent)
+    .where(or(eq(auditEvent.actorId, existing.id), eq(auditEvent.objectId, existing.id)))
+    .orderBy(auditEvent.createdAt);
+  expect(audit.map((row) => [row.action, row.outcome])).toEqual([
+    ["oidc.recovery.issue", "succeeded"],
+    ["oidc.recovery.issue", "succeeded"],
+    ["oidc.recovery.redeem", "failed"],
+    ["oidc.recovery.issue", "succeeded"],
+    ["oidc.recovery.redeem", "succeeded"],
+  ]);
+  expect(JSON.stringify(audit)).not.toContain(recovery!);
+});
+
+test("an environment override and its removal each invalidate old sessions and external proofs", async () => {
+  const { id } = await signIn("environment");
+  const active = await oidcProvider(db);
+  const proof = {
+    identity: oidcIdentity(active.issuer, id),
+    issuer: active.issuer,
+    groups: ["admin"],
+    expiresAt: new Date(Date.now() + 300000),
+  };
+  await db.insert(groupProof).values(proof);
+  process.env.OIDC_ISSUER = "https://corporate.example.test";
+  try {
+    await syncOidcEnvironment(db);
+    expect(await oidcProvider(db)).toMatchObject({ locked: true, issuer: "https://corporate.example.test" });
+    expect(await db.select().from(session)).toHaveLength(0);
+    expect(await db.select().from(groupProof)).toHaveLength(0);
+    await signIn("corporate");
+    await syncOidcEnvironment(db);
+    expect(await db.select().from(session)).toHaveLength(1);
+    await db.insert(groupProof).values(proof);
+  } finally {
+    delete process.env.OIDC_ISSUER;
+  }
+  await syncOidcEnvironment(db);
+  expect(await oidcProvider(db)).toMatchObject({ locked: false, issuer: active.issuer });
+  expect(await db.select().from(session)).toHaveLength(0);
+  expect(await db.select().from(groupProof)).toHaveLength(0);
+});
