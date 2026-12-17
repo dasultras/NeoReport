@@ -27,6 +27,18 @@ export function VerwaltungGruppenPage() {
   const [busy, setBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);
+  useEffect(() => {
+    let next = Infinity;
+    for (const group of groups) {
+      for (const entry of group.external) next = Math.min(next, Date.parse(entry.expiresAt));
+    }
+    if (!Number.isFinite(next)) return;
+    const timeout = window.setTimeout(
+      () => void router.invalidate(),
+      Math.min(2_147_483_647, Math.max(1000, next - Date.now())),
+    );
+    return () => window.clearTimeout(timeout);
+  }, [groups, router]);
   useDocumentTitle("Berechtigungen");
   const current = groups.find((group) => group.id === selected) ?? groups[0];
 
