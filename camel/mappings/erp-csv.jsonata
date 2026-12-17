@@ -1,0 +1,28 @@
+/* One ERP export per invoice, one row per item; the header columns repeat on every row */
+(
+  $amount := function($value) { $number($replace($value, ",", ".")) };
+  $head := $[0];
+  $count($distinct($.Rechnungsnummer)) = 1
+    ? {
+        "kunde": {
+          "name": $head.Kunde,
+          "strasse": $head.Strasse,
+          "plz": $head.PLZ,
+          "ort": $head.Ort,
+          "kundennummer": $head.Kundennummer
+        },
+        "rechnung": {
+          "nummer": $head.Rechnungsnummer,
+          "datum": $replace($head.Rechnungsdatum, /^(\d{2})\.(\d{2})\.(\d{4})$/, "$3-$2-$1"),
+          "bestellung": $head.Bestellung
+        },
+        "positionen": [$.{
+          "beschreibung": Artikel,
+          "menge": $amount(Menge),
+          "einheit": Einheit,
+          "einzelpreis": $amount(Einzelpreis),
+          "ust": $amount(USt)
+        }]
+      }
+    : $error("The CSV file must contain exactly one invoice")
+)
