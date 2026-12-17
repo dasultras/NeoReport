@@ -6,6 +6,8 @@ import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { AppDatabase } from "@neoreport/shared/db";
 import {
   accessReview,
+  account,
+  dmsIdentity,
   dmsLogin,
   dmsGroupMapping,
   groupMapping,
@@ -15,7 +17,7 @@ import {
   user,
 } from "@neoreport/shared/db/schema";
 import { parseEnv, templateSourceSchema } from "@neoreport/shared/env";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { writeAudit, type AuditAction } from "./admin-audit";
 import { type AppEnv, requireAdmin, requireAction } from "./rbac";
 import { actions, rulePath } from "@neoreport/shared/access";
@@ -88,6 +90,9 @@ const listRoute = createRoute({
         "application/json": {
           schema: z.object({
             oidcIssuer: z.string(),
+            identities: z
+              .array(z.object({ id: z.string(), name: z.string(), email: z.string(), userId: z.string().nullable() }))
+              .optional(),
             dms: z.object({ origin: z.string(), requireOidc: z.boolean(), locked: z.boolean() }).optional(),
             repositories: z.array(
               z.object({
@@ -171,11 +176,12 @@ function sourceHash(source: { url: string; branch: string }) {
 export function adminGroupRoutes(db: AppDatabase) {
   return new OpenAPIHono<AppEnv>()
     .openapi(listRoute, async (c) => {
-      const [groups, users, members, mappings, reviews, external, dms, sources] = await Promise.all([
+      const [groups, users, members, mappings, reviews, external, dms, sources, identities] = await Promise.all([
         db.select().from(localGroup).orderBy(localGroup.name),
         db
-          .select({ id: user.id, name: user.name, email: user.email })
+          .select({ id: user.id, name: user.name, email: sql<string>`coalesce(${dmsIdentity.email},${user.email})` })
           .from(user)
+          .leftJoin(dmsIdentity, eq(dmsIdentity.localUserId, user.id))
           .innerJoin(member, eq(member.userId, user.id))
           .where(eq(member.organizationId, c.get("membership").organization.id))
           .orderBy(user.name),
@@ -185,11 +191,25 @@ export function adminGroupRoutes(db: AppDatabase) {
         externalMemberships(db),
         loginPolicy(db),
         dmsMappings(db),
+        dmsOrigin && c.get("membership").role === "admin"
+          ? db
+              .select({
+                id: dmsIdentity.subject,
+                name: dmsIdentity.name,
+                email: dmsIdentity.email,
+                userId: account.userId,
+              })
+              .from(dmsIdentity)
+              .leftJoin(account, eq(account.id, dmsIdentity.id))
+              .where(eq(dmsIdentity.origin, dmsOrigin))
+              .orderBy(dmsIdentity.name)
+          : undefined,
       ]);
       c.header("Cache-Control", "private, no-store");
       return c.json(
         {
           oidcIssuer: parseEnv(process.env).OIDC_ISSUER,
+          identities,
           dms,
           repositories: [...templateRepos.values()].map((repo) => {
             const review = reviews.find((item) => item.repository === repo.source.id);

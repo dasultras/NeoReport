@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { AppDatabase } from "@neoreport/shared/db";
 import { account, member, organization, organizationRole } from "@neoreport/shared/db/schema";
-import { parseEnv } from "@neoreport/shared/env";
+import { currentOidcIdentity } from "./oidc-groups";
 import { and, eq } from "drizzle-orm";
 import { writeAudit } from "./admin-audit";
 import { actions, type AdminAction, type AppEnv, requireAdmin, systemRoles } from "./rbac";
@@ -24,7 +24,6 @@ const state = z.object({
   roles: z.array(z.object({ key: z.string(), system: z.boolean(), permissions })),
   assignments: z.array(z.object({ userId: z.string(), roles: z.array(z.string()), oidc: z.boolean() })),
 });
-const issuer = parseEnv(process.env).OIDC_ISSUER;
 
 async function roleCatalog(db: Pick<AppDatabase, "select">, organizationId: string) {
   const rows = await db
@@ -55,9 +54,7 @@ async function roleState(db: Pick<AppDatabase, "select">, organizationId: string
     .select({ id: account.userId, identity: account.accountId })
     .from(account)
     .where(eq(account.providerId, "oidc"));
-  const verified = new Set(
-    links.filter((l) => l.identity.startsWith("[" + JSON.stringify(issuer) + ",")).map((l) => l.id),
-  );
+  const verified = new Set(links.filter((l) => currentOidcIdentity(l.identity)).map((l) => l.id));
   const users = await db
     .select({ userId: member.userId, role: member.role })
     .from(member)

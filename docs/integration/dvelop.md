@@ -28,7 +28,21 @@ Der originale Direktimport verwendet die Session eines Servicebenutzers auf Basi
 - **Berechtigungen:** DMS-Lesen, Validieren, Hochladen, Versionieren und Verknüpfen unter derselben Benutzer-Session. NeoReport prüft für die Vorlage die Aktion `use` im jeweiligen Repository. Über das Dokument entscheidet d.velop. Kontext- und Versions-ID aus Browser oder PDF sind untrusted input. Der Adapter prüft ID, Objekttyp, Kategorie, passende Verknüpfung und Rechte erneut beim Speichern.
 - **Rollen der Referenz-App:** `ClaimTransformationMiddleware` leitet `--tm-admin` und `--tm-user` aus den konfigurierten Gruppen unter `Roles.Administration` und `Roles.Users` ab. Beim Abgleich der Admin-Rechte im Altbestand sind `DC4885EF-A72C-4489-95A1-F37269D6E48D` (Built-In Admin) und `6DB690CB-EA1B-4D45-B00B-63A2E7B21816` (Tenant Admin) relevant.
 - **Lokale Rollen** vergibt der Betreiber in NeoReport. d.velop-Gruppen verleihen keine Verwaltungsrechte. Für Installationstest und Kontextaktionen sind eine lokale Admin-Rolle, eine OIDC-Anmeldung und eine gültige d.velop-Sitzung erforderlich.
-- **Konten** erkennt NeoReport in d.velop an der Gateway-Origin und der Benutzer-ID. Für DMS-Aufrufe mit zusätzlicher OIDC-Anmeldung müssen beide Identitäten demselben lokalen Konto zugeordnet sein. Gleiche E-Mail-Adressen reichen dafür nicht aus. Nach Entzug der lokalen Mitgliedschaft antwortet die API auch bei gültiger Sitzung mit `403`.
+- **Konten** erkennt NeoReport in d.velop an der Gateway-Origin und der Benutzer-ID. Nach Entzug der lokalen Mitgliedschaft antwortet die API auch bei gültiger Sitzung mit `403`.
+
+### d.velop und Organisationskonto verknüpfen
+
+Wenn du in beiden Diensten angemeldet bist, prüft NeoReport, ob die d.velop-Identität noch frei ist. Stimmt die im OIDC ID Token bestätigte E-Mail-Adresse mit der Adresse aus d.velop überein, ordnet NeoReport die Identität automatisch deinem Organisationskonto zu. Groß- und Kleinschreibung spielen dabei keine Rolle.
+
+Bei abweichender oder unbestätigter Adresse öffnest du im Benutzermenü **d.velop-Konto verknüpfen**. Beim Einstieg aus einer Akte erscheint die Auswahl direkt. Prüfe beide Konten und bestätige nur, wenn beide dir gehören. NeoReport prüft beim Speichern beide Sitzungen erneut und öffnet anschließend wieder die Akte.
+
+Wer zuerst nur über d.velop angemeldet war, hat bereits ein lokales Konto. Auch bei gleicher E-Mail-Adresse bleiben beide Konten getrennt. Nur ein Systemadmin kann die Zuordnung ändern.
+
+1. Öffne **Verwaltung → Berechtigungen → Benutzer** und wähle das Zielkonto beim aktuellen OIDC-Provider.
+2. Wähle unter **d.velop** eine bereits geprüfte Identität der aktiven Verbindung. Vergleiche Gateway, Benutzer-ID und bisheriges Konto.
+3. Bestätige **Zuordnung wechseln**. Hat sich die Zuordnung zwischenzeitlich geändert, lade die Benutzerliste neu.
+
+Rollen, Gruppenmitgliedschaften und Dokumenthistorie bleiben beim jeweiligen Konto. Die nächste d.velop-Anfrage verwendet das Zielkonto. Die Dokumentrechte im DMS bleiben unverändert. NeoReport protokolliert die Zuordnung mit bisherigem und neuem Konto.
 
 ### Anmeldung und Vorlagenzugriff
 

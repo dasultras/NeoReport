@@ -14,7 +14,7 @@ import {
   matchesEdit,
   writeProperties,
 } from "@neoreport/adapter-dvelop";
-import { account, dvelopExtension, render as renders, user as users } from "@neoreport/shared/db/schema";
+import { account, dmsIdentity, dvelopExtension, render as renders, user as users } from "@neoreport/shared/db/schema";
 import {
   DmsNotFoundError,
   DmsSessionExpiredError,
@@ -29,11 +29,11 @@ import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { database } from "./db";
-import { dmsMappings, dmsOrigin, loginPolicy } from "./dms-access";
+import { dmsMappings, dmsOrigin, loginPolicy, dmsAccountId, linkRequest, linkDmsAccount } from "./dms-access";
 import { failure, fieldErrors, fieldsOf, versionEnvelope, writeDocument } from "./dvelop-documents";
 import { versionPayload } from "./dms-documents";
 import { errorSchema } from "./errors";
-import { type AppEnv, provisionMembership, requireAction, requireWriter } from "./rbac";
+import { type AppEnv, provisionMembership, requireAdmin, requireAction, requireWriter } from "./rbac";
 import { usableTemplate } from "./template-access";
 import { type TemplateRepo, payloadMaxBytes, templateRepos } from "./templates";
 
@@ -59,9 +59,11 @@ function clientRedirect(c: Context): string {
   return `${configured().appPath}${clientPath}${new URL(c.req.url).search}`;
 }
 
-export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
+export async function dvelopUser(c: Context<AppEnv>, platform?: AppEnv["Variables"]["user"]) {
   if (!dvelop) return undefined;
   const path = c.req.path;
+  const platformUserId = platform?.id;
+  const isMe = path === "/api/v1/me";
   const dvelopRoute = path.startsWith("/api/v1/dms/dvelop/") || path.startsWith("/api/v1/admin/dvelop/");
   const headers = new Headers(c.req.raw.headers);
   if (!dvelopRoute && !dvelop.adapter.hasSession(headers)) return undefined;
@@ -79,9 +81,9 @@ export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
     return c.json({ error: "OIDC sign-in required" }, 401);
   }
   const supplemental = platformUserId && !dvelopRoute;
-  if (supplemental && (path.startsWith("/api/v1/admin/") || path === "/api/v1/me")) return undefined;
+  if (supplemental && path.startsWith("/api/v1/admin/")) return undefined;
   const mappings = await dmsMappings(database);
-  if (supplemental && !mappings.length) return undefined;
+  if (supplemental && !isMe && !mappings.length) return undefined;
   let identity;
   try {
     identity = await dvelop.adapter.validateSession(headers, isClient ? clientRedirect(c) : undefined);
@@ -94,7 +96,7 @@ export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
       : c.json({ error: "d.velop session expired", loginUrl: error.loginUrl }, 401);
   }
   const link = {
-    id: `${dvelop.origin}/identityprovider/scim/${encodeURIComponent(identity.id)}`,
+    id: dmsAccountId(dvelop.origin, identity.id),
     accountId: identity.id,
     providerId: "dvelop",
   };
@@ -107,24 +109,55 @@ export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
         and(eq(account.id, link.id), eq(account.accountId, link.accountId), eq(account.providerId, link.providerId)),
       );
   let [linked] = await findLinkedUser();
+  if (!linked || isMe) {
+    const profile = {
+      id: link.id,
+      origin: dvelop.origin,
+      subject: identity.id,
+      name: identity.name,
+      email: identity.email,
+    };
+    await database
+      .insert(dmsIdentity)
+      .values(profile)
+      .onConflictDoUpdate({
+        target: dmsIdentity.id,
+        set: { name: identity.name, email: identity.email },
+        setWhere: sql`${dmsIdentity.name} <> ${identity.name} or ${dmsIdentity.email} <> ${identity.email}`,
+      });
+  }
+  if (platform && (!linked || linked.user.id !== platform.id)) {
+    const request = { origin: dvelop.origin, id: identity.id, userId: platform.id };
+    if (
+      !linked &&
+      platform.emailVerified &&
+      !identity.email.toLowerCase().endsWith("@dvelop.invalid") &&
+      platform.email.toLowerCase() === identity.email.toLowerCase()
+    ) {
+      await linkDmsAccount(database, platform.id, request, null, "dms.link.auto");
+      [linked] = await findLinkedUser();
+    }
+    if (linked?.user.id !== platform.id) {
+      if (isMe) c.set("dmsLink", { ...request, name: identity.name, email: identity.email, assigned: !!linked });
+      if (isClient) return c.redirect(dvelop.appPath + "/verknuepfen" + new URL(c.req.url).search, 302);
+    }
+  }
   if (!linked && !platformUserId) {
     await database.transaction(async (tx) => {
-      const [created] = await tx
-        .insert(users)
-        .values({ id: crypto.randomUUID(), name: identity.name, email: identity.email.toLowerCase() })
-        .onConflictDoNothing({ target: users.email })
-        .returning({ id: users.id });
-      if (!created) return;
+      const id = crypto.randomUUID();
+      // INVARIANT: a DMS-only login must not reserve the email used by Better Auth for OIDC.
+      await tx.insert(users).values({ id, name: identity.name, email: id + "@dvelop.invalid" });
       const [claimed] = await tx
         .insert(account)
-        .values({ ...link, userId: created.id })
+        .values({ ...link, userId: id })
         .onConflictDoNothing({ target: account.id })
         .returning({ id: account.id });
       if (!claimed) {
-        await tx.delete(users).where(eq(users.id, created.id));
+        await tx.delete(users).where(eq(users.id, id));
         return;
       }
-      await provisionMembership(tx, created.id);
+      await tx.update(dmsIdentity).set({ localUserId: id }).where(eq(dmsIdentity.id, link.id));
+      await provisionMembership(tx, id);
     });
     [linked] = await findLinkedUser();
   }
@@ -135,7 +168,8 @@ export async function dvelopUser(c: Context<AppEnv>, platformUserId?: string) {
   const useGroups = mappings
     .filter(({ groups }) => groups === "all" || groups.some((id) => identity.groups.includes(id)))
     .map(({ key }) => key);
-  return { user: linked.user, headers: supplemental ? undefined : headers, useGroups };
+  const user = linked.user.email.endsWith("@dvelop.invalid") ? { ...linked.user, email: identity.email } : linked.user;
+  return { user, headers: supplemental ? undefined : headers, useGroups };
 }
 
 type RepoBinding = Binding & { repo: TemplateRepo };
@@ -517,7 +551,59 @@ async function loadContext(c: Context<AppEnv>, repoId: string, docId: string) {
   };
 }
 
+const linkResponses = {
+  204: { description: "Linked" },
+  401: { description: "Session expired" },
+  409: { description: "Identity or account changed" },
+};
 export const dvelopRoutes = new OpenAPIHono<AppEnv>()
+  .openapi(
+    createRoute({
+      method: "post",
+      path: "/api/v1/dms-link",
+      request: { body: { required: true, content: { "application/json": { schema: linkRequest } } } },
+      responses: linkResponses,
+    }),
+    async (c) => {
+      const request = c.req.valid("json");
+      const { adapter } = configured();
+      const userId = c.get("user").id;
+      if (request.userId !== userId || request.origin !== dmsOrigin) return c.body(null, 409);
+      try {
+        const identity = await adapter.validateSession(c.req.raw.headers);
+        if (identity.id !== request.id) return c.body(null, 409);
+      } catch (error) {
+        if (!(error instanceof DmsSessionExpiredError)) throw error;
+        c.header("X-NeoReport-Login", "dvelop");
+        return c.body(null, 401);
+      }
+      return (await linkDmsAccount(database, userId, request, null, "dms.link.confirm"))
+        ? c.body(null, 204)
+        : c.body(null, 409);
+    },
+  )
+  .openapi(
+    createRoute({
+      method: "post",
+      path: "/api/v1/admin/dms-link",
+      middleware: requireAdmin,
+      request: {
+        body: {
+          required: true,
+          content: {
+            "application/json": { schema: linkRequest.extend({ previousUserId: z.string().min(1).nullable() }) },
+          },
+        },
+      },
+      responses: linkResponses,
+    }),
+    async (c) => {
+      const { previousUserId, ...request } = c.req.valid("json");
+      return (await linkDmsAccount(database, c.get("user").id, request, previousUserId, "dms.link.admin"))
+        ? c.body(null, 204)
+        : c.body(null, 409);
+    },
+  )
   .openapi(clientRoute, async (c) => {
     const { adapter, appPath } = configured();
     const { repoId, docId, mode } = c.req.valid("query");

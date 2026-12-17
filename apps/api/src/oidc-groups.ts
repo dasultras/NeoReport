@@ -14,6 +14,10 @@ export function oidcIdentity(issuer: string, subject: string): string {
   return JSON.stringify([issuer, subject]);
 }
 
+export function currentOidcIdentity(identity: string) {
+  return identity.startsWith("[" + JSON.stringify(configuredIssuer) + ",");
+}
+
 export async function confirmGroups(
   db: AppDatabase,
   issuer: string,

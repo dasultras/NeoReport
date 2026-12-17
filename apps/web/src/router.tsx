@@ -68,6 +68,12 @@ const anmeldenRoute = createRoute({
   component: lazyRouteComponent(() => import("@/routes/anmelden"), "AnmeldenPage"),
 });
 
+const verknuepfenRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "verknuepfen",
+  component: lazyRouteComponent(() => import("@/routes/verknuepfen"), "VerknuepfenPage"),
+});
+
 const zugriffRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "zugriff",
@@ -472,6 +478,7 @@ const verwaltungZugaengeRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   anmeldenRoute,
+  verknuepfenRoute,
   zugriffRoute,
   dvelopRoute.addChildren([dvelopPageRoute]),
   appRoute.addChildren([

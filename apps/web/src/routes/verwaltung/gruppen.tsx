@@ -176,7 +176,7 @@ export function VerwaltungGruppenPage() {
           <AccessView directory={directory} />
         </div>
       )}
-      {section === "Benutzer" && <UsersView directory={directory} />}
+      {section === "Benutzer" && <UsersView directory={directory} assignments={directory.roleState?.assignments} />}
       {section === "Gruppen" && (
         <>
           <div className="flex flex-wrap items-center justify-end gap-3">

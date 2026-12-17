@@ -20,6 +20,9 @@ export const fakeSessions = {
   writer: "fake-session-writer",
   reader: "fake-session-reader",
   outsider: "fake-session-outsider",
+  sameEmail: "fake-session-same",
+  alternative: "fake-session-alternative",
+  separate: "fake-session-separate",
 };
 export const fakeObjects = { folder: "P000000001", internalFolder: "P000000002", plainPdf: "D000000010" };
 export const fakeBindings = [
@@ -59,6 +62,19 @@ const users: Record<string, User> = {
     displayName: "Rita Reader",
     email: "rita@dvelop.test",
     groups: [fakeGroups.reader],
+  },
+  [fakeSessions.sameEmail]: {
+    id: "sso-alice",
+    displayName: "Alice Example",
+    email: "ALICE@neoreport.local",
+    groups: [],
+  },
+  [fakeSessions.alternative]: { id: "dms-alice", displayName: "Alice Example", email: "alice@dvelop.test", groups: [] },
+  [fakeSessions.separate]: {
+    id: "local-alice",
+    displayName: "Alice Archiv",
+    email: "alice@neoreport.local",
+    groups: [],
   },
   [fakeSessions.outsider]: { id: "u-otto", displayName: "Otto Outsider", email: "otto@dvelop.test", groups: [] },
 };

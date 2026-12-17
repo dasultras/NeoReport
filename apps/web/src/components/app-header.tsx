@@ -1,5 +1,5 @@
 import { Link, useMatchRoute } from "@tanstack/react-router";
-import { ArrowLeft, ChevronDown, FilePlus, Files, LogIn, LogOut, Settings2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, FilePlus, Files, Link2, LogIn, LogOut, Settings2 } from "lucide-react";
 import { type ReactNode, use } from "react";
 import { BrandMark } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -67,6 +67,12 @@ function UserMenu({ user }: { user: User }) {
           </DropdownMenuLabel>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
+        {user.dmsLink && (
+          <DropdownMenuItem render={<Link to="/verknuepfen" />}>
+            <Link2 aria-hidden="true" />
+            d.velop-Konto verknüpfen
+          </DropdownMenuItem>
+        )}
         {user.sessionSource === "dvelop" ? (
           <>
             <DropdownMenuItem render={<Link to="/anmelden" />}>

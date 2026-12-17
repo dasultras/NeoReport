@@ -2,6 +2,8 @@ import { member, organization, render as renders } from "@neoreport/shared/db/sc
 import { and, eq, isNull } from "drizzle-orm";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
+import type { z } from "@hono/zod-openapi";
+import type { pendingLink } from "./dms-access";
 import type { auth } from "./auth";
 import { database } from "./db";
 
@@ -24,13 +26,14 @@ export type AppEnv = {
     templateGroups: Set<string>;
     dvelopHeaders: Headers;
     dmsUseGroups?: string[];
+    dmsLink?: z.infer<typeof pendingLink>;
     apiKeyId?: string;
     auditDmsVersion?: boolean;
     auditRepository?: string;
   };
 };
 
-const defaultOrganization = { name: "NeoReport", slug: "neoreport" };
+export const defaultOrganization = { name: "NeoReport", slug: "neoreport" };
 
 export function canWrite(role: Role): boolean {
   return role === "admin" || role === "member";

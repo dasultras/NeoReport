@@ -39,6 +39,7 @@ import { batchRoutes } from "./batch";
 import { database } from "./db";
 import { hashOperation, versionPayload } from "./dms-documents";
 import { errorMessage, errorSchema } from "./errors";
+import { pendingLink } from "./dms-access";
 import { dvelopRoutes, dvelopUser } from "./dvelop";
 import { mcpRoute } from "./mcp";
 import { PdfTooLargeError, createPdfStore, pdfHeaders } from "./pdf-store";
@@ -107,6 +108,7 @@ const meRoute = createRoute({
             name: z.string(),
             email: z.email(),
             sessionSource: z.enum(["dvelop", "oidc"]),
+            dmsLink: pendingLink.optional(),
             role: z.enum(["admin", "member", "reader"]),
             roles: z.array(z.string()),
             permissions: z.array(z.enum(actions)),
@@ -617,17 +619,22 @@ app.use("/api/v1/*", async (c, next) => {
     return next();
   }
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
-  const dvelop = await dvelopUser(c, session?.user.id);
+  const { method, path } = c.req;
+  const origin = c.req.header("Origin");
+  if (
+    (path.startsWith("/api/v1/admin/") || path === "/api/v1/dms-link") &&
+    method !== "GET" &&
+    method !== "HEAD" &&
+    origin &&
+    origin !== appOrigin
+  )
+    return c.json({ error: "Forbidden origin" }, 403);
+  const dvelop = path === "/api/v1/dms-link" ? undefined : await dvelopUser(c, session?.user);
   if (dvelop instanceof Response) return dvelop;
   const user = dvelop?.user ?? session?.user;
   if (!user) return c.json({ error: "Unauthorized" }, 401);
   const access = await membership(user.id);
   if (!access) return c.json({ error: "Forbidden" }, 403);
-  const { method, path } = c.req;
-  const origin = c.req.header("Origin");
-  if (path.startsWith("/api/v1/admin/") && method !== "GET" && method !== "HEAD" && origin && origin !== appOrigin) {
-    return c.json({ error: "Forbidden origin" }, 403);
-  }
   c.set("user", user);
   c.set(
     "membership",
@@ -681,6 +688,7 @@ const routes = app
     }
   })
   .openapi(meRoute, async (c) => {
+    c.header("Cache-Control", "private, no-store");
     const { name, email } = c.get("user");
     const sessionSource = c.get("dvelopHeaders") ? "dvelop" : "oidc";
     const access = c.get("membership");
@@ -690,6 +698,7 @@ const routes = app
         name,
         email,
         sessionSource,
+        dmsLink: c.get("dmsLink"),
         ...access,
         roles,
         permissions: await permissionsFor(database, access.organization.id, roles),

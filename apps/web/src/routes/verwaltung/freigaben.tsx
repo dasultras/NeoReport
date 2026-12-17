@@ -68,7 +68,80 @@ function PersonRights({ directory, id, rows }: { directory: Directory; id: strin
   );
 }
 
-export function UsersView({ directory }: { directory: Directory }) {
+function DmsAssignment({ directory, userId }: { directory: Directory; userId: string }) {
+  const { identities, users, dms } = directory;
+  const [subject, setSubject] = useState("");
+  const [pending, setPending] = useState(false);
+  const router = useRouter();
+  if (!dms || !identities) return null;
+  const choice = identities.find((item) => item.id === subject);
+  const owner = users.find((user) => user.id === choice?.userId);
+  const linked = identities.filter((item) => item.userId === userId);
+  const available = identities.filter((item) => item.userId !== userId);
+  async function assign() {
+    if (!choice || !dms) return;
+    setPending(true);
+    try {
+      const result = await api.api.v1.admin["dms-link"].$post({
+        json: { origin: dms.origin, id: choice.id, userId, previousUserId: choice.userId },
+      });
+      if (!result.ok) throw new Error();
+      setSubject("");
+      await router.invalidate();
+    } catch {
+      toast.add({ type: "error", title: "Zuordnung fehlgeschlagen. Lade die Benutzerliste erneut." });
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div className="mt-5 grid gap-2 text-sm">
+      <h3 className="font-semibold">d.velop · {dms.origin}</h3>
+      {linked.map((item) => (
+        <p className="break-all" key={item.id}>
+          {item.name} · {item.email} · {item.id}
+        </p>
+      ))}
+      {!linked.length && <p className="text-muted-foreground">Keine Zuordnung</p>}
+      {available.length > 0 && (
+        <NativeSelect
+          aria-label="d.velop-Identität"
+          value={subject}
+          disabled={pending}
+          onChange={(event) => setSubject(event.target.value)}
+        >
+          <option value="">Geprüfte Identität auswählen</option>
+          {available.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name} · {item.email} · {item.id}
+            </option>
+          ))}
+        </NativeSelect>
+      )}
+      {choice && (
+        <>
+          {choice.userId && (
+            <p>
+              Die Verbindung zu {owner?.name ?? choice.userId} wird gelöst. Rollen, Gruppen und Dokumenthistorie bleiben
+              beim jeweiligen Konto.
+            </p>
+          )}
+          <Button className="w-fit" onClick={assign} disabled={pending}>
+            {choice.userId ? "Zuordnung wechseln" : "Identität zuordnen"}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function UsersView({
+  directory,
+  assignments,
+}: {
+  directory: Directory;
+  assignments?: { userId: string; oidc: boolean }[];
+}) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState("");
   const people = directory.users.filter((u) => matches(u.name + " " + u.email, query));
@@ -99,6 +172,9 @@ export function UsersView({ directory }: { directory: Directory }) {
           <section className="min-w-0">
             <h2 className="font-semibold">{user.name}</h2>
             <p className="text-sm break-all text-muted-foreground">{user.email}</p>
+            {assignments?.some((a) => a.userId === user.id && a.oidc) && (
+              <DmsAssignment key={user.id} userId={user.id} directory={directory} />
+            )}
             <h3 className="mt-5 font-semibold">Aktive Vorlagenrechte</h3>
             <PersonRights
               directory={directory}

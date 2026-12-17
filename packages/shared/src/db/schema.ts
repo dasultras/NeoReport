@@ -50,6 +50,17 @@ export const groupMember = pgTable(
   (table) => [primaryKey({ columns: [table.groupId, table.userId] }), index("group_member_user_idx").on(table.userId)],
 );
 
+export const dmsIdentity = pgTable("dms_identity", {
+  id: text("id").primaryKey(),
+  origin: text("origin").notNull(),
+  subject: text("subject").notNull(),
+  name: text("name").notNull(),
+  email: text("email").notNull(),
+  localUserId: text("local_user_id")
+    .unique()
+    .references(() => user.id, { onDelete: "set null" }),
+});
+
 export const dmsLogin = pgTable("dms_login", {
   origin: text("origin").primaryKey(),
   requireOidc: boolean("require_oidc").notNull(),
@@ -165,6 +176,9 @@ export const auditActions = [
   "group.mapping.remove",
   "group.dms",
   "dms.login",
+  "dms.link.auto",
+  "dms.link.confirm",
+  "dms.link.admin",
 
   "api-key.create",
   "api-key.revoke",

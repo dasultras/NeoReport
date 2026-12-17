@@ -12,8 +12,18 @@ import {
   fakeSessions,
 } from "@neoreport/adapter-dvelop/fake";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
-import { localGroup, groupMember, account, member, user } from "@neoreport/shared/db/schema";
+import {
+  auditEvent,
+  localGroup,
+  groupMember,
+  account,
+  member,
+  render as renders,
+  user,
+} from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
+import { oidcIdentity } from "./oidc-groups";
+import { sign } from "hono/jwt";
 import { makeSignature } from "better-auth/crypto";
 import { $ } from "bun";
 import { eq } from "drizzle-orm";
@@ -65,12 +75,20 @@ function call(
   });
 }
 
-async function platformSession(email: string) {
+async function platformSession(email: string, emailVerified = true) {
   const { internalAdapter, authCookies, secret } = await auth.$context;
   const local = await internalAdapter.createUser(
-    { email, name: "OIDC User", emailVerified: true },
+    { email, name: "OIDC User", emailVerified },
     { method: "oauth", oauth: { providerId: "oidc" } },
   );
+  const iss = parseEnv(process.env).OIDC_ISSUER;
+  await database.insert(account).values({
+    providerId: "oidc",
+    id: crypto.randomUUID(),
+    userId: local.id,
+    accountId: oidcIdentity(iss, local.id),
+    idToken: await sign({ iss, sub: local.id, email, email_verified: emailVerified }, secret),
+  });
   const active = await internalAdapter.createSession(local.id);
   const signed = `${active.token}.${await makeSignature(active.token, secret)}`;
   return { userId: local.id, session: `${authCookies.sessionToken.name}=${encodeURIComponent(signed)}` };
@@ -113,7 +131,7 @@ beforeAll(async () => {
   repo.access.set("access.json", { hr: ["use"] });
   await call(fakeSessions.writer, "/api/v1/me");
   const [group] = await database.insert(localGroup).values({ key: "hr", name: "Personal" }).returning();
-  const [writer] = await database.select().from(user).where(eq(user.email, "wim@dvelop.test"));
+  const [writer] = await database.select({ id: account.userId }).from(account).where(eq(account.accountId, "u-wim"));
   await database.insert(groupMember).values({ groupId: group!.id, userId: writer!.id });
 }, 60_000);
 
@@ -240,15 +258,52 @@ describe("gateway and silent SSO", () => {
     }
   });
 
-  test("a SCIM email that matches an OIDC user does not link the accounts", async () => {
-    const { userId, session } = await platformSession("ada@dvelop.test");
-
+  test("a local verification flag cannot replace the verified address in the OIDC login", async () => {
+    const { userId, session } = await platformSession("ada@dvelop.test", false);
     try {
-      expect((await call(fakeSessions.admin, "/api/v1/me")).status).toBe(403);
+      await database.update(user).set({ emailVerified: true }).where(eq(user.id, userId));
+      expect(await (await call(fakeSessions.admin, "/api/v1/me", { session })).json()).toMatchObject({
+        dmsLink: { assigned: false },
+      });
+    } finally {
+      await database.delete(user).where(eq(user.id, userId));
+    }
+  });
+  test("only two live sessions and a verified matching OIDC email link automatically", async () => {
+    const { userId, session } = await platformSession("ada@dvelop.test");
+    try {
+      const path = `${objects}/${fakeObjects.folder}/templates`;
+      const owner = async () => database.query.account.findFirst({ where: eq(account.accountId, "u-ada") });
+      expect((await call("expired", path, { session })).status).toBe(401);
+      expect(await owner()).toBeUndefined();
+      expect((await call(fakeSessions.admin, path, { session })).status).toBe(200);
+      expect((await owner())?.userId).toBe(userId);
+      expect((await call(fakeSessions.admin, "/api/v1/me")).status).toBe(200);
+      expect(await database.select().from(auditEvent).where(eq(auditEvent.action, "dms.link.auto"))).toHaveLength(1);
+    } finally {
+      await database.delete(user).where(eq(user.id, userId));
+    }
+  });
+  test.each([
+    ["ada@dvelop.test", false],
+    ["different@example.test", true],
+  ] as const)("requires confirmation for %s", async (email, verified) => {
+    const { userId, session } = await platformSession(email, verified);
+    try {
+      const path = "/api/v1/dms-link";
+      const body = { origin: dms.url.origin, id: "u-ada", userId };
+      expect(await (await call(fakeSessions.admin, "/api/v1/me", { session })).json()).toMatchObject({
+        dmsLink: { ...body, assigned: false },
+      });
+      expect((await call(fakeSessions.admin, path, { body })).status).toBe(401);
+      expect((await call(undefined, path, { session, body })).status).toBe(401);
+      expect((await call(fakeSessions.admin, path, { session, body: { ...body, userId: "other" } })).status).toBe(409);
+      expect((await call("expired", path, { session, body })).status).toBe(401);
+      expect((await call(fakeSessions.reader, path, { session, body })).status).toBe(409);
+      expect((await call(fakeSessions.admin, path, { session, body })).status).toBe(204);
       expect((await call(fakeSessions.admin, `${objects}/${fakeObjects.folder}/templates`, { session })).status).toBe(
-        403,
+        200,
       );
-      expect(await (await call(undefined, "/api/v1/me", { session })).json()).toMatchObject({ role: "member" });
     } finally {
       await database.delete(user).where(eq(user.id, userId));
     }
@@ -268,7 +323,7 @@ describe("roles", () => {
     await database.update(member).set({ role: "admin" }).where(eq(member.userId, userId));
     adminSession = session;
     await call(fakeSessions.reader, "/api/v1/me");
-    const [reader] = await database.select().from(user).where(eq(user.email, "rita@dvelop.test"));
+    const [reader] = await database.select({ id: account.userId }).from(account).where(eq(account.accountId, "u-rita"));
     await database.update(member).set({ role: "reader" }).where(eq(member.userId, reader!.id));
   });
 
@@ -841,4 +896,37 @@ describe("untrusted input", () => {
     const response = await call(fakeSessions.writer, `${objects}/..%2F..%2Fidentityprovider/templates`);
     expect(response.status).toBe(404);
   });
+});
+
+test("an existing DMS identity can only move through an admin without moving local rights", async () => {
+  const { renderId } = await read<Stored>(await store(fakeSessions.writer, {}));
+  const historyPath = "/api/v1/renders/" + renderId;
+  expect((await call(fakeSessions.writer, historyPath)).status).toBe(200);
+  const [writer] = await database.select({ id: account.userId }).from(account).where(eq(account.accountId, "u-wim"));
+  const { userId, session } = await platformSession("wim@dvelop.test");
+  const body = { origin: dms.url.origin, id: "u-wim", userId };
+  const current = await call(fakeSessions.writer, "/api/v1/me", { session });
+  expect(await current.json()).toMatchObject({ dmsLink: { ...body, assigned: true } });
+  expect((await call(fakeSessions.writer, "/api/v1/dms-link", { session, body })).status).toBe(409);
+  const move = (cookie: string, previousUserId: string | null, patch: object = {}) =>
+    call(undefined, "/api/v1/admin/dms-link", { session: cookie, body: { ...body, previousUserId, ...patch } });
+  expect((await move(session, writer!.id)).status).toBe(403);
+  expect((await move(adminSession, null)).status).toBe(409);
+  expect((await move(adminSession, writer!.id, { origin: "https://other.invalid" })).status).toBe(409);
+  expect((await move(adminSession, writer!.id, { id: "unknown" })).status).toBe(409);
+  expect((await move(adminSession, writer!.id)).status).toBe(204);
+  expect((await move(adminSession, writer!.id)).status).toBe(409);
+  expect((await database.select().from(groupMember).where(eq(groupMember.userId, writer!.id))).length).toBeGreaterThan(
+    0,
+  );
+  expect(await database.select().from(groupMember).where(eq(groupMember.userId, userId))).toEqual([]);
+  expect(await (await call(fakeSessions.writer, "/api/v1/me")).json()).toMatchObject({
+    name: "OIDC User",
+    role: "member",
+  });
+  expect((await call(fakeSessions.writer, historyPath)).status).toBe(404);
+  expect(await database.select({ userId: renders.userId }).from(renders).where(eq(renders.id, renderId))).toEqual([
+    { userId: writer!.id },
+  ]);
+  expect(await database.select().from(auditEvent).where(eq(auditEvent.action, "dms.link.admin"))).toHaveLength(1);
 });

@@ -5,12 +5,14 @@ import { invoice } from "./fixtures";
 import { dvelopAppPath, fakeDvelopUrl } from "./playwright.config";
 import { capturePrMedia } from "./pr-media";
 
+const dmsCookie = (value: string) => ({ name: "AuthSessionId", value, url: fakeDvelopUrl });
+
 async function signInAdmin(context: BrowserContext) {
   await context.addCookies(JSON.parse(process.env.E2E_ADMIN_COOKIES!));
 }
 
 test("requires OIDC before a linked d.velop administrator can open administration", async ({ context, page }) => {
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await context.addCookies([dmsCookie(fakeSessions.admin)]);
   await page.goto(adminBase + "/");
   await page.getByRole("button", { name: /Benutzermenü/ }).click();
   await page.getByRole("menuitem", { name: "Mit Organisationskonto anmelden" }).click({ timeout: 5000 });
@@ -32,7 +34,7 @@ test("restricts the real template administration to admins and syncs the configu
   await expect(page.getByRole("heading", { name: "Neues Dokument erstellen" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Verwaltung", exact: true })).toHaveCount(0);
 
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await context.addCookies([dmsCookie(fakeSessions.admin)]);
   expect((await page.request.get(templatesApi)).status()).toBe(403);
   await signInAdmin(context);
   const foreign = await page.request.post(`${templatesApi}/demo/sync`, {
@@ -1155,7 +1157,7 @@ test("limits d.velop template use by group and returns from OIDC to the original
   await expect(source).toHaveValue("all");
   const guest = await browser.newContext();
   try {
-    await guest.addCookies([{ name: "AuthSessionId", value: fakeSessions.outsider, url: fakeDvelopUrl }]);
+    await guest.addCookies([dmsCookie(fakeSessions.outsider)]);
     const preview = adminBase + "/api/v1/templates/demo/rechnung";
     expect((await guest.request.get(preview)).status()).toBe(200);
     await source.selectOption("groups");
@@ -1177,7 +1179,7 @@ test("limits d.velop template use by group and returns from OIDC to the original
     await policy.click();
     await expect(policy).toBeChecked();
     expect((await guest.request.get(preview)).status()).toBe(401);
-    await guest.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+    await guest.addCookies([dmsCookie(fakeSessions.admin)]);
     const entry = await guest.newPage();
     await entry.goto(adminBase + "/api/v1/dms/dvelop/client?repoId=" + fakeRepoId + "&docId=" + fakeObjects.folder);
     await entry.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
@@ -1211,4 +1213,43 @@ test("combines roles and previews the replacement of an assigned role", async ({
   await page.getByLabel("Ersatzrolle").selectOption("admin");
   await button("Löschen bestätigen").click();
   await expect(button("revision")).toHaveCount(0);
+});
+
+test("links two live sessions and lets only the administrator move a previously assigned identity", async ({
+  page,
+  context,
+  browser,
+}) => {
+  await signInAdmin(context);
+  const entry = adminBase + "/api/v1/dms/dvelop/client?repoId=" + fakeRepoId + "&docId=" + fakeObjects.folder;
+  await context.addCookies([dmsCookie(fakeSessions.sameEmail)]);
+  await page.goto(entry);
+  await expect(page.getByText("KD-2026-0042")).toBeVisible();
+  await context.addCookies([dmsCookie(fakeSessions.alternative)]);
+  await page.goto(entry);
+  await expect(page.getByText(/alice@dvelop.test/)).toBeVisible();
+  await capturePrMedia(page, "konten-verknuepfen");
+  await page.getByRole("button", { name: "Beide Konten verknüpfen" }).click();
+  await expect(page.getByText("KD-2026-0042")).toBeVisible();
+
+  const separate = await browser.newContext();
+  try {
+    await separate.addCookies([dmsCookie(fakeSessions.separate)]);
+    const profile = adminBase + "/api/v1/me";
+    expect(await (await separate.request.get(profile)).json()).toMatchObject({ name: "Alice Archiv" });
+    await context.addCookies([dmsCookie(fakeSessions.separate)]);
+    await page.goto(entry);
+    await expect(page.getByText(/Nur ein Systemadmin/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Beide Konten verknüpfen" })).toHaveCount(0);
+    await page.goto(adminBase + "/verwaltung/gruppen");
+    await page.getByRole("button", { name: "Benutzer", exact: true }).click();
+    await page.getByRole("button", { name: "Alice Example", exact: true }).click();
+    await page.getByLabel("d.velop-Identität").selectOption("local-alice");
+    await expect(page.getByText(/Verbindung zu Alice Archiv/)).toBeVisible();
+    await capturePrMedia(page, "zuordnung-wechseln");
+    await page.getByRole("button", { name: "Zuordnung wechseln" }).click();
+    await expect.poll(async () => (await (await separate.request.get(profile)).json()).name).toBe("Alice Example");
+  } finally {
+    await separate.close();
+  }
 });
