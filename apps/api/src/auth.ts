@@ -10,12 +10,12 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { decode } from "hono/jwt";
 import { APIError } from "better-auth/api";
 import { genericOAuth, jwt, organization } from "better-auth/plugins";
-import { adminAc, memberAc } from "better-auth/plugins/organization/access";
+import { createAccessControl } from "better-auth/plugins/access";
 import { and, arrayContains, eq, notExists } from "drizzle-orm";
 import { writeAudit } from "./admin-audit";
 import { database } from "./db";
 import { confirmGroups, oidcIdentity } from "./oidc-groups";
-import { provisionMembership } from "./rbac";
+import { actions, provisionMembership, systemRoles } from "./rbac";
 
 const env = parseEnv(process.env);
 const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : "";
@@ -79,7 +79,14 @@ export async function hasMcpConsent(userId: string, clientId: string, consentId:
   return consent !== undefined;
 }
 
-const organizationRoles = organization({ roles: { admin: adminAc, member: memberAc, reader: memberAc } });
+const ac = createAccessControl({ administration: actions });
+const organizationRoles = organization({
+  ac,
+  dynamicAccessControl: { enabled: true },
+  roles: Object.fromEntries(
+    Object.entries(systemRoles).map(([name, permissions]) => [name, ac.newRole({ administration: permissions })]),
+  ),
+});
 
 export const auth = betterAuth({
   secret: env.BETTER_AUTH_SECRET,
@@ -194,7 +201,7 @@ export const auth = betterAuth({
     }),
     cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
     // INVARIANT: organization membership is provisioned server-side
-    { ...organizationRoles, endpoints: {} },
+    { ...organizationRoles, endpoints: { hasPermission: organizationRoles.endpoints.hasPermission } },
   ],
 });
 

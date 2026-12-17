@@ -30,6 +30,7 @@ import { bodyLimit } from "hono/body-limit";
 import { PgBoss } from "pg-boss";
 import { adminApiKeyRoutes } from "./admin-api-keys";
 import { adminAuditRoutes } from "./admin-audit";
+import { roleRoutes, permissionsFor } from "./admin-roles";
 import { adminGroupRoutes } from "./admin-groups";
 import { adminMcpRoutes } from "./admin-mcp";
 import { auditV1Requests, recordAudit } from "./audit-request";
@@ -41,7 +42,7 @@ import { errorMessage, errorSchema } from "./errors";
 import { dvelopRoutes, dvelopUser } from "./dvelop";
 import { mcpRoute } from "./mcp";
 import { PdfTooLargeError, createPdfStore, pdfHeaders } from "./pdf-store";
-import { type AppEnv, canWrite, membership, renderOwner, requireAdmin, requireWriter } from "./rbac";
+import { type AppEnv, actions, canWrite, membership, renderOwner, requireAction, requireWriter } from "./rbac";
 import {
   type TemplateRepo,
   loadTemplateRepo,
@@ -107,6 +108,8 @@ const meRoute = createRoute({
             email: z.email(),
             sessionSource: z.enum(["dvelop", "oidc"]),
             role: z.enum(["admin", "member", "reader"]),
+            roles: z.array(z.string()),
+            permissions: z.array(z.enum(actions)),
             organization: z.object({ id: z.string(), name: z.string(), slug: z.string() }),
           }),
         },
@@ -171,7 +174,7 @@ const templateAdminSchema = z.object({
 const adminTemplatesRoute = createRoute({
   method: "get",
   path: "/api/v1/admin/templates",
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("repositories")] as const,
   responses: {
     200: {
       description: "Template repositories",
@@ -183,7 +186,7 @@ const adminTemplatesRoute = createRoute({
 const adminTemplateSyncRoute = createRoute({
   method: "post",
   path: "/api/v1/admin/templates/{templateRepoId}/sync",
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("repositories")] as const,
   request: { params: z.object({ templateRepoId: z.string() }) },
   responses: {
     200: { description: "Loaded repository", content: { "application/json": { schema: templateAdminSchema } } },
@@ -194,7 +197,7 @@ const adminTemplateSyncRoute = createRoute({
 const saveSourceRoute = createRoute({
   method: "post",
   path: "/api/v1/admin/templates",
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("repositories")] as const,
   request: { body: { required: true, content: { "application/json": { schema: storedSourceSchema } } } },
   responses: {
     200: { description: "Saved repository", content: { "application/json": { schema: templateAdminSchema } } },
@@ -608,7 +611,7 @@ app.use("/api/v1/*", async (c, next) => {
     const [issuer] = await database.select().from(users).where(eq(users.id, key.referenceId));
     if (!issuer) return c.json({ error: "Forbidden" }, 403);
     c.set("user", issuer);
-    c.set("membership", { ...access, role: "member" });
+    c.set("membership", { ...access, role: "member", roles: ["member"] });
     c.set("apiKeyId", key.id);
     c.header("Cache-Control", "private, no-store");
     return next();
@@ -626,7 +629,10 @@ app.use("/api/v1/*", async (c, next) => {
     return c.json({ error: "Forbidden origin" }, 403);
   }
   c.set("user", user);
-  c.set("membership", !session && access.role === "admin" ? { ...access, role: "member" } : access);
+  c.set(
+    "membership",
+    session ? access : { organization: access.organization, role: access.role === "reader" ? "reader" : "member" },
+  );
   if (dvelop?.headers) c.set("dvelopHeaders", dvelop.headers);
   if (dvelop?.useGroups.length) c.set("dmsUseGroups", dvelop.useGroups);
   await next();
@@ -677,7 +683,19 @@ const routes = app
   .openapi(meRoute, async (c) => {
     const { name, email } = c.get("user");
     const sessionSource = c.get("dvelopHeaders") ? "dvelop" : "oidc";
-    return c.json({ name, email, sessionSource, ...c.get("membership") }, 200);
+    const access = c.get("membership");
+    const roles = access.roles ?? [access.role];
+    return c.json(
+      {
+        name,
+        email,
+        sessionSource,
+        ...access,
+        roles,
+        permissions: await permissionsFor(database, access.organization.id, roles),
+      },
+      200,
+    );
   })
   .openapi(templatesRoute, (c) =>
     c.json(
@@ -1086,6 +1104,7 @@ const routes = app
   .route("/", adminApiKeyRoutes)
   .route("/", adminAuditRoutes(database))
   .route("/", adminGroupRoutes(database))
+  .route("/", roleRoutes(database))
   .route("/", adminMcpRoutes)
   .route("/", dvelopRoutes);
 

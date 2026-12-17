@@ -1,6 +1,6 @@
 import { useLoaderData, useRouter } from "@tanstack/react-router";
 import type { InferRequestType } from "hono/client";
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -8,10 +8,11 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { toast } from "@/components/ui/toast";
-import { api } from "@/lib/api";
+import { api, me } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { useDocumentTitle } from "@/lib/document-title";
 
+import { RolesView } from "./rollen";
 import { AccessView, UsersView } from "./freigaben";
 
 const endpoint = api.api.v1.admin.groups;
@@ -81,7 +82,14 @@ function DmsSource({
 export function VerwaltungGruppenPage() {
   const directory = useLoaderData({ from: "/app/verwaltung/gruppen" });
   const { groups, users, dms } = directory;
-  const [section, setSection] = useState("Freigaben");
+  const can = use(me)!.permissions;
+  const tabs = [
+    ...(can.includes("repositories") ? ["Freigaben"] : []),
+    ...(can.includes("groups") ? ["Gruppen"] : []),
+    "Benutzer",
+    ...(directory.roleState ? ["Rollen"] : []),
+  ];
+  const [section, setSection] = useState(tabs[0]);
   const router = useRouter();
   const [selected, setSelected] = useState<string>();
   const [adding, setAdding] = useState(false);
@@ -150,7 +158,7 @@ export function VerwaltungGruppenPage() {
           Berechtigungen
         </h1>
         <div className="flex flex-wrap gap-1">
-          {["Freigaben", "Gruppen", "Benutzer"].map((tab) => (
+          {tabs.map((tab) => (
             <Button
               aria-pressed={section === tab}
               key={tab}
@@ -162,14 +170,17 @@ export function VerwaltungGruppenPage() {
           ))}
         </div>
       </header>
-      <div hidden={section !== "Freigaben"}>
-        <AccessView directory={directory} />
-      </div>
+      {section === "Rollen" && directory.roleState && <RolesView state={directory.roleState} users={users} />}
+      {can.includes("repositories") && (
+        <div hidden={section !== "Freigaben"}>
+          <AccessView directory={directory} />
+        </div>
+      )}
       {section === "Benutzer" && <UsersView directory={directory} />}
       {section === "Gruppen" && (
         <>
           <div className="flex flex-wrap items-center justify-end gap-3">
-            {dms && (
+            {dms && directory.roleState && (
               <label className="mr-auto flex min-h-11 items-center gap-3 text-sm">
                 <Checkbox
                   checked={dms.requireOidc}

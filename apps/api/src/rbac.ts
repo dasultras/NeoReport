@@ -5,8 +5,18 @@ import { createMiddleware } from "hono/factory";
 import type { auth } from "./auth";
 import { database } from "./db";
 
+export const actions = ["groups", "repositories", "audit", "batches", "credentials"] as const;
+export type AdminAction = (typeof actions)[number];
+export const systemRoles: Record<string, readonly AdminAction[]> = {
+  admin: actions,
+  member: [],
+  reader: [],
+  "group-manager": ["groups"],
+  "repo-admin": ["repositories"],
+};
+
 export type Role = "admin" | "member" | "reader";
-type Membership = { role: Role; organization: { id: string; name: string; slug: string } };
+type Membership = { role: Role; roles?: string[]; organization: { id: string; name: string; slug: string } };
 export type AppEnv = {
   Variables: {
     user: typeof auth.$Infer.Session.user;
@@ -75,7 +85,7 @@ export async function membership(
     .where(and(eq(member.userId, userId), eq(organization.slug, defaultOrganization.slug)));
   if (!row) return undefined;
   const { role, ...rest } = row;
-  return { role: strongest(role), organization: rest };
+  return { role: strongest(role), roles: role.split(",").map((key) => key.trim()), organization: rest };
 }
 
 export const requireWriter = createMiddleware<AppEnv>(async (c, next) => {
@@ -87,3 +97,23 @@ export const requireAdmin = createMiddleware<AppEnv>(async (c, next) => {
   if (!isAdmin(c.get("membership").role)) return c.json({ error: "Forbidden" }, 403);
   await next();
 });
+
+export function requireAction(...allowed: AdminAction[]) {
+  return createMiddleware<AppEnv>(async (c, next) => {
+    const { role, roles, organization: org } = c.get("membership");
+    if (role === "admin") return next();
+    if (roles?.some((key) => key !== "reader" && key !== "member")) {
+      const { auth } = await import("./auth");
+      const checks = await Promise.all(
+        allowed.map((action) =>
+          auth.api.hasPermission({
+            headers: c.req.raw.headers,
+            body: { organizationId: org.id, permissions: { administration: [action] } },
+          }),
+        ),
+      );
+      if (checks.some((result) => result.success)) return next();
+    }
+    return c.json({ error: "Forbidden" }, 403);
+  });
+}

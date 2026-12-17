@@ -1188,3 +1188,27 @@ test("limits d.velop template use by group and returns from OIDC to the original
     await guest.close();
   }
 });
+
+test("combines roles and previews the replacement of an assigned role", async ({ page, context }) => {
+  await signInAdmin(context);
+  await page.goto(adminBase + "/verwaltung/gruppen");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Rollen").click();
+  await button("Rolle hinzufügen").click();
+  await page.getByLabel("Rollenschlüssel").fill("revision");
+  await page.getByRole("checkbox", { name: "Protokoll lesen", exact: true }).check();
+  await button("Rolle speichern").click();
+  await page.getByRole("checkbox", { name: "Rolle revision", exact: true }).check();
+  await button("Zuweisung speichern").click();
+  await expect(button("Zuweisung speichern")).toBeDisabled();
+  await button("revision").click();
+  await button("Rolle löschen").click();
+  await expect(button("Löschen bestätigen")).toBeDisabled();
+  await page.getByLabel("Ersatzrolle").selectOption("group-manager");
+  await expect(page.getByText("Keine Änderung der Verwaltungsrechte")).toBeVisible();
+  await page.getByRole("heading", { name: "Berechtigungen", exact: true }).scrollIntoViewIfNeeded();
+  await capturePrMedia(page, "rollenmatrix");
+  await page.getByLabel("Ersatzrolle").selectOption("admin");
+  await button("Löschen bestätigen").click();
+  await expect(button("revision")).toHaveCount(0);
+});

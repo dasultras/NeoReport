@@ -14,7 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { appBase, authClient, me } from "@/lib/api";
+import { adminPages, appBase, authClient, me } from "@/lib/api";
 
 type User = NonNullable<Awaited<typeof me>>;
 
@@ -60,7 +60,9 @@ function UserMenu({ user }: { user: User }) {
             <span className="font-semibold">{user.name}</span>
             <span className="text-xs break-all text-muted-foreground">{user.email}</span>
             <Badge variant="secondary" className="mt-1.5">
-              Rolle: {roleLabels[user.role]}
+              {user.roles
+                .map((key) => (key === "admin" || key === "reader" || key === "member" ? roleLabels[key] : key))
+                .join(", ")}
             </Badge>
           </DropdownMenuLabel>
         </DropdownMenuGroup>
@@ -94,7 +96,7 @@ function skipToContent(event: React.MouseEvent) {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const user = use(me);
-  const admin = user?.role === "admin";
+  const admin = adminPages(user).length > 0;
   const matchRoute = useMatchRoute();
   const creating = (
     ["/vorlagen/$templateRepoId/$templateId", "/fertig/$documentId", "/import", "/dms/dvelop"] as const

@@ -33,7 +33,7 @@ import { dmsMappings, dmsOrigin, loginPolicy } from "./dms-access";
 import { failure, fieldErrors, fieldsOf, versionEnvelope, writeDocument } from "./dvelop-documents";
 import { versionPayload } from "./dms-documents";
 import { errorSchema } from "./errors";
-import { type AppEnv, provisionMembership, requireAdmin, requireWriter } from "./rbac";
+import { type AppEnv, provisionMembership, requireAction, requireWriter } from "./rbac";
 import { usableTemplate } from "./template-access";
 import { type TemplateRepo, payloadMaxBytes, templateRepos } from "./templates";
 
@@ -457,7 +457,7 @@ const linkRoute = createRoute({
 const installationRoute = createRoute({
   method: "get",
   path: "/api/v1/admin/dvelop/{repoId}/installation-test",
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("repositories")] as const,
   request: { params: repoParams },
   responses: {
     200: {
@@ -492,7 +492,7 @@ const installationRoute = createRoute({
 const extensionsRoute = createRoute({
   method: "post",
   path: "/api/v1/admin/dvelop/{repoId}/extensions",
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("repositories")] as const,
   request: { params: repoParams },
   responses: {
     200: {

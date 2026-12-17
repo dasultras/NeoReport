@@ -4,6 +4,9 @@ export const adminBatchStatuses = ["laufend", "fehlgeschlagen", "abgebrochen", "
 
 export const auditActionLabels = {
   login: "Anmeldung",
+  "role.save": "Rolle gespeichert",
+  "role.assign": "Rollen zugewiesen",
+  "role.remove": "Rolle gelöscht",
   render: "Dokument erzeugt",
   "dms.store": "Dokument abgelegt",
   "dms.version": "Neue Version abgelegt",

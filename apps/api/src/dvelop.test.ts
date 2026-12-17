@@ -153,6 +153,8 @@ describe("gateway and silent SSO", () => {
       name: "Wim Writer",
       email: "wim@dvelop.test",
       role: "member",
+      roles: ["member"],
+      permissions: [],
       sessionSource: "dvelop",
       organization: { id: expect.any(String), name: "NeoReport", slug: "neoreport" },
     });
@@ -276,6 +278,8 @@ describe("roles", () => {
     expect((await call(fakeSessions.admin, `/api/v1/admin/dvelop/${fakeRepoId}/installation-test`)).status).toBe(403);
     expect(await (await call(fakeSessions.admin, "/api/v1/me")).json()).toMatchObject({
       role: "member",
+      roles: ["member"],
+      permissions: [],
       sessionSource: "dvelop",
     });
   });

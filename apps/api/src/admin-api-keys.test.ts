@@ -4,9 +4,18 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
-import { localGroup, groupMember, apikey, auditEvent, member, render as renders } from "@neoreport/shared/db/schema";
+import {
+  account,
+  localGroup,
+  groupMember,
+  apikey,
+  auditEvent,
+  member,
+  render as renders,
+} from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
 import { makeSignature } from "better-auth/crypto";
+import { oidcIdentity } from "./oidc-groups";
 import { eq } from "drizzle-orm";
 
 const databaseUrl = new URL(parseEnv(process.env).DATABASE_URL);
@@ -84,6 +93,82 @@ async function createKey(cookie: string, name: string, scope: KeyMetadata["scope
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   return response.json() as Promise<{ key: KeyMetadata; secret: string }>;
 }
+
+test("combines roles, replaces assignments atomically and protects the last administrator", async () => {
+  const admin = await signIn("first-admin");
+  const other = await signIn("second-admin");
+  const staff = await signIn("staff", "member");
+  const path = "/api/v1/admin/roles";
+  await database.insert(account).values(
+    [admin, other, staff].map(({ id }) => ({
+      id,
+      userId: id,
+      providerId: "oidc",
+      accountId: oidcIdentity(parseEnv(process.env).OIDC_ISSUER, id),
+    })),
+  );
+  const load = async (cookie = admin.cookie) => {
+    const response = await request(path, { cookie });
+    expect(response.status).toBe(200);
+    return response.json() as Promise<{ revision: string; assignments: { userId: string; roles: string[] }[] }>;
+  };
+  const change = async (body: object, cookie = admin.cookie, revision?: string) =>
+    (await request(path, { cookie, body: { revision: revision ?? (await load(cookie)).revision, ...body } })).status;
+  expect((await request(path, { cookie: staff.cookie })).status).toBe(403);
+  expect(await change({ save: "admin", permissions: ["audit"] })).toBe(409);
+  expect(await change({ remove: "member" })).toBe(409);
+  expect(await change({ save: "hr", permissions: ["audit"] })).toBe(204);
+  expect(await change({ assign: staff.id, roles: ["member", "group-manager", "hr"] })).toBe(204);
+  const check = async (name: string) => (await request("/api/v1/admin/" + name, { cookie: staff.cookie })).status;
+  expect(await check("audit")).toBe(200);
+  expect(await check("groups")).toBe(200);
+  expect(await check("templates")).toBe(403);
+  expect(await check("roles")).toBe(403);
+  expect(await check("api-keys")).toBe(403);
+  expect(await check("batches")).toBe(403);
+  expect(
+    (
+      await request("/api/v1/admin/dms-login", {
+        cookie: staff.cookie,
+        body: { origin: "https://example.test", requireOidc: false },
+      })
+    ).status,
+  ).toBe(403);
+  expect(
+    (
+      await request(path, {
+        cookie: staff.cookie,
+        body: { revision: (await load()).revision, assign: staff.id, roles: ["admin"] },
+      })
+    ).status,
+  ).toBe(403);
+  expect(await (await request("/api/v1/me", { cookie: staff.cookie })).json()).toMatchObject({
+    permissions: expect.arrayContaining(["groups", "audit"]),
+  });
+  expect(await (await request("/api/v1/templates", { cookie: staff.cookie })).json()).toEqual([]);
+  expect(await change({ save: "other", permissions: ["roles"] })).toBe(400);
+  expect(await change({ assign: staff.id, roles: ["missing"] })).toBe(409);
+  const old = await load();
+  expect(await change({ save: "hr", permissions: ["repositories"] })).toBe(204);
+  expect(await check("audit")).toBe(403);
+  expect(await check("templates")).toBe(200);
+  expect(await change({ remove: "hr", replacement: "member" }, admin.cookie, old.revision)).toBe(409);
+  expect(await change({ remove: "hr" })).toBe(409);
+  expect(await change({ remove: "hr", replacement: "hr" })).toBe(409);
+  expect(await change({ remove: "hr", replacement: "member" })).toBe(204);
+  expect((await load()).assignments.find((m) => m.userId === staff.id)?.roles.toSorted()).toEqual([
+    "group-manager",
+    "member",
+  ]);
+  expect(await check("templates")).toBe(403);
+  const { revision } = await load();
+  const statuses = await Promise.all(
+    [admin, other].map((u) => change({ assign: u.id, roles: ["member"] }, u.cookie, revision)),
+  );
+  expect(statuses.toSorted()).toEqual([204, 409]);
+  const last = statuses[0] === 204 ? other : admin;
+  expect(await change({ assign: last.id, roles: ["member"] }, last.cookie)).toBe(409);
+});
 
 test("lists safe key metadata and revokes an issuer's key from another admin session", async () => {
   const issuer = await signIn("issuer");

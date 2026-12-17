@@ -17,7 +17,7 @@ import {
 import { parseEnv, templateSourceSchema } from "@neoreport/shared/env";
 import { and, eq } from "drizzle-orm";
 import { writeAudit, type AuditAction } from "./admin-audit";
-import { type AppEnv, requireAdmin } from "./rbac";
+import { type AppEnv, requireAdmin, requireAction } from "./rbac";
 import { actions, rulePath } from "@neoreport/shared/access";
 import { accessFolders, gitEnv, loadTemplateRepo, templateRepos } from "./templates";
 import { dmsOrigin, dmsMappings, loginPolicy } from "./dms-access";
@@ -25,7 +25,7 @@ import { externalMemberships } from "./oidc-groups";
 import { groupKey, validRule } from "./template-access";
 
 const groupPath = "/api/v1/admin/groups";
-const admin = { middleware: requireAdmin };
+const groupManager = { middleware: requireAction("groups") };
 const name = z
   .string()
   .trim()
@@ -49,7 +49,7 @@ const hash = z.string().regex(/^[a-f0-9]{40}$/);
 const reviewRoute = createRoute({
   method: "post",
   path: "/api/v1/admin/access/{repository}",
-  ...admin,
+  middleware: requireAction("repositories"),
   request: {
     params: z.object({ repository: templateSourceSchema.shape.id }),
     body: {
@@ -80,7 +80,7 @@ const groupResult = {
 const listRoute = createRoute({
   method: "get",
   path: groupPath,
-  ...admin,
+  middleware: requireAction("groups", "repositories"),
   responses: {
     200: {
       description: "Local groups and users",
@@ -133,7 +133,7 @@ const listRoute = createRoute({
 const changeLogin = createRoute({
   method: "post",
   path: "/api/v1/admin/dms-login",
-  ...admin,
+  middleware: requireAdmin,
   request: {
     body: {
       required: true,
@@ -149,14 +149,14 @@ const changeLogin = createRoute({
 const createGroup = createRoute({
   method: "post",
   path: groupPath,
-  ...admin,
+  ...groupManager,
   request: { body: { required: true, content: { "application/json": { schema: groupSchema } } } },
   responses: { 201: groupResult, 409: { description: "Duplicate group key" }, 403: { description: "Forbidden" } },
 });
 const changeGroup = createRoute({
   method: "post",
   path: `${groupPath}/{id}`,
-  ...admin,
+  ...groupManager,
   request: {
     params: z.object({ id: z.uuid() }),
     body: { required: true, content: { "application/json": { schema: update } } },

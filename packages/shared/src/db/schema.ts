@@ -9,11 +9,27 @@ import {
   text,
   timestamp,
   uuid,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { Grants } from "../access";
-import { user } from "./auth-schema";
+import { user, organization } from "./auth-schema";
 
 export * from "./auth-schema";
+
+export const organizationRole = pgTable(
+  "organization_role",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    role: text("role").notNull(),
+    permission: text("permission").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at"),
+  },
+  (table) => [uniqueIndex("organization_role_key").on(table.organizationId, table.role)],
+);
 
 export const localGroup = pgTable("local_group", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -127,6 +143,9 @@ export const render = pgTable(
 );
 
 export const auditActions = [
+  "role.save",
+  "role.assign",
+  "role.remove",
   "login",
   "render",
   "dms.store",

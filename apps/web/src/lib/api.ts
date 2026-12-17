@@ -27,3 +27,14 @@ async function fetchWithSession(input: RequestInfo | URL, init?: RequestInit): P
 }
 
 export const api = hc<App>(appBase, { fetch: fetchWithSession });
+
+export function adminPages(user: Awaited<typeof me>) {
+  const can = user?.permissions ?? [];
+  return [
+    ...(can.includes("repositories") ? ["/verwaltung/vorlagen" as const] : []),
+    ...(can.includes("groups") || can.includes("repositories") ? ["/verwaltung/gruppen" as const] : []),
+    ...(can.includes("batches") ? ["/verwaltung/auftraege" as const] : []),
+    ...(can.includes("audit") ? ["/verwaltung/protokoll" as const] : []),
+    ...(can.includes("credentials") ? ["/verwaltung/zugaenge" as const] : []),
+  ];
+}

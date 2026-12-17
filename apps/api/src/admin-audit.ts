@@ -2,7 +2,7 @@ import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { AppDatabase } from "@neoreport/shared/db";
 import { auditActions, auditChannels, auditEvent, auditOutcomes } from "@neoreport/shared/db/schema";
 import { and, count, desc, eq, gte, ilike, lt, or, sql } from "drizzle-orm";
-import { type AppEnv, requireAdmin } from "./rbac";
+import { type AppEnv, requireAction } from "./rbac";
 
 export type AuditAction = (typeof auditActions)[number];
 export type AuditChannel = (typeof auditChannels)[number];
@@ -61,7 +61,7 @@ const entrySchema = z.object({
 const listRoute = createRoute({
   method: "get",
   path: "/api/v1/admin/audit",
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("audit")] as const,
   request: {
     query: filtersSchema.extend({
       offset: z.coerce.number().int().min(0).default(0),
@@ -82,7 +82,7 @@ const listRoute = createRoute({
 const exportRoute = createRoute({
   method: "get",
   path: "/api/v1/admin/audit.csv",
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("audit")] as const,
   request: { query: filtersSchema },
   responses: {
     200: {

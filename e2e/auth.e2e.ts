@@ -23,6 +23,8 @@ test("signs in via single sign-on and signs out again", async ({ page }) => {
     name: "Alice Example",
     email: "alice@neoreport.local",
     role: "member",
+    roles: ["member"],
+    permissions: [],
     sessionSource: "oidc",
     organization: expect.objectContaining({ slug: "neoreport" }),
   });

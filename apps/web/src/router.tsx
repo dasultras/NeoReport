@@ -31,7 +31,7 @@ import {
   auditPeriods,
   auditSince,
 } from "@/lib/admin-filters";
-import { api, appBase, me } from "@/lib/api";
+import { adminPages, api, appBase, me } from "@/lib/api";
 import { findDocument, loadDocument } from "@/lib/documents";
 import { loadDvelopContext, loadDvelopForm } from "@/lib/dvelop";
 
@@ -319,7 +319,7 @@ const verwaltungRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "verwaltung",
   beforeLoad: async () => {
-    if ((await me)?.role !== "admin") throw redirect({ to: "/", replace: true });
+    if (!adminPages(await me).length) throw redirect({ to: "/", replace: true });
   },
   component: lazyRouteComponent(() => import("@/routes/verwaltung/layout"), "VerwaltungLayout"),
 });
@@ -327,8 +327,8 @@ const verwaltungRoute = createRoute({
 const verwaltungIndexRoute = createRoute({
   getParentRoute: () => verwaltungRoute,
   path: "/",
-  beforeLoad: () => {
-    throw redirect({ to: "/verwaltung/vorlagen", replace: true });
+  beforeLoad: async () => {
+    throw redirect({ to: adminPages(await me)[0] ?? "/", replace: true });
   },
 });
 
@@ -440,7 +440,11 @@ const verwaltungGruppenRoute = createRoute({
   loader: async ({ abortController }) => {
     const response = await api.api.v1.admin.groups.$get({}, { init: { signal: abortController.signal } });
     if (!response.ok) throw new Error("Die Gruppen konnten nicht geladen werden.");
-    return response.json();
+    const directory = await response.json();
+    if ((await me)?.role !== "admin") return { ...directory, roleState: undefined };
+    const roles = await api.api.v1.admin.roles.$get({}, { init: { signal: abortController.signal } });
+    if (!roles.ok) throw new Error("Die Rollen konnten nicht geladen werden.");
+    return { ...directory, roleState: await roles.json() };
   },
   component: lazyRouteComponent(() => import("@/routes/verwaltung/gruppen"), "VerwaltungGruppenPage"),
   errorComponent: ErrorState,

@@ -8,7 +8,7 @@ import { fromDrizzle, type Job, type PgBoss } from "pg-boss";
 import { errorMessage, errorSchema } from "./errors";
 import { type PdfStore, PdfTooLargeError, pdfHeaders } from "./pdf-store";
 import { machineKeyConfigIds } from "./auth";
-import { type AppEnv, membership, canWrite, renderOwner, requireAdmin, requireWriter } from "./rbac";
+import { type AppEnv, membership, canWrite, renderOwner, requireAction, requireWriter } from "./rbac";
 import { activeGroups, usableTemplate } from "./template-access";
 import { payloadMaxBytes, render, templateRepos, validatePayload } from "./templates";
 
@@ -294,7 +294,7 @@ const batchPdfRoute = createRoute({
 const listAdminBatchesRoute = createRoute({
   method: "get",
   path: "/api/v1/admin/batches",
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("batches")] as const,
   responses: {
     200: {
       description: "Instance batches, newest first",
@@ -308,7 +308,7 @@ const listAdminBatchesRoute = createRoute({
 const adminBatchRoute = createRoute({
   method: "get",
   path: "/api/v1/admin/batches/{batchId}",
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("batches")] as const,
   request: { params: batchParams },
   responses: {
     200: {
@@ -324,7 +324,7 @@ const adminBatchRoute = createRoute({
 const retryAdminBatchRoute = createRoute({
   method: "post",
   path: "/api/v1/admin/batches/{batchId}/retry",
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("batches")] as const,
   request: { params: batchParams },
   responses: {
     202: {
@@ -340,7 +340,7 @@ const retryAdminBatchRoute = createRoute({
 const cancelAdminBatchRoute = createRoute({
   method: "post",
   path: "/api/v1/admin/batches/{batchId}/cancel",
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("batches")] as const,
   request: { params: batchParams },
   responses: {
     202: {
