@@ -20,6 +20,7 @@
         "@hono/bun": "1.0.1",
         "@hono/zod-openapi": "^1.6.4",
         "@modelcontextprotocol/server": "2.5.0",
+        "@neoreport/adapter-alfresco": "workspace:*",
         "@neoreport/adapter-dvelop": "workspace:*",
         "@neoreport/adapter-paperless": "workspace:*",
         "@neoreport/shared": "workspace:*",
@@ -63,6 +64,14 @@
         "shadcn": "^4.24.1",
         "tailwindcss": "^4.3.5",
         "vite": "^8.4.2",
+      },
+    },
+    "packages/adapter-alfresco": {
+      "name": "@neoreport/adapter-alfresco",
+      "version": "0.0.0",
+      "dependencies": {
+        "@neoreport/shared": "workspace:*",
+        "zod": "^4.6.7",
       },
     },
     "packages/adapter-dvelop": {
@@ -288,6 +297,8 @@
     "@myriaddreamin/typst-ts-web-compiler": ["@myriaddreamin/typst-ts-web-compiler@0.7.0", "", {}, "sha512-nMwMcfOBy5pABPDuVM7/u8425SxhPUM+OJe6daqqgVOT3+neCTz4JKwx2L8XasfEHTNvd0cUI07LR9q5ADo7Gw=="],
 
     "@myriaddreamin/typst.ts": ["@myriaddreamin/typst.ts@0.7.0", "", { "dependencies": { "idb": "^7.1.1" }, "peerDependencies": { "@myriaddreamin/typst-ts-renderer": "^0.7.0", "@myriaddreamin/typst-ts-web-compiler": "^0.7.0" }, "optionalPeers": ["@myriaddreamin/typst-ts-renderer", "@myriaddreamin/typst-ts-web-compiler"] }, "sha512-JtO5Td/1QesH1IBKAZtbayFNK8u2sl3iz18Y67uYqBEdcXiu3z+wpZcDDKlmVJvAcCgSjHTnuk6ZLfkYclrGGQ=="],
+
+    "@neoreport/adapter-alfresco": ["@neoreport/adapter-alfresco@workspace:packages/adapter-alfresco"],
 
     "@neoreport/adapter-dvelop": ["@neoreport/adapter-dvelop@workspace:packages/adapter-dvelop"],
 

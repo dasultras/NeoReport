@@ -72,7 +72,9 @@ test("leaves optional choices empty instead of preselecting the first option", a
   await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
   await page.goto("/vorlagen/demo/brief");
 
-  await expect(page.getByLabel("Versandart")).toHaveValue("");
+  const delivery = page.getByRole("combobox", { name: "Versandart" });
+  await expect(delivery.getByRole("option")).toHaveText(["Bitte wählen", "Post", "Kurier"]);
+  await expect(delivery).toHaveValue("");
 });
 
 test("marks the fields from a 422 and jumps to the first one", async ({ page }) => {

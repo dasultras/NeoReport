@@ -1,7 +1,7 @@
 import { migrateDatabase } from "@neoreport/shared/db";
 import { parseEnv } from "@neoreport/shared/env";
 import { pruneAudit } from "./admin-audit";
-import { app, configuredSources, syncSource, boss, dms, pdfs } from "./app";
+import { app, configuredSources, syncSource, boss, batchDms, pdfs } from "./app";
 import { startBatchWorker } from "./batch";
 import { database } from "./db";
 
@@ -26,7 +26,7 @@ await Promise.all(
 );
 await pdfs.prune();
 setInterval(() => pdfs.prune().catch(console.error), 60 * 60 * 1000);
-await startBatchWorker({ boss, database, dms, pdfs });
+await startBatchWorker({ boss, database, dms: batchDms, pdfs });
 const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : undefined;
 const server = Bun.serve({
   hostname: env.HOST,

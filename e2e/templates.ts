@@ -13,14 +13,16 @@ await $`git clone --quiet --depth 1 ${demoSource.url} ${dir}`;
 await Bun.write(join(dir, "access.json"), JSON.stringify({ grants: { e2e: ["use", "edit"] } }));
 const schemaPath = join(dir, "templates/rechnung/schema.json");
 const schema = await Bun.file(schemaPath).json();
+const alfresco = process.argv[3] === "alfresco";
 const { kunde, rechnung } = schema.properties;
-kunde.properties.name["x-dms-property"] = "correspondent";
-kunde.properties.kundennummer["x-dms-property"] = "Kundennummer";
-rechnung.properties.nummer["x-dms-property"] = "title";
-rechnung.properties.datum["x-dms-property"] = "created";
-rechnung.properties.kostenstelle["x-dms-property"] = "Kostenstelle";
+kunde.properties.name["x-dms-property"] = alfresco ? "nr:customer" : "correspondent";
+kunde.properties.kundennummer["x-dms-property"] = alfresco ? "nr:customerNumber" : "Kundennummer";
+rechnung.properties.nummer["x-dms-property"] = alfresco ? "nr:invoiceNumber" : "title";
+rechnung.properties.datum["x-dms-property"] = alfresco ? "nr:invoiceDate" : "created";
+rechnung.properties.kostenstelle["x-dms-property"] = alfresco ? "nr:costCenter" : "Kostenstelle";
 await Bun.write(schemaPath, JSON.stringify(schema, null, 2));
-await Bun.write(join(dir, "templates/rechnung/dms-bindings.json"), JSON.stringify(fakeBindings, null, 2));
+if (!alfresco)
+  await Bun.write(join(dir, "templates/rechnung/dms-bindings.json"), JSON.stringify(fakeBindings, null, 2));
 const letterSchema = join(dir, "templates/brief/schema.json");
 const letter = await Bun.file(letterSchema).json();
 letter.properties = {

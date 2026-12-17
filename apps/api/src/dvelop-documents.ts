@@ -22,11 +22,11 @@ import {
   schemaMappings,
 } from "@neoreport/shared/dms";
 import { extractEnvelope } from "@neoreport/shared/envelope";
-import { defaultFormStateBehavior, isRecord, migratePayload } from "@neoreport/shared/migrate";
-import { createSchemaUtils } from "@rjsf/utils";
+import { isRecord } from "@neoreport/shared/migrate";
 import { and, eq, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { database } from "./db";
+import { hashOperation, versionPayload } from "./dms-documents";
 import { errorMessage } from "./errors";
 import type { AppEnv } from "./rbac";
 import { type Template, type TemplateRepo, render, validatePayload } from "./templates";
@@ -81,13 +81,6 @@ export async function versionEnvelope(adapter: DvelopAdapter, headers: Headers, 
   };
 }
 
-export function versionPayload(repo: TemplateRepo, template: Template, payload: unknown): Record<string, unknown> {
-  const schemaUtils = createSchemaUtils(repo.validator, template.schema, defaultFormStateBehavior);
-  const migrated = migratePayload(schemaUtils, template.schema, payload).payload;
-  const filled = schemaUtils.getDefaultFormState(template.schema, migrated);
-  return isRecord(filled) ? filled : {};
-}
-
 export function failure(c: Context<AppEnv>, error: unknown) {
   if (error instanceof DmsSessionExpiredError) {
     return c.json({ error: "d.velop session expired", loginUrl: error.loginUrl }, 401);
@@ -109,19 +102,6 @@ type DocumentRequest = {
   alterationText?: string;
   internalChanges?: string[];
 };
-
-function hashOperation(operation: Record<string, unknown>): string {
-  const canonical = JSON.stringify(operation, (_key, value: unknown) =>
-    isRecord(value)
-      ? Object.fromEntries(
-          Object.keys(value)
-            .toSorted()
-            .map((key) => [key, value[key]]),
-        )
-      : value,
-  );
-  return new Bun.CryptoHasher("sha256").update(canonical).digest("hex");
-}
 
 async function planWrite(
   c: Context<AppEnv>,

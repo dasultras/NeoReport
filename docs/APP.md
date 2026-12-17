@@ -74,10 +74,10 @@ Ein Wrapper des Servers bindet `main.typ` aus dem ermittelten Vorlagenordner per
 
 ## 4. DMS-Integration
 
-Der Core bleibt DMS-agnostisch; Zielsysteme (d.velop, SharePoint, ELO, DocuWare, Paperless-ngx) werden über dünne Adapter angebunden.
+Der Core bleibt DMS-agnostisch; Zielsysteme (d.velop, Alfresco, SharePoint, ELO, DocuWare, Paperless-ngx) werden über dünne Adapter angebunden.
 
-- Strategie & Adapter-Vertrag: [docs/integration/README.md](docs/integration/README.md)
-- Konkrete Adapter: [d.velop documents](docs/integration/dvelop.md)
+- Strategie & Adapter-Vertrag: [DMS-Integrationen](integration/README.md)
+- Konkrete Adapter: [d.velop documents](integration/dvelop.md), [Alfresco Community](integration/alfresco.md) und [Paperless-ngx](integration/paperless.md)
 
 ## 5. Tech-Stack
 

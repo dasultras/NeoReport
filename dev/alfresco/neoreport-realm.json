@@ -1,0 +1,45 @@
+{
+  "realm": "neoreport",
+  "enabled": true,
+  "sslRequired": "none",
+  "clients": [
+    {
+      "clientId": "aca",
+      "publicClient": true,
+      "redirectUris": ["http://localhost:8080/*"],
+      "webOrigins": ["http://localhost:8080"],
+      "attributes": { "post.logout.redirect.uris": "+" }
+    },
+    {
+      "clientId": "neoreport",
+      "secret": "neoreport-dev-only",
+      "directAccessGrantsEnabled": true,
+      "redirectUris": [
+        "http://localhost:3050/api/auth/callback/oidc",
+        "http://localhost:3050/api/auth/oauth2/callback/oidc"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "2325ed46-6d44-4b22-a448-06fc9022931f",
+      "username": "writer",
+      "firstName": "Demo",
+      "lastName": "Writer",
+      "email": "writer@example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [{ "type": "password", "value": "writer" }]
+    },
+    {
+      "id": "279bbbac-f6aa-4c78-bef1-0804f087e4c3",
+      "username": "reader",
+      "firstName": "Demo",
+      "lastName": "Reader",
+      "email": "reader@example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [{ "type": "password", "value": "reader" }]
+    }
+  ]
+}

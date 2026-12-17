@@ -174,7 +174,10 @@ function TemplateForm({
   example: unknown;
   documentPayload?: FormData;
   dms: { adapter?: string };
-  prefill?: { context: { objectId: string }; payload: FormData };
+  prefill?: {
+    context: { objectId: string; versionId?: string; isFolder?: boolean; name?: string; canWrite?: boolean };
+    payload: FormData;
+  };
   prefillFailed?: boolean;
   dvelop?: DvelopForm;
 }) {
@@ -223,7 +226,9 @@ function TemplateForm({
   const isVersion = Boolean(search.version);
   const dvelopMode = isVersion ? "edit" : "create";
   const storesInDvelop = Boolean(dvelopForm && canStore && !dvelopState);
-  const storesInDms = Boolean(adapter && adapter !== "dvelop" && canStore);
+  const [alfresco] = useState(() => (adapter === "alfresco" ? prefill?.context : undefined));
+  const [writeIssue, setWriteIssue] = useState<string>();
+  const storesInDms = canStore && (adapter === "paperless" || (alfresco?.canWrite && !writeIssue));
   useDocumentTitle(title);
 
   useEffect(() => {
@@ -322,8 +327,20 @@ function TemplateForm({
 
   async function store(dmsAdapter: string) {
     setStoring(true);
+    if (alfresco) retryRenderId.current ??= crypto.randomUUID();
     const response = await api.api.v1.dms.store
-      .$post({ json: { templateRepoId, templateId, payload: formData, renderId: retryRenderId.current } })
+      .$post({
+        json: {
+          templateRepoId,
+          templateId,
+          payload: formData,
+          renderId: retryRenderId.current,
+          ...(alfresco &&
+            (alfresco.isFolder
+              ? { parentId: alfresco.objectId }
+              : { target: "version" as const, objectId: alfresco.objectId, expectedVersion: alfresco.versionId })),
+        },
+      })
       .catch(() => undefined);
     if (response?.status === 422) {
       setStoring(false);
@@ -334,6 +351,18 @@ function TemplateForm({
       const failure: unknown = await response?.json().catch(() => undefined);
       if (isRecord(failure) && typeof failure.renderId === "string") retryRenderId.current = failure.renderId;
       setStoring(false);
+      if (alfresco && isRecord(failure) && failure.partial === true) {
+        setWriteIssue(
+          "Das PDF ist gespeichert. Prüfe die Metadaten und die Sperre in Alfresco, bevor du weiterarbeitest.",
+        );
+        return;
+      }
+      if (alfresco && (response?.status === 409 || response?.status === 403)) {
+        setWriteIssue(
+          "Das Ziel wurde geändert, ist gesperrt oder dir fehlt das Schreibrecht. Sichere deine Eingaben als PDF und öffne das Ziel erneut in Alfresco.",
+        );
+        return;
+      }
       toast.add(errorToast("dmsStore", response?.status));
       return;
     }
@@ -342,10 +371,10 @@ function TemplateForm({
       templateRepoId,
       templateId,
       title,
-      fileName: `${templateId}.pdf`,
+      fileName: stored.fileName ?? `${templateId}.pdf`,
       payload: formData,
       manifest: undefined,
-      dms: { adapter: dmsAdapter, objectId: stored.objectId, href: stored.href },
+      dms: { adapter: dmsAdapter, objectId: stored.objectId, href: stored.href, versionId: stored.versionId },
     });
     await navigate({ to: "/fertig/$documentId", params: { documentId: document.id } });
   }
@@ -451,7 +480,13 @@ function TemplateForm({
           onClick={() => store(adapter)}
         >
           {storing ? <Spinner data-icon="inline-start" /> : <FolderInput data-icon="inline-start" />}
-          {storing ? "Wird im DMS abgelegt…" : "Im DMS ablegen"}
+          {storing
+            ? "Wird im DMS abgelegt…"
+            : alfresco
+              ? alfresco.isFolder
+                ? "In Alfresco ablegen"
+                : "Als neue Version ablegen"
+              : "Im DMS ablegen"}
         </Button>
       ) : null}
       <Button size="lg" disabled={!complete || busy} focusableWhenDisabled={busy} onClick={generate}>
@@ -472,6 +507,7 @@ function TemplateForm({
     <main className={`${page} flex flex-col gap-6`}>
       <Link
         to="/"
+        search={{ alfrescoFolder: alfresco?.isFolder ? alfresco.objectId : undefined }}
         className={buttonVariants({
           variant: "ghost",
           size: "sm",
@@ -508,7 +544,22 @@ function TemplateForm({
         />
       ) : null}
 
-      {prefill ? (
+      {alfresco ? (
+        <Alert variant={writeIssue ? "destructive" : "default"}>
+          <FolderInput />
+          <AlertTitle>
+            {alfresco.isFolder ? "Alfresco-Ordner" : `Alfresco · Version ${alfresco.versionId}`} · {alfresco.name}
+          </AlertTitle>
+          <AlertDescription>
+            {writeIssue ??
+              (!canStore || !alfresco.canWrite
+                ? "Du kannst hier nur lesen. Das Ziel ist gesperrt oder du hast kein Schreibrecht."
+                : alfresco.isFolder
+                  ? "Prüfe die Angaben aus dem Ordner vor der Ablage."
+                  : "Die bisherige Version bleibt in Alfresco erhalten.")}
+          </AlertDescription>
+        </Alert>
+      ) : prefill ? (
         <Alert>
           <FileInput />
           <AlertTitle>Aus dem DMS übernommen</AlertTitle>
@@ -688,7 +739,7 @@ function TemplateNotFound({ templateId }: { templateId: string }) {
 
 export function FormularPage() {
   const { templateRepoId, templateId } = useParams({ from: "/app/vorlagen/$templateRepoId/$templateId" });
-  const { dokument, repoId, docId, bindingId, version } = useSearch({
+  const { dokument, repoId, docId, bindingId, version, dmsObjectId } = useSearch({
     from: "/app/vorlagen/$templateRepoId/$templateId",
   });
   const template = useLoaderData({ from: "/app/vorlagen/$templateRepoId/$templateId" });
@@ -696,7 +747,7 @@ export function FormularPage() {
 
   return (
     <TemplateForm
-      key={JSON.stringify([templateRepoId, templateId, dokument, repoId, docId, bindingId, version])}
+      key={JSON.stringify([templateRepoId, templateId, dokument, repoId, docId, bindingId, version, dmsObjectId])}
       templateRepoId={templateRepoId}
       templateId={templateId}
       {...template}

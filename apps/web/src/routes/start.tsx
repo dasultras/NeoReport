@@ -18,11 +18,12 @@ type TemplateSummary = {
   description?: string;
 };
 
-function TemplateCard({ template }: { template: TemplateSummary }) {
+function TemplateCard({ template, folder }: { template: TemplateSummary; folder?: string }) {
   return (
     <Link
       to="/vorlagen/$templateRepoId/$templateId"
       params={{ templateRepoId: template.templateRepoId, templateId: template.id }}
+      search={{ dmsObjectId: folder }}
       title={template.title}
       className="flex h-full flex-col gap-2 rounded-lg bg-card p-4 ring-1 ring-foreground/10 outline-none hover:ring-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid active:bg-secondary"
     >
@@ -37,8 +38,8 @@ function TemplateCard({ template }: { template: TemplateSummary }) {
 
 export function StartPage() {
   useDocumentTitle("Neues Dokument erstellen");
-  const templates = useLoaderData({ from: "/app/" });
-  const { q = "" } = useSearch({ from: "/app/" });
+  const { templates, folderName } = useLoaderData({ from: "/app/" });
+  const { q = "", alfrescoFolder } = useSearch({ from: "/app/" });
   const navigate = useNavigate({ from: "/" });
   const [descending, setDescending] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -61,8 +62,9 @@ export function StartPage() {
       <header className="flex max-w-2xl flex-col gap-1.5">
         <h1 className="text-3xl font-bold tracking-[-0.03em]">Neues Dokument erstellen</h1>
         <p className="text-muted-foreground">
-          Wähle eine Vorlage. Die Eingabemaske führt dich durch alle Angaben, die Vorschau zeigt dabei sofort das
-          fertige Dokument.
+          {folderName
+            ? `Wähle eine Vorlage für den Alfresco-Ordner „${folderName}“.`
+            : "Wähle eine Vorlage. Die Eingabemaske führt dich durch alle Angaben, die Vorschau zeigt dabei sofort das fertige Dokument."}
         </p>
       </header>
       <label
@@ -91,7 +93,9 @@ export function StartPage() {
                 aria-label="Vorlagen durchsuchen"
                 placeholder="Vorlage suchen, z. B. Rechnung oder Brief"
                 value={q}
-                onChange={(event) => void navigate({ search: { q: event.target.value }, replace: true })}
+                onChange={(event) =>
+                  void navigate({ search: { q: event.target.value, alfrescoFolder }, replace: true })
+                }
               />
             </InputGroup>
             <NativeSelect
@@ -111,7 +115,7 @@ export function StartPage() {
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
               {items.map((template) => (
                 <li key={`${template.templateRepoId}/${template.id}`}>
-                  <TemplateCard template={template} />
+                  <TemplateCard template={template} folder={alfrescoFolder} />
                 </li>
               ))}
             </ul>
@@ -128,7 +132,7 @@ export function StartPage() {
                 <Button
                   variant="outline"
                   onClick={() => {
-                    void navigate({ search: {}, replace: true });
+                    void navigate({ search: { alfrescoFolder }, replace: true });
                     searchRef.current?.focus();
                   }}
                 >

@@ -1,6 +1,49 @@
-# Alfresco Community Edition: Integrationsanalyse, API-Referenz und Datenstruktur-Planung
+# Alfresco Community Edition
 
-Alfresco Content Services (ACS) Community Edition bietet mit dem Haupt-Repository `Alfresco/alfresco-community-repo` (LGPL-3.0) und den zugehörigen Ökosystem-Projekten eine offene ECM-Referenzarchitektur, die sich für unser Git-basiertes Typst-Template-Management über vier kombinierbare Säulen erschließt: die **V1 Public REST API** als primäre Datenschnittstelle, das **OIDC-fähige `identity-service`-Subsystem** für passives Benutzer-SSO, das deklarative **Extensibility-Framework der Alfresco Content App (ACA)** für Kontextmenü- und `[Neu]`-Einstiegspunkte sowie **CloudEvents 1.0 über Apache ActiveMQ (`repo.event2`)** für ereignisgesteuerte Abläufe ([repo], [alfresco-org], [oidc-props], [event-model]). Gemäß unserer Integrationsstrategie (`docs/integration/README.md`) dient diese Auswertung nicht dem sofortigen Bau eines produktiven Alfresco-Adapters, sondern als architektonische Referenz neben d.velop documents und Paperless-ngx, um unseren DMS-agnostischen Core (`APP.md`) und den `DmsAdapter`-Vertrag vor einer Überanpassung an einzelne Herstellerkonzepte zu schützen.
+## Lokal ausprobieren
+
+Du brauchst die [Voraussetzungen für NeoReport](../../README.md#entwicklung) und Docker Compose ab 2.24.4 für `!override`. Beim ersten Start lädt Docker die Images und baut die Alfresco Content App (ACA) mit der NeoReport-Erweiterung aus dem Quellcode. Plane dafür mehrere Minuten ein.
+
+```sh
+bun install
+bun run dev:alfresco
+```
+
+1. Öffne [Alfresco](http://localhost:8080/) und melde dich mit `writer` und dem Passwort `writer` an. Gehe zu **Depot → NeoReport → Example GmbH**.
+2. Wähle **Erstellen → Mit NeoReport erstellen**. Im neuen Tab bestätigst du beim ersten Aufruf **Mit Single Sign-on anmelden**. Keycloak übernimmt die bestehende Anmeldung. Nutze für alle Links den Hostnamen `localhost`.
+3. Öffne die Vorlage **Rechnung**. Prüfe den Kunden `Example GmbH`, die Kundennummer `K-1001` und die Kostenstelle `1000`. Ergänze die Adresse, die Rechnungsdaten und eine Position. Klicke auf **In Alfresco ablegen**.
+4. Über **Im DMS öffnen** gelangst du zum PDF im Viewer. Wähle **In NeoReport bearbeiten**, ändere eine Position und klicke auf **Als neue Version ablegen**. Alfresco behält die frühere Fassung am selben Dokument.
+5. Markierst du einen Ordner oder ein NeoReport-Dokument in der Liste, findest du die passende Aktion auch in der Toolbar und im Kontextmenü. Die Liste in einem bereits offenen Tab musst du nach der Ablage gegebenenfalls neu laden.
+
+Teste die Leserechte in einem privaten Browserfenster mit `reader` und dem Passwort `reader`. In der Kundenakte darf dieses Konto Dokumente lesen. Die Schreibaktionen fehlen. Auch die API prüft beim Speichern die Berechtigungen in Alfresco.
+
+### Betrieb und Tests
+
+`bun run dev:alfresco` startet [Compose](../../dev/alfresco/compose.yml), baut die Web-App und startet [NeoReport](http://localhost:3050/) mit einer temporären Kopie der Demo-Vorlagen. Für die Vorbefüllung startest du in ACA. Nur die Rechnung hat in der Demo ein Feldmapping.
+
+Für den Browser-Test lässt du den Prozess laufen und führst in einem zweiten Terminal `bun run test:alfresco` aus. Bei der ersten Verwendung installiert `bunx playwright install chromium` den benötigten Browser.
+
+Mit Strg+C stoppst du NeoReport. `docker compose -f dev/alfresco/compose.yml down` beendet die Container und erhält die Daten in den Volumes. Um nur die Dienste samt ACA zu starten, nutze `docker compose -f dev/alfresco/compose.yml up --build -d --wait`.
+
+Die lokale Demo nutzt ACS Community 25.2.0 mit Solr, Keycloak auf Port 8180 und getrennten PostgreSQL-Datenbanken für ACS und NeoReport. Das Provisioning richtet die Benutzer und die Kundenakte mit den Rollen `Collaborator` und `Consumer` ein. Die Demo-Zugangsdaten sind öffentlich und nur für lokale Tests gedacht. Share, Office-Konvertierung, Events und Stapelverarbeitung gehören nicht zu diesem interaktiven Ablauf.
+
+### Eigene Vorlagen und Zugriff
+
+Konfiguriere `DMS_ADAPTER=alfresco`, `ALFRESCO_URL` für das Repository einschließlich `/alfresco` und `ALFRESCO_APP_URL` für ACA. NeoReport und ACA verwenden denselben OIDC Provider. Das Repository muss die Access Tokens der Benutzer akzeptieren. Die API greift mit dem Token des angemeldeten Benutzers auf das Repository zu.
+
+NeoReport speichert die Quelle als `nr:templateRepoId` und die stabile Vorlagen-ID als `nr:templateId`. Beim Bearbeiten müssen beide Werte mit dem PDF übereinstimmen. Die Vorlage muss für die Person freigegeben sein. Die Schreibrechte am Ziel prüft Alfresco. Das Demo-Setup ordnet beide Testkonten über ihre festen Keycloak-IDs der lokalen Gruppe „Alfresco-Demo“ zu.
+
+Das [Content Model](../../dev/alfresco/model.xml) legt die Felder für Kundenordner und verwaltete PDFs fest. Ordne im Vorlagenschema über `x-dms-property` die passenden Felder zu. Die Demo verwendet `nr:customer`, `nr:customerNumber`, `nr:costCenter`, `nr:invoiceNumber` und `nr:invoiceDate`. NeoReport setzt `nr:templateId` und `nr:renderId` selbst. Beim Bearbeiten liest NeoReport die Formulardaten aus dem PDF der geöffneten Version und ergänzt interne Felder wie die Kostenstelle aus Alfresco.
+
+Vor dem Speichern einer neuen Version sperrt NeoReport das Dokument kurz und vergleicht die Versionsnummer mit dem Stand beim Öffnen. Bei einem Konflikt kannst du deine Eingaben als PDF sichern. Öffne danach die aktuelle Version in ACA.
+
+Alfresco speichert das PDF und die Metadaten einer neuen Version in zwei Schritten. Der historische Versionsstand kann deshalb die bisherigen Metadaten enthalten. Scheitert der zweite Schritt, weist NeoReport auf das bereits gespeicherte PDF hin. Prüfe dann die Eigenschaften und die Sperre am Dokument.
+
+## Referenzanalyse für ACS 26.x
+
+Die folgende Analyse beschreibt auch Funktionen und Dienste außerhalb der lokalen Demo.
+
+Alfresco Content Services (ACS) Community Edition bietet mit dem Haupt-Repository `Alfresco/alfresco-community-repo` (LGPL-3.0) und den zugehörigen Ökosystem-Projekten eine offene ECM-Referenzarchitektur, die sich für unser Git-basiertes Typst-Template-Management über vier kombinierbare Säulen erschließt: die **V1 Public REST API** als primäre Datenschnittstelle, das **OIDC-fähige `identity-service`-Subsystem** für passives Benutzer-SSO, das deklarative **Extensibility-Framework der Alfresco Content App (ACA)** für Kontextmenü- und `[Neu]`-Einstiegspunkte sowie **CloudEvents 1.0 über Apache ActiveMQ (`repo.event2`)** für ereignisgesteuerte Abläufe ([repo], [alfresco-org], [oidc-props], [event-model]).
 
 Für die Planung unserer eigenen Datenstruktur und des Adapter-Vertrags ergeben sich aus dem Alfresco-Datenmodell fünf zentrale Konsequenzen. Erstens besteht ein Alfresco-Knoten niemals nur aus einer flachen Dokumentenklasse mit Schlüssel-Wert-Paaren, sondern aus genau **einem** Typ (`nodeType`) und beliebig vielen dynamischen **Aspects** (`aspectNames`), deren Properties mit Namespace-Präfixen (`QName`) adressiert werden ([content-models], [type-vs-aspect]). Zweitens ist ein gemeinsames Update von Binärdatei (PDF/A-3b) und Metadaten auf bestehenden Dokumenten über die REST API v1 **nicht atomar** (zwei getrennte `PUT`-Aufrufe), während die Neuanlage per `multipart/form-data` in einem Request erfolgt ([nodes-ref], [overwrite-issue], [rest-part4], [nodes-api-ts]). Drittens ersetzt das Feld `aspectNames` bei `PUT /nodes/{nodeId}` die gesamte bestehende Aspect-Liste des Knotens, was zwingend ein Read-Modify-Write-Muster erfordert ([nodes-ref], [nodes-api-ts]). Viertens stellt der mehrsprachige Datentyp `d:mltext` in Verbindung mit `sys:locale` eine häufige Such- und Anzeige-Falle dar, die bei strukturierten Indexfeldern vermieden werden muss ([tmdq-mltext], [mltext-solr], [mltext-pitfall]). Fünftens lassen sich in ACA zwar bestehende Aktionen per JSON-Manifest (`assets/plugins/*.plugin.json`) konfigurieren, eigene Effects, Evaluatoren oder Ansichten müssen jedoch über `provideApplicationExtensions()` zur Build-Zeit in das Angular-Frontend-Bundle eingebunden werden ([aca-issue-4393], [aca-lab], [aca-guide]).
 
@@ -477,11 +520,11 @@ Um Alfresco und strukturell ähnliche Enterprise-DMS (wie SharePoint) sauber abb
 
 ### 5.4 Test- und Entwicklungsbetrieb (CI vs. Feature-Validierung)
 
-Die Betriebsdaten aus den Quellen bestätigen die bestehende Rollenverteilung in `docs/integration/README.md`. Der Referenz-Docker-Compose-Stack für Alfresco Community 26.2 — schnell generierbar über `yo alfresco-docker-installer --acsVersion=26.2 --searchType=opensearch --ram=16` — umfasst Repository, Share, ACA, Transform Core, PostgreSQL, OpenSearch, OpenSearch Dashboards, Batch-Indexer, ActiveMQ und einen NGINX-Proxy ([search-guide]). Laut einer externen Marktübersicht (agorum) erfordert das Docker-Beispiel mindestens **13 GB freien Arbeitsspeicher** (das Hyland-Community-Beispiel dimensioniert **16 GB RAM**) und ist laut Hersteller ausdrücklich nur für Entwicklung, Test und Demo gedacht ([search-guide], [compose-prod-warn], [agorum-ram]). Paperless-ngx bleibt damit klar die effizientere Wahl für automatisierte CI-Pipeline-Tests, während Alfresco Community 26.2 als gezielte lokale Referenzinstanz zur Validierung komplexerer Enterprise-Muster (Aspects, ACLs, OIDC, Locking, Events) dient.
+Der Referenz-Docker-Compose-Stack für Alfresco Community 26.2 — schnell generierbar über `yo alfresco-docker-installer --acsVersion=26.2 --searchType=opensearch --ram=16` — umfasst Repository, Share, ACA, Transform Core, PostgreSQL, OpenSearch, OpenSearch Dashboards, Batch-Indexer, ActiveMQ und einen NGINX-Proxy ([search-guide]). Laut einer externen Marktübersicht (agorum) erfordert das Docker-Beispiel mindestens **13 GB freien Arbeitsspeicher** (das Hyland-Community-Beispiel dimensioniert **16 GB RAM**) und ist laut Hersteller ausdrücklich nur für Entwicklung, Test und Demo gedacht ([search-guide], [compose-prod-warn], [agorum-ram]). Paperless-ngx bleibt damit klar die effizientere Wahl für automatisierte CI-Pipeline-Tests, während Alfresco Community 26.2 als gezielte lokale Referenzinstanz zur Validierung komplexerer Enterprise-Muster (Aspects, ACLs, OIDC, Locking, Events) dient.
 
-### 5.5 Offene Prüfpunkte vor einer späteren Adapter-Implementierung
+### 5.5 Offene Prüfpunkte für ACS 26.x
 
-Sollte zu einem späteren Zeitpunkt ein produktives Paket `packages/adapter-alfresco` umgesetzt werden, sind fünf offene Punkte gezielt gegen eine laufende ACS-26.2/26.3-Testinstanz abzusichern:
+Für einen Einsatz mit ACS 26.2 oder 26.3 bleiben fünf Punkte offen.
 
 1. **Public Model API und Folder Rules API am Live-`/api-explorer` exportieren:** Da die vollständigen YAML-Spezifikationen von `alfresco-model.yaml` sowie der in den ACS-7.4-Hinweisen genannten Folder-Rules-Funktionen in den ausgewerteten Quellen nicht vollständig vorlagen, sind die genauen Routen und Antwort-Schemas direkt aus dem mitgelieferten `/api-explorer` der Zielversion abzuziehen ([openapi-list], [rn-7-4], [api-explorer-web], [rn-7-3]).
 2. **Constraint-Fehler (`422`) und `null`-Property-Löschung testen:** Verifizieren, welche konkreten `errorKey`-Strings ACS 26.x bei Verstößen gegen `LIST`, `REGEX`, `LENGTH` und `MINMAX` liefert und wie sich das explizite Entfernen einzelner Property-Werte (`null` im `PUT /nodes/{nodeId}`-Body) auf Pflicht- gegenüber optionalen Feldern verhält ([rest-part4], [rest-part6], [model-constraints]).
