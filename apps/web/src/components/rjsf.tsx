@@ -77,13 +77,15 @@ function germanMessage(error: RJSFValidationError, root: RJSFSchema): string | u
     case "required":
       return "Diese Angabe fehlt noch.";
     case "type":
-      return "Gib eine Zahl ein.";
+      return params.type === "string" ? "Diese Angabe fehlt noch." : "Gib eine Zahl ein.";
     case "format":
       return formats[params.format] ?? message;
     case "minimum":
       return `Der Wert darf nicht kleiner als ${params.limit} sein.`;
     case "multipleOf":
       return "Gib höchstens zwei Nachkommastellen ein.";
+    case "minLength":
+      return params.limit === 1 ? "Diese Angabe fehlt noch." : `Mindestens ${params.limit} Zeichen.`;
     case "maxLength":
       return `Höchstens ${params.limit} Zeichen.`;
     case "pattern":

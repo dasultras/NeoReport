@@ -102,6 +102,45 @@ test("leaves optional choices empty instead of preselecting the first option", a
   await expect(delivery).toHaveValue("");
 });
 
+test("edits address lines as one block and follows the selected line in the preview", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await page.getByRole("link", { name: /^Geschäftsbrief/ }).click();
+  await page.getByRole("button", { name: "Weiter" }).click();
+  const address = page.getByRole("textbox", { name: "Anschrift" });
+  await address.press("Tab");
+  await expect(page.getByText("Zeile 1: Diese Angabe fehlt noch.")).toBeVisible();
+  const lines = "Musterfirma\nAm Markt 8\n20457 Hamburg";
+  await address.fill(lines);
+  const marks = page.getByRole("button", { name: "Adresszeile bearbeiten" });
+  await expect(marks).toHaveCount(3, { timeout: 30_000 });
+  await marks.nth(1).click();
+  await expect(address).toBeFocused();
+  await expect(address).toHaveJSProperty("selectionStart", 12);
+  await expect(marks.nth(1)).toHaveAttribute("aria-current", "true");
+  await address.press("Control+x");
+  await expect(address).toHaveValue("Musterfirma\n20457 Hamburg");
+  await address.press("Control+v");
+  await expect(address).toHaveValue(lines);
+  await address.press("Alt+Shift+ArrowDown");
+  await expect(address).toHaveValue(lines + "\n20457 Hamburg");
+  await expect(marks).toHaveCount(4);
+  await expect(marks.nth(3)).toHaveAttribute("aria-current", "true");
+  await page.getByRole("button", { name: "Zeile 4 entfernen" }).click();
+  await expect(address).toHaveValue(lines);
+  await address.press("Control+a");
+  await address.press("Control+x");
+  await expect(address).toHaveValue("");
+  await address.press("Control+v");
+  await expect(address).toHaveValue(lines);
+  await page.getByRole("button", { name: "Zeile hinzufügen" }).click();
+  await expect(address).toHaveValue(lines + "\n");
+  await expect(address).toBeFocused();
+  await address.fill("A\nB\nC\nD\nE\nF\nG");
+  await expect(page.getByText("Höchstens 6 Zeilen.")).toBeVisible();
+  await expect(address).toHaveValue("A\nB\nC\nD\nE\nF\nG");
+});
+
 test("marks the fields from a 422 and jumps to the first one", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();

@@ -147,3 +147,11 @@ test("previews only the focused empty optional text field without changing form 
   expect(withRequiredExamples(utils, schema, input, example)).toEqual({ customer: {} });
   expect(input).toEqual({ customer: {} });
 });
+
+test("gives each blank text line a distinct position in the preview", () => {
+  const schema: RJSFSchema = { type: "array", items: { type: "string", title: "Adresszeile" } };
+  const utils = createSchemaUtils(customizeValidator(), schema);
+  const input = ["Musterfirma", "", ""];
+  expect(withRequiredExamples(utils, schema, input, ["A", "B"])).toEqual(["Musterfirma", "B", "‹Adresszeile 3›"]);
+  expect(input).toEqual(["Musterfirma", "", ""]);
+});

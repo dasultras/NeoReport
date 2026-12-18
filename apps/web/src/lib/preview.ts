@@ -82,17 +82,21 @@ type PreviewField = { path: string; label: string };
 export type PreviewMark = PreviewField & { style: { left: string; top: string; width: string; height: string } };
 
 export function previewMarks(svg: string, payload: unknown, schemaUtils: SchemaUtilsType): PreviewMark[] {
-  const values = new Map<string, PreviewField | null>();
-  function collect(value: unknown, schema: RJSFSchema, path: string) {
+  const values = new Map<string, { fields: PreviewField[]; positions: PreviewMark["style"][]; list?: string }>();
+  function collect(value: unknown, schema: RJSFSchema, path: string, list?: string) {
     const node = schemaUtils.retrieveSchema(schema, value);
     if (Array.isArray(value) || isRecord(value)) {
       for (const [key, item] of Object.entries(value)) {
         const child = Array.isArray(value) ? node.items : node.properties?.[key];
-        if (isRecord(child)) collect(item, child, path ? path + "." + key : key);
+        if (isRecord(child))
+          collect(item, child, path ? path + "." + key : key, Array.isArray(value) ? path : undefined);
       }
     } else if (typeof value === "string" && value.trim()) {
       const text = node.format === "date" ? value.split("-").toReversed().join(".") : value.toLowerCase();
-      values.set(text, values.has(text) ? null : { path, label: node.title ?? path });
+      const entry = values.get(text) ?? { fields: [], positions: [], list };
+      if (entry.list !== list) entry.list = undefined;
+      entry.fields.push({ path, label: node.title ?? path });
+      values.set(text, entry);
     }
   }
   collect(payload, schemaUtils.getRootSchema(), "");
@@ -100,7 +104,6 @@ export function previewMarks(svg: string, payload: unknown, schemaUtils: SchemaU
   const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
   const box = doc.querySelector("svg")?.viewBox.baseVal;
   if (!box?.width || !box.height) return [];
-  const marks: PreviewMark[] = [];
   for (const run of doc.querySelectorAll<SVGForeignObjectElement>(".typst-text foreignObject")) {
     const text = run.textContent?.toLowerCase() ?? "";
     const width = run.width.baseVal.value;
@@ -119,23 +122,25 @@ export function previewMarks(svg: string, payload: unknown, schemaUtils: SchemaU
       const glyph = glyphs?.length === text.length && glyphs[index];
       return glyph && scale ? glyph.x.baseVal.value / scale : (width * index) / text.length;
     };
-    for (const [value, field] of values) {
-      if (!field) continue;
+    for (const [value, { positions }] of values) {
       const start = text.indexOf(value);
       if (start < 0 || text.lastIndexOf(value) !== start) continue;
       const end = start + value.length;
       if (/[\p{L}\p{N}]/u.test((text[start - 1] ?? "") + (text[end] ?? ""))) continue;
       const x = offset(start);
-      marks.push({
-        ...field,
-        style: {
-          left: ((matrix.e + x * matrix.a) / box.width) * 100 + "%",
-          top: ((matrix.f + run.y.baseVal.value * matrix.d) / box.height) * 100 + "%",
-          width: (((offset(end) - x) * matrix.a) / box.width) * 100 + "%",
-          height: ((height * matrix.d) / box.height) * 100 + "%",
-        },
+      positions.push({
+        left: ((matrix.e + x * matrix.a) / box.width) * 100 + "%",
+        top: ((matrix.f + run.y.baseVal.value * matrix.d) / box.height) * 100 + "%",
+        width: (((offset(end) - x) * matrix.a) / box.width) * 100 + "%",
+        height: ((height * matrix.d) / box.height) * 100 + "%",
       });
     }
+  }
+  const marks: PreviewMark[] = [];
+  for (const { fields, positions, list } of values.values()) {
+    // WHY: identical text can be assigned by row only within one list with one occurrence per entry.
+    if (fields.length > 1 && (!list || fields.length !== positions.length)) continue;
+    positions.forEach((style, index) => marks.push({ ...(fields[index] ?? fields[0]!), style }));
   }
   return marks.toSorted(
     (a, b) => parseFloat(a.style.top) - parseFloat(b.style.top) || parseFloat(a.style.left) - parseFloat(b.style.left),

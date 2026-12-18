@@ -30,6 +30,7 @@ import {
   validator,
   widgets,
 } from "@/components/rjsf";
+import { focusLine, ListField } from "@/components/text-list";
 import { DvelopBanner } from "@/components/dvelop-banner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -49,6 +50,7 @@ import { withRequiredExamples } from "@/lib/preview-payload";
 
 type FormData = Record<string, unknown>;
 
+const fields = { ArrayField: ListField };
 const uiSchema = { "ui:submitButtonOptions": { norender: true } };
 
 function stepOf(error: RJSFValidationError): string {
@@ -73,6 +75,14 @@ function withOptions(schema: RJSFSchema, options: Record<string, string[]>): RJS
 
 function focusField(id: string): boolean {
   const target = document.getElementById(id) ?? document.getElementById(`${id}-0`);
+  if (!target && /_\d+$/.test(id)) {
+    const list = document.getElementById(id.slice(0, id.lastIndexOf("_")));
+    if (list instanceof HTMLTextAreaElement && list.hasAttribute("data-lines")) {
+      const row = Number(id.slice(id.lastIndexOf("_") + 1));
+      focusLine(list, row);
+      return true;
+    }
+  }
   const control = target?.matches("input, select, textarea, button")
     ? target
     : target?.querySelector<HTMLElement>("input, select, textarea, button");
@@ -296,7 +306,13 @@ function TemplateForm({
     transformErrors(raw, formSchema),
   );
   const shown = [
-    ...errors.filter((error) => revealAll || visited.has(stepOf(error)) || touched.has(fieldId(fieldPath(error)))),
+    ...errors.filter(
+      (error) =>
+        revealAll ||
+        visited.has(stepOf(error)) ||
+        touched.has(fieldId(fieldPath(error))) ||
+        touched.has(fieldId(fieldPath(error).replace(/\.\d+$/, ""))),
+    ),
     ...serverErrors,
   ];
   const missingIn = (key: string) => errors.filter((error) => stepOf(error) === key).length;
@@ -698,6 +714,7 @@ function TemplateForm({
             experimental_defaultFormStateBehavior={defaultFormStateBehavior}
             formContext={{ step: current.key, focus: setActiveField }}
             validator={validator}
+            fields={fields}
             templates={templates}
             widgets={widgets}
             extraErrors={toErrorSchema(shown)}

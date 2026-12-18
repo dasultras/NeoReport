@@ -63,6 +63,9 @@ export function withRequiredExamples(
     const itemSchema = node.items;
     if (!Array.isArray(items) || !isRecord(itemSchema)) return items;
     return items.map((item, index) => {
+      if (!item && itemSchema.type === "string" && !itemSchema.enum && !itemSchema.format) {
+        return examples[index] ?? `‹${itemSchema.title ?? "Zeile"} ${index + 1}›`;
+      }
       const itemExample = examples[index] ?? examples[0];
       return withRequiredExamples(
         schemaUtils,
