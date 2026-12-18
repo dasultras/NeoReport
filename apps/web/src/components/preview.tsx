@@ -3,7 +3,6 @@ import type { SchemaUtilsType } from "@rjsf/utils";
 import { cn } from "cn";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ActiveField } from "@/components/rjsf";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
 import { previewMarks, renderPreview, type PreviewMark } from "@/lib/preview";
 import { withRequiredExamples } from "@/lib/preview-payload";
@@ -22,10 +21,20 @@ const colors = {
 
 const panelLayout = { side: "start", width: 236, present: { medium: "dock" } } as const;
 
-const config: ViewerConfig = {
+const config: ViewerConfig<{ showAll: boolean; toggleMarks: () => void }> = {
   readOnly: true,
   locale: "de",
-
+  commands: [
+    { id: "preview:settings", label: "Vorschau-Einstellungen", icon: "settings", menu: "settings" },
+    {
+      id: "preview:marks",
+      label: "Alle Felder markieren · {state}",
+      labelParams: ({ appState }) => ({ state: appState.showAll ? "An" : "Aus" }),
+      icon: "highlight",
+      active: ({ appState }) => appState.showAll,
+      run: ({ appState }) => appState.toggleMarks(),
+    },
+  ],
   features: { documents: false },
   plugins: { stage: { zoom: { mode: "fit-width" }, padding: 12 } },
   icons: {
@@ -40,10 +49,14 @@ const config: ViewerConfig = {
           ["panel:outline", "panel:thumbnails"],
           ["page:previous", { custom: "page-number" }, "page:next"],
         ],
-        end: [[{ custom: "zoom", command: "menu:zoom", variants: ["inline", "button"] }, "zoom:fit-width"]],
+        end: [
+          [{ custom: "zoom", command: "menu:zoom", variants: ["inline", "button"] }, "zoom:fit-width"],
+          [{ command: "preview:settings", importance: 5 }],
+        ],
       },
     },
     menus: {
+      settings: [["preview:marks"]],
       zoom: [
         ["zoom:fit-page", "zoom:fit-width"],
         ["zoom:100", "zoom:150", "zoom:200"],
@@ -65,7 +78,6 @@ export function Preview({
   schemaUtils,
   example,
   formData,
-  invalid,
   activeField,
   onSelect,
   className,
@@ -77,7 +89,6 @@ export function Preview({
   schemaUtils: SchemaUtilsType;
   example: unknown;
   formData: Record<string, unknown>;
-  invalid: boolean;
   activeField: ActiveField | undefined;
   onSelect: (path: string) => void;
   className?: string;
@@ -100,6 +111,7 @@ export function Preview({
   const [marks, setMarks] = useState<PreviewMark[]>();
   const [failed, setFailed] = useState(false);
   const [showAll, setShowAll] = useState(true);
+  const appState = useMemo(() => ({ showAll, toggleMarks: () => setShowAll((value) => !value) }), [showAll]);
   const lastFormData = useRef(formData);
   const optionalField = activeField?.required ? undefined : activeField?.path;
 
@@ -206,33 +218,25 @@ export function Preview({
 
   return (
     <section aria-label="Vorschau" className={cn("flex min-w-0 flex-col gap-3 lg:sticky lg:top-22", className)}>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        <p
-          aria-live="polite"
-          className={cn("flex items-center gap-2", failed || invalid ? "text-warning" : "text-muted-foreground")}
-        >
-          {failed ? (
-            "Die Vorschau konnte nicht aktualisiert werden."
-          ) : invalid ? (
-            "Prüfe die markierten Eingaben."
-          ) : marks ? (
-            "Fehlende Angaben erscheinen als Beispiele."
-          ) : (
-            <>
-              <Spinner /> Vorschau wird geladen…
-            </>
-          )}
+      {failed && (
+        <p role="alert" className="text-sm text-warning">
+          Die Vorschau konnte nicht aktualisiert werden.
         </p>
-        <label className="flex cursor-pointer items-center gap-2">
-          <Checkbox checked={showAll} onCheckedChange={setShowAll} /> Alle Felder markieren
-        </label>
-      </div>
+      )}
       <div
         role="region"
         aria-label="Vorschauseite"
-        className="relative isolate h-[calc(100svh-10rem)] min-h-80 overflow-hidden rounded-lg bg-secondary ring-1 ring-foreground/10"
+        className="relative isolate h-[calc(100svh-7rem)] min-h-80 overflow-hidden rounded-lg bg-secondary ring-1 ring-foreground/10"
       >
-        <PDFViewer {...config} theme={theme} onReady={setViewer} style={{ height: "100%" }} />
+        <PDFViewer {...config} appState={appState} theme={theme} onReady={setViewer} style={{ height: "100%" }} />
+        {!marks && !failed && (
+          <div
+            role="status"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-sm text-muted-foreground"
+          >
+            <Spinner /> Vorschau wird geladen…
+          </div>
+        )}
         {stage && viewport && !failed && (
           <div className="pointer-events-none absolute right-0 bottom-0 overflow-clip" style={viewport}>
             {marks?.map(({ path, label, pageIndex, bounds }) => {

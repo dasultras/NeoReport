@@ -644,7 +644,6 @@ function TemplateForm({
           schemaUtils={schemaUtils}
           example={example}
           formData={formData}
-          invalid={shown.length > 0}
           activeField={activeField}
           onSelect={jumpTo}
           className={cn(view === "eingaben" && "max-md:hidden")}

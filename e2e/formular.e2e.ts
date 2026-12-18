@@ -91,9 +91,21 @@ test("keeps the PDF view while editing the ticket on page three", async ({ page 
   await ticket.click();
   const input = page.getByRole("textbox", { name: "Buchungsnummer" });
   await expect(input).toBeFocused();
-  await page.getByRole("checkbox", { name: "Alle Felder markieren" }).uncheck();
+  const settings = preview.getByRole("toolbar").getByRole("button", { name: "Vorschau-Einstellungen" });
+  const highlights = page.getByText(/^Alle Felder markieren/);
+  const meetingPoint = preview.getByRole("button", { name: "Treffpunkt bearbeiten" }).last();
+  await expect(page.getByText("Prüfe die markierten Eingaben.")).toHaveCount(0);
+  await expect(highlights).toBeHidden();
+  await settings.click();
+  await expect(highlights).toHaveText("Alle Felder markieren · An");
+  await highlights.click();
   await expect(ticket).toHaveAttribute("aria-current", "true");
-  await expect(preview.getByRole("button", { name: "Treffpunkt bearbeiten" }).last()).toHaveCSS("opacity", "0");
+  await expect(ticket).toHaveCSS("opacity", "1");
+  await expect(meetingPoint).toHaveCSS("opacity", "0");
+  await settings.click();
+  await expect(highlights).toHaveText("Alle Felder markieren · Aus");
+  await highlights.click();
+  await expect(meetingPoint).toHaveCSS("opacity", "1");
   const width = (await ticket.boundingBox())!.width;
   await input.fill("AB");
   await expect.poll(async () => (await ticket.boundingBox())?.width).toBeLessThan(width);
@@ -113,7 +125,7 @@ for (const templateId of ["arbeitszeugnis", "brief", "rechnung"]) {
     const preview = page.getByRole("region", { name: "Vorschauseite" });
     await expect(preview).toBeVisible({ timeout: 30_000 });
     await expect(preview.getByRole("button", { name: / bearbeiten$/ }).first()).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText("Fehlende Angaben erscheinen als Beispiele.")).toBeVisible();
+    await expect(page.getByText("Die Vorschau konnte nicht aktualisiert werden.")).toBeHidden();
   });
 }
 
@@ -222,6 +234,7 @@ test.describe("mobile", () => {
 
     await page.getByRole("button", { name: "Vorschau" }).click();
     await expect(page.getByRole("region", { name: "Vorschauseite" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "Vorschau-Einstellungen" })).toBeInViewport();
     await expect(page.getByLabel("Firma oder Name")).toBeHidden();
     await capturePrMedia(page, "formular-mobile-vorschau");
     await page.getByRole("button", { name: "Rechnungsdatum bearbeiten" }).tap();
