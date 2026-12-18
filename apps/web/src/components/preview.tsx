@@ -1,8 +1,12 @@
-import { PDFViewer, type Viewer, type ViewerConfig } from "@embedpdf/viewer-react";
+import { Popover } from "@base-ui/react/popover";
+import { Switch } from "@base-ui/react/switch";
+import { PDFViewer, ToolbarItem, type Viewer, type ViewerConfig } from "@embedpdf/viewer-react";
 import type { SchemaUtilsType } from "@rjsf/utils";
 import { cn } from "cn";
+import { Settings } from "lucide-react";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ActiveField } from "@/components/rjsf";
+import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { previewMarks, renderPreview, type PreviewMark } from "@/lib/preview";
 import { withRequiredExamples } from "@/lib/preview-payload";
@@ -19,22 +23,12 @@ const colors = {
   canvas: "var(--secondary)",
 };
 
+const settingsLabel = "Vorschau-Einstellungen";
 const panelLayout = { side: "start", width: 236, present: { medium: "dock" } } as const;
 
-const config: ViewerConfig<{ showAll: boolean; toggleMarks: () => void }> = {
+const config: ViewerConfig = {
   readOnly: true,
   locale: "de",
-  commands: [
-    { id: "preview:settings", label: "Vorschau-Einstellungen", icon: "settings", menu: "settings" },
-    {
-      id: "preview:marks",
-      label: "Alle Felder markieren · {state}",
-      labelParams: ({ appState }) => ({ state: appState.showAll ? "An" : "Aus" }),
-      icon: "highlight",
-      active: ({ appState }) => appState.showAll,
-      run: ({ appState }) => appState.toggleMarks(),
-    },
-  ],
   features: { documents: false },
   plugins: { stage: { zoom: { mode: "fit-width" }, padding: 12 } },
   icons: {
@@ -51,12 +45,11 @@ const config: ViewerConfig<{ showAll: boolean; toggleMarks: () => void }> = {
         ],
         end: [
           [{ custom: "zoom", command: "menu:zoom", variants: ["inline", "button"] }, "zoom:fit-width"],
-          [{ command: "preview:settings", importance: 5 }],
+          [{ custom: "settings" }],
         ],
       },
     },
     menus: {
-      settings: [["preview:marks"]],
       zoom: [
         ["zoom:fit-page", "zoom:fit-width"],
         ["zoom:100", "zoom:150", "zoom:200"],
@@ -111,7 +104,6 @@ export function Preview({
   const [marks, setMarks] = useState<PreviewMark[]>();
   const [failed, setFailed] = useState(false);
   const [showAll, setShowAll] = useState(true);
-  const appState = useMemo(() => ({ showAll, toggleMarks: () => setShowAll((value) => !value) }), [showAll]);
   const lastFormData = useRef(formData);
   const optionalField = activeField?.required ? undefined : activeField?.path;
 
@@ -228,7 +220,38 @@ export function Preview({
         aria-label="Vorschauseite"
         className="relative isolate h-[calc(100svh-7rem)] min-h-80 overflow-hidden rounded-lg bg-secondary ring-1 ring-foreground/10"
       >
-        <PDFViewer {...config} appState={appState} theme={theme} onReady={setViewer} style={{ height: "100%" }} />
+        <PDFViewer {...config} theme={theme} onReady={setViewer} style={{ height: "100%" }}>
+          <ToolbarItem id="settings">
+            <Popover.Root>
+              <Popover.Trigger
+                render={<Button variant="ghost" size="icon" />}
+                aria-label={settingsLabel}
+                title={settingsLabel}
+              >
+                <Settings className="size-4.5" />
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Positioner align="end" sideOffset={8} className="z-50">
+                  <Popover.Popup
+                    aria-label={settingsLabel}
+                    className="rounded-lg bg-popover text-popover-foreground shadow-lg ring-1 ring-foreground/10 outline-none"
+                  >
+                    <label className="flex cursor-pointer items-center justify-between gap-6 px-4 py-3 text-sm font-medium">
+                      Alle Felder markieren
+                      <Switch.Root
+                        checked={showAll}
+                        onCheckedChange={setShowAll}
+                        className="flex h-5 w-9 shrink-0 items-center rounded-full bg-input p-0.5 outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring data-checked:bg-primary"
+                      >
+                        <Switch.Thumb className="size-4 rounded-full bg-primary-foreground motion-safe:transition-transform data-checked:translate-x-4" />
+                      </Switch.Root>
+                    </label>
+                  </Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            </Popover.Root>
+          </ToolbarItem>
+        </PDFViewer>
         {!marks && !failed && (
           <div
             role="status"
