@@ -128,9 +128,9 @@ test("creates an invoice from the customer file in the chosen target category", 
   await page.getByRole("link", { name: "Weiter mit Ausgangsrechnung" }).click();
   await expect(page.getByText("Ablage in d.velop als Ausgangsrechnung")).toBeVisible();
   await expect(page.getByText("Rechnungsnummer: Bitte einen Wert angeben.")).toBeVisible();
-  const preview = page.getByRole("img", { name: "Vorschau: Rechnung" });
+  const preview = page.getByRole("region", { name: "Vorschauseite" });
   await expect(preview).toBeVisible({ timeout: 30_000 });
-  await expect(preview).not.toHaveJSProperty("naturalWidth", 0);
+  await expect(preview.getByRole("button", { name: / bearbeiten$/ }).first()).toBeVisible({ timeout: 30_000 });
   await fillInvoice(page, "RE-DV-1", "4711");
   const response = await storeVia(page, "In d.velop ablegen");
   expect(response.status()).toBe(201);

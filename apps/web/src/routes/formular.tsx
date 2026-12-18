@@ -1,12 +1,6 @@
 import { defaultFormStateBehavior, isRecord } from "@neoreport/shared/migrate";
 import Form from "@rjsf/core";
-import {
-  createSchemaUtils,
-  toErrorSchema,
-  type RJSFSchema,
-  type RJSFValidationError,
-  type SchemaUtilsType,
-} from "@rjsf/utils";
+import { createSchemaUtils, toErrorSchema, type RJSFSchema, type RJSFValidationError } from "@rjsf/utils";
 import { Link, useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
@@ -36,7 +30,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { page } from "@/components/route-fallbacks";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Preview } from "@/components/preview";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -45,8 +39,6 @@ import { useDocumentTitle } from "@/lib/document-title";
 import { saveDocument } from "@/lib/documents";
 import { clientUrl, type DvelopForm, objectParam, repos } from "@/lib/dvelop";
 import { actionErrors, errorToast } from "@/lib/error-texts";
-import { type PreviewMark, previewMarks, renderPreview } from "@/lib/preview";
-import { withRequiredExamples } from "@/lib/preview-payload";
 
 type FormData = Record<string, unknown>;
 
@@ -88,122 +80,6 @@ function focusField(id: string): boolean {
     : target?.querySelector<HTMLElement>("input, select, textarea, button");
   control?.focus();
   return Boolean(control);
-}
-
-function Preview({
-  templateId,
-  templateRepoId,
-  templatePath,
-  title,
-  schemaUtils,
-  example,
-  formData,
-  invalid,
-  activeField,
-  onSelect,
-  className,
-}: {
-  templateId: string;
-  templateRepoId: string;
-  templatePath: string;
-  title: string;
-  schemaUtils: SchemaUtilsType;
-  example: unknown;
-  formData: FormData;
-  invalid: boolean;
-  activeField: ActiveField | undefined;
-  onSelect: (path: string) => void;
-  className?: string;
-}) {
-  const [preview, setPreview] = useState<{ url: string; marks: PreviewMark[] }>();
-  const url = preview?.url;
-  const [failed, setFailed] = useState(false);
-  const lastFormData = useRef(formData);
-  const optionalField = activeField?.required ? undefined : activeField?.path;
-
-  useEffect(() => {
-    let current = true;
-    const delay = lastFormData.current === formData ? 0 : 150;
-    lastFormData.current = formData;
-    const timer = setTimeout(async () => {
-      try {
-        const payload = withRequiredExamples(
-          schemaUtils,
-          schemaUtils.getRootSchema(),
-          formData,
-          example,
-          optionalField?.split("."),
-        );
-        const svg = await renderPreview(templateRepoId, templateId, templatePath, payload);
-        if (!current) return;
-        let marks: PreviewMark[] = [];
-        try {
-          marks = previewMarks(svg, payload, schemaUtils);
-        } catch (error) {
-          console.warn("Preview field positions unavailable", error);
-        }
-        setPreview({ url: URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })), marks });
-        setFailed(false);
-      } catch (error) {
-        console.error(error);
-        if (current) setFailed(true);
-      }
-    }, delay);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [templateRepoId, templateId, templatePath, schemaUtils, example, formData, optionalField]);
-
-  useEffect(() => () => (url ? URL.revokeObjectURL(url) : undefined), [url]);
-
-  return (
-    <section aria-label="Vorschau" className={cn("flex flex-col gap-3 lg:sticky lg:top-22", className)}>
-      <p
-        aria-live="polite"
-        className={cn("flex items-center gap-2 text-sm", failed || invalid ? "text-warning" : "text-muted-foreground")}
-      >
-        {failed || invalid ? (
-          "Die Vorschau passt noch nicht zu allen Eingaben. Prüfe die markierten Felder."
-        ) : url ? (
-          "Felder, die noch fehlen, zeigt die Vorschau mit Beispielwerten."
-        ) : (
-          <>
-            <Spinner />
-            Vorschau wird geladen…
-          </>
-        )}
-      </p>
-      {url ? (
-        <div
-          tabIndex={0}
-          role="region"
-          aria-label="Vorschauseite"
-          className="max-h-[calc(100svh-9rem)] overflow-auto rounded-lg bg-white ring-1 ring-foreground/10 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
-        >
-          <div className="relative">
-            <img src={url} alt={`Vorschau: ${title}`} className="block w-full" />
-            {!failed &&
-              preview.marks.map(({ path, label, style }) => (
-                <button
-                  type="button"
-                  key={path + style.top + style.left}
-                  title={label}
-                  aria-current={activeField?.path === path || undefined}
-                  className="absolute cursor-pointer rounded-sm outline-offset-2 before:pointer-events-none before:absolute before:-inset-x-0.5 before:-inset-y-px before:rounded-[3px] before:bg-primary/5 before:ring-1 before:ring-primary/25 hover:before:bg-primary/15 hover:before:ring-primary focus-visible:outline-2 focus-visible:outline-primary aria-current:z-10 aria-current:before:-inset-x-1 aria-current:before:-inset-y-0.5 aria-current:before:bg-primary/20 aria-current:before:ring-2 aria-current:before:ring-primary"
-                  style={style}
-                  onClick={() => onSelect(path)}
-                >
-                  <span className="sr-only">{label} bearbeiten</span>
-                </button>
-              ))}
-          </div>
-        </div>
-      ) : (
-        <Skeleton className="aspect-[210/297] rounded-lg" />
-      )}
-    </section>
-  );
 }
 
 function TemplateForm({

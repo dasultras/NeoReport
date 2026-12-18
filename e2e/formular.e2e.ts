@@ -8,9 +8,9 @@ test("fills an invoice with live preview, downloads the PDF and edits it again",
   await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
   await page.getByRole("link", { name: /^Rechnung/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Rechnung" })).toBeVisible();
-  const preview = page.getByRole("img", { name: "Vorschau: Rechnung" });
+  const preview = page.getByRole("region", { name: "Vorschauseite" });
   await expect(preview).toBeVisible({ timeout: 30_000 });
-  await expect(preview).not.toHaveJSProperty("naturalWidth", 0);
+  await expect(preview.getByRole("button", { name: / bearbeiten$/ }).first()).toBeVisible({ timeout: 30_000 });
 
   await page.getByLabel("Firma oder Name").fill("Hofmann Bau GmbH");
   await page.getByLabel("Straße und Hausnummer").fill("Am Werkhof 7");
@@ -23,10 +23,9 @@ test("fills an invoice with live preview, downloads the PDF and edits it again",
   await page.getByRole("button", { name: "Weiter" }).click();
 
   await page.getByLabel("Beschreibung").fill("Wartung der Heizungsanlage");
-  const rendered = await preview.getAttribute("src");
   await page.getByLabel("Einzelpreis netto in Euro").fill("480,50");
   await expect(page.getByRole("button", { name: /Angabe/ })).toBeHidden();
-  await expect(preview).not.toHaveAttribute("src", rendered ?? "");
+  await expect(preview.getByRole("button", { name: "Beschreibung bearbeiten" })).toBeVisible();
   await capturePrMedia(page, "formular-vorschau");
 
   await page.getByRole("button", { name: "PDF erzeugen" }).first().click();
@@ -77,6 +76,33 @@ test("links the active invoice field to its position in the preview across steps
   await expect(preview.getByRole("button", { name: "Ort bearbeiten" })).toHaveCount(0);
 });
 
+test("keeps the PDF view while editing the ticket on page three", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await page.getByRole("link", { name: /^Hafenführung/ }).click();
+  const preview = page.getByRole("region", { name: "Vorschauseite" });
+  await preview.getByRole("button", { name: "Inhaltsverzeichnis" }).click({ timeout: 30_000 });
+  const zoom = preview.getByRole("textbox", { name: "Zoomstufe" });
+  await zoom.fill("55");
+  await zoom.press("Enter");
+  await preview.getByRole("treeitem", { name: "Eintrittskarte" }).click();
+  const ticket = preview.getByRole("button", { name: "Buchungsnummer bearbeiten" });
+  await expect(ticket).toBeInViewport();
+  await ticket.click();
+  const input = page.getByRole("textbox", { name: "Buchungsnummer" });
+  await expect(input).toBeFocused();
+  await page.getByRole("checkbox", { name: "Alle Felder markieren" }).uncheck();
+  await expect(ticket).toHaveAttribute("aria-current", "true");
+  await expect(preview.getByRole("button", { name: "Treffpunkt bearbeiten" }).last()).toHaveCSS("opacity", "0");
+  const width = (await ticket.boundingBox())!.width;
+  await input.fill("AB");
+  await expect.poll(async () => (await ticket.boundingBox())?.width).toBeLessThan(width);
+  await expect(ticket).toBeInViewport();
+  await expect(input).toBeFocused();
+  await expect(zoom).toHaveValue("55");
+  await expect(preview.getByRole("treeitem", { name: "Eintrittskarte" })).toBeVisible();
+});
+
 for (const templateId of ["arbeitszeugnis", "brief", "rechnung"]) {
   test(`previews the empty ${templateId} form with example values`, async ({ page }) => {
     await page.goto("/");
@@ -84,10 +110,10 @@ for (const templateId of ["arbeitszeugnis", "brief", "rechnung"]) {
     await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
     await page.goto(`/vorlagen/demo/${templateId}`);
 
-    const preview = page.getByRole("img", { name: /^Vorschau/ });
+    const preview = page.getByRole("region", { name: "Vorschauseite" });
     await expect(preview).toBeVisible({ timeout: 30_000 });
-    await expect(preview).not.toHaveJSProperty("naturalWidth", 0);
-    await expect(page.getByText("Die Vorschau passt noch nicht")).toBeHidden();
+    await expect(preview.getByRole("button", { name: / bearbeiten$/ }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("Fehlende Angaben erscheinen als Beispiele.")).toBeVisible();
   });
 }
 
@@ -195,7 +221,7 @@ test.describe("mobile", () => {
     await capturePrMedia(page, "formular-mobile");
 
     await page.getByRole("button", { name: "Vorschau" }).click();
-    await expect(page.getByRole("img", { name: "Vorschau: Rechnung" })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("region", { name: "Vorschauseite" })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByLabel("Firma oder Name")).toBeHidden();
     await capturePrMedia(page, "formular-mobile-vorschau");
     await page.getByRole("button", { name: "Rechnungsdatum bearbeiten" }).tap();
