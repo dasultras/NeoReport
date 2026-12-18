@@ -1,5 +1,3 @@
-import { $ } from "bun";
-
 export const demoSource = {
   id: "demo",
   name: "Demo",
@@ -8,6 +6,6 @@ export const demoSource = {
 };
 
 export async function cloneDemo(dir: string) {
-  await $`git clone --quiet --depth 1 --branch ${demoSource.branch} ${demoSource.url} ${dir}`;
-  await $`git -C ${dir} rm -q --ignore-unmatch -- 'templates/*/access.json'`;
+  await Bun.$`git clone --quiet --depth 1 --branch ${demoSource.branch} ${demoSource.url} ${dir}`;
+  await Bun.$`git -C ${dir} rm -q --ignore-unmatch -- 'templates/*/access.json'`;
 }
