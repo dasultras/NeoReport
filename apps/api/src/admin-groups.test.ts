@@ -9,7 +9,7 @@ import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
 import { account, auditEvent, groupProof, user } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
 import { eq } from "drizzle-orm";
-import { activeGroups } from "./template-access";
+import { activeGroups, localGroupKeys, permitted } from "./template-access";
 import { oidcIdentity, confirmGroups, pruneGroupProofs } from "./oidc-groups";
 import { reconcilePublished } from "./reviews";
 import { adminGroupRoutes } from "./admin-groups";
@@ -82,13 +82,18 @@ test("keeps a stable group key, independent manual members and external mappings
   expect((await update({ addMapping: "HR-DE" })).status).toBe(200);
   const mapping = { issuer: parseEnv(process.env).OIDC_ISSUER, externalGroup: "HR-DE" };
   expect(await directory()).toMatchObject({
-    groups: [{ id, key: group.key, name: "Team", members: [jan.id], mappings: [mapping] }],
+    groups: [
+      { id, key: group.key, name: "Team", members: [jan.id], mappings: [mapping] },
+      { key: "oidc-members", members: [] },
+    ],
     users: [{ id: jan.id, name: jan.name }],
   });
   expect((await update({ removeMapping: mapping })).status).toBe(200);
-  expect(await directory()).toMatchObject({ groups: [{ id, members: [jan.id], mappings: [] }] });
+  expect(await directory()).toMatchObject({
+    groups: [{ id, members: [jan.id], mappings: [] }, { key: "oidc-members" }],
+  });
   expect((await update({ removeUser: jan.id })).status).toBe(200);
-  expect(await directory()).toMatchObject({ groups: [{ id, members: [] }] });
+  expect(await directory()).toMatchObject({ groups: [{ id, members: [] }, { key: "oidc-members" }] });
   const audit = await db.select().from(auditEvent);
   expect(audit.map((row) => row.action).toSorted()).toEqual([
     "group.create",
@@ -229,4 +234,39 @@ test("binds OIDC membership to issuer and subject and preserves independent manu
   await confirmGroups(db, issuer, "sub-jan", ["HR-DE"], future);
   await update({ removeMapping: { issuer, externalGroup: "HR-DE" } });
   expect(await allowed()).toBe(false);
+});
+
+test("the built-in group follows the current OIDC issuer and only grants explicitly shared folders", async () => {
+  await db.insert(user).values({ ...jan, id: "lea", email: "lea@example.test" });
+  await provisionMembership(db, "lea");
+  const identity = { id: "sso", userId: "lea", providerId: "oidc" };
+  const key = "oidc-members";
+  expect((await change({ key, name: "Other" })).status).toBe(409);
+  expect((await localGroupKeys(db)).has(key)).toBe(true);
+  await db.insert(account).values({ ...identity, accountId: oidcIdentity("https://old.example.test", "abc") });
+  expect((await activeGroups(db, "lea")).has(key)).toBe(false);
+  await db
+    .update(account)
+    .set({ accountId: oidcIdentity(parseEnv(process.env).OIDC_ISSUER, "abc") })
+    .where(eq(account.id, identity.id));
+  const groups = await activeGroups(db, "lea");
+  expect(groups.sources.get(key)).toEqual(["oidc"]);
+  expect(await directory()).toMatchObject({
+    groups: expect.arrayContaining([expect.objectContaining({ key, members: expect.arrayContaining(["lea"]) })]),
+  });
+  const dir = await mkdtemp(join(tmpdir(), "nr-default-access-"));
+  try {
+    const source = { id: "defaults", name: "Defaults", url: join(dir, "source"), branch: "main" };
+    await $`git init --quiet -b main ${source.url}`;
+    await Bun.write(join(source.url, "templates/brief/access.json"), '{"grants":{"oidc-members":["use"]}}');
+    await $`git -C ${source.url} add .`;
+    await $`git -C ${source.url} -c user.name=Test -c user.email=test@example.test commit --quiet -m initial`;
+    const repo = await loadTemplateRepo(source, dir, await localGroupKeys(db));
+    expect(permitted(repo, "templates/brief", groups, "use")).toBe(true);
+    expect(permitted(repo, "templates/brief", groups, "edit")).toBe(false);
+    expect(permitted(repo, "templates/new", groups, "use")).toBe(false);
+  } finally {
+    templateRepos.delete("defaults");
+    await rm(dir, { recursive: true, force: true });
+  }
 });

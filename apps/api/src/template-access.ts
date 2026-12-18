@@ -1,5 +1,6 @@
 import {
   actions,
+  oidcMembersKey,
   resolveAccess,
   type AccessDecision,
   type AccessRules,
@@ -9,7 +10,7 @@ import {
 import type { AppDatabase } from "@neoreport/shared/db";
 import { groupMember, localGroup, member } from "@neoreport/shared/db/schema";
 import { eq } from "drizzle-orm";
-import { externalMemberships } from "./oidc-groups";
+import { externalMemberships, oidcMembers } from "./oidc-groups";
 import type { TemplateRepo } from "./templates";
 import { lstat } from "node:fs/promises";
 import { join, posix } from "node:path";
@@ -56,7 +57,7 @@ export async function readRule(dir: string, path: string): Promise<Grants> {
 
 export async function localGroupKeys(db: Pick<AppDatabase, "select">) {
   const groups = await db.select({ key: localGroup.key }).from(localGroup);
-  return new Set(groups.map(({ key }) => key));
+  return new Set([oidcMembersKey, ...groups.map(({ key }) => key)]);
 }
 
 export function validateGroups(rules: AccessRules, groups: ReadonlySet<string>): void {
@@ -80,7 +81,11 @@ export class AccessGroups extends Set<string> {
   }
 }
 
-export async function activeGroups(database: Pick<AppDatabase, "select">, userId: string, lock = false) {
+export async function activeGroups(
+  database: Pick<AppDatabase, "select">,
+  userId: string,
+  { lock, dmsOnly }: { lock?: boolean; dmsOnly?: boolean } = {},
+) {
   const manual = database
     .select({ key: localGroup.key })
     .from(groupMember)
@@ -88,11 +93,14 @@ export async function activeGroups(database: Pick<AppDatabase, "select">, userId
     .innerJoin(member, eq(groupMember.userId, member.userId))
     .where(eq(groupMember.userId, userId));
   const mapped = externalMemberships(database, userId);
-  const [memberships, external] = await Promise.all([
+  const accounts = oidcMembers(database, userId);
+  const [memberships, external, oidc] = await Promise.all([
     lock ? manual.for("share") : manual,
     lock ? mapped.for("share") : mapped,
+    dmsOnly ? [] : lock ? accounts.for("share") : accounts,
   ]);
   const groups = new AccessGroups();
+  if (oidc.length) groups.include(oidcMembersKey, "oidc");
   for (const { key } of memberships) groups.include(key, "manual");
   for (const { key } of external) groups.include(key, "oidc");
   return groups;

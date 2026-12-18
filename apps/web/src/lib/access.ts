@@ -1,4 +1,12 @@
-import { actions, resolveAccess, rulePath, type Grants, type Action, type AccessRules } from "@neoreport/shared/access";
+import {
+  actions,
+  oidcMembersKey,
+  resolveAccess,
+  rulePath,
+  type Grants,
+  type Action,
+  type AccessRules,
+} from "@neoreport/shared/access";
 import type { InferResponseType } from "hono/client";
 import type { api } from "./api";
 
@@ -21,7 +29,7 @@ export function actionNames(list: readonly Action[] = []) {
 }
 
 export function membershipSources(group: Directory["groups"][number], userId: string) {
-  const sources = group.members.includes(userId) ? ["Manuell"] : [];
+  const sources = group.members.includes(userId) ? [group.key === oidcMembersKey ? "OIDC" : "Manuell"] : [];
   for (const mapping of group.external) {
     if (mapping.userId === userId) sources.push("OIDC · " + mapping.externalGroup);
   }

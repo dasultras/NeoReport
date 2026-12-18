@@ -1,3 +1,4 @@
+import { oidcMembersKey } from "@neoreport/shared/access";
 import { useLoaderData, useRouter } from "@tanstack/react-router";
 import type { InferRequestType } from "hono/client";
 import { use, useEffect, useRef, useState } from "react";
@@ -111,6 +112,8 @@ export function VerwaltungGruppenPage() {
   }, [groups, router]);
   useDocumentTitle("Berechtigungen");
   const current = groups.find((group) => group.id === selected) ?? groups[0];
+
+  const automatic = current?.key === oidcMembersKey;
 
   async function changeLogin(requireOidc: boolean) {
     if (!dms || dms.locked) return;
@@ -268,6 +271,7 @@ export function VerwaltungGruppenPage() {
                     <code className="text-sm wrap-anywhere text-muted-foreground">{current.key}</code>
                   </div>
                   <form
+                    hidden={automatic}
                     className="flex gap-2"
                     onSubmit={(event) => {
                       event.preventDefault();
@@ -279,11 +283,12 @@ export function VerwaltungGruppenPage() {
                       Umbenennen
                     </Button>
                   </form>
-                  <div>
+                  <div hidden={automatic}>
                     <h3 className="font-semibold">Externe Gruppen</h3>
                     <p className="text-sm break-all text-muted-foreground">{directory.oidcIssuer}</p>
                   </div>
                   <form
+                    hidden={automatic}
                     className="flex gap-2"
                     onSubmit={(event) => {
                       event.preventDefault();
@@ -321,7 +326,7 @@ export function VerwaltungGruppenPage() {
                       </Button>
                     </div>
                   ))}
-                  {dms && (
+                  {dms && !automatic && (
                     <DmsSource
                       key={JSON.stringify(current.dmsGroups)}
                       groups={current.dmsGroups}
@@ -329,7 +334,13 @@ export function VerwaltungGruppenPage() {
                       save={(dmsGroups) => void save({ origin: dms.origin, dmsGroups })}
                     />
                   )}
-                  <h3 className="font-semibold">Manuelle Mitglieder</h3>
+                  {automatic ? (
+                    <p className="text-sm text-muted-foreground">
+                      Alle Konten beim aktiven OIDC-Anbieter gehören automatisch zu dieser Gruppe.
+                    </p>
+                  ) : (
+                    <h3 className="font-semibold">Manuelle Mitglieder</h3>
+                  )}
                   <Input
                     type="search"
                     aria-label="Benutzer suchen"
@@ -339,18 +350,21 @@ export function VerwaltungGruppenPage() {
                   />
                   <div className="max-h-96 divide-y overflow-auto">
                     {users
+                      .filter((user) => !automatic || current.members.includes(user.id))
                       .filter((user) =>
                         (user.name + " " + user.email).toLowerCase().includes(query.trim().toLowerCase()),
                       )
                       .map((user) => (
                         <label key={user.id} className="flex min-h-11 items-center gap-3 p-2 text-sm">
-                          <Checkbox
-                            checked={current.members.includes(user.id)}
-                            disabled={busy || adding}
-                            onCheckedChange={(checked) =>
-                              void save(checked ? { addUser: user.id } : { removeUser: user.id })
-                            }
-                          />
+                          {!automatic && (
+                            <Checkbox
+                              checked={current.members.includes(user.id)}
+                              disabled={busy || adding}
+                              onCheckedChange={(checked) =>
+                                void save(checked ? { addUser: user.id } : { removeUser: user.id })
+                              }
+                            />
+                          )}
                           <span className="min-w-0 wrap-anywhere">
                             {user.name}
                             {current.external

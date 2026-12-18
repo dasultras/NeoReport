@@ -27,6 +27,7 @@ beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), "neoreport-batch-"));
   pdfs = createPdfStore({ PDF_STORAGE_DIR: join(workDir, "pdfs"), PDF_RETENTION_DAYS: 7, PDF_MAX_MIB: 1 });
   repo = await loadTemplateRepo(demoSource, join(workDir, "repo"));
+  repo.access.clear();
   repo.access.set("access.json", { hr: ["use"] });
   example = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();
 }, 60_000);

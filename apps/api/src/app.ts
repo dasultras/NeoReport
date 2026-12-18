@@ -654,13 +654,14 @@ app.use("/api/v1/*", async (c, next) => {
     "membership",
     session ? access : { organization: access.organization, role: access.role === "reader" ? "reader" : "member" },
   );
+  if (!session) c.set("dmsOnly", true);
   if (dvelop?.headers) c.set("dvelopHeaders", dvelop.headers);
   if (dvelop?.useGroups.length) c.set("dmsUseGroups", dvelop.useGroups);
   await next();
 });
 app.use("/api/v1/*", auditV1Requests);
 app.use("/api/v1/*", async (c, next) => {
-  const groups = await activeGroups(database, c.get("user").id);
+  const groups = await activeGroups(database, c.get("user").id, { dmsOnly: c.get("dmsOnly") });
   // INVARIANT: background jobs cannot revalidate a live DMS session.
   const batch =
     c.req.path.startsWith("/api/v1/batches") ||

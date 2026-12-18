@@ -32,6 +32,7 @@ beforeAll(async () => {
   remote = join(workDir, "remote.git");
   await $`git clone --quiet --bare ${demoSource.url} ${remote}`;
   repo = await loadTemplateRepo({ ...demoSource, url: remote }, join(workDir, "repo"));
+  repo.access.clear();
   repo.access.set("access.json", { hr: ["edit"] });
   ({ commitSha: mainSha, dir: publishedDir } = repo);
 }, 60_000);

@@ -20,11 +20,11 @@ import { templateSourceSchema } from "@neoreport/shared/env";
 import { and, eq, sql } from "drizzle-orm";
 import { writeAudit, type AuditAction } from "./admin-audit";
 import { type AppEnv, requireAdmin, requireAction } from "./rbac";
-import { actions, rulePath } from "@neoreport/shared/access";
+import { actions, oidcMembersKey, rulePath } from "@neoreport/shared/access";
 import { accessFolders, gitEnv, reviewRef, reviewSha as hash, sourceHash, templateRepos } from "./templates";
 import { dmsOrigin, dmsMappings, loginPolicy } from "./dms-access";
 import { oidcProvider } from "./oidc-provider";
-import { externalMemberships } from "./oidc-groups";
+import { externalMemberships, oidcMembers } from "./oidc-groups";
 import { decideReview, reviewResponses, validChanges } from "./reviews";
 import { groupKey, localGroupKeys } from "./template-access";
 
@@ -173,7 +173,7 @@ const changeGroup = createRoute({
 export function adminGroupRoutes(db: AppDatabase) {
   return new OpenAPIHono<AppEnv>()
     .openapi(listRoute, async (c) => {
-      const [groups, users, members, mappings, reviews, external, dms, sources, identities] = await Promise.all([
+      const [groups, users, members, mappings, reviews, external, dms, sources, identities, oidc] = await Promise.all([
         db.select().from(localGroup).orderBy(localGroup.name),
         db
           .select({ id: user.id, name: user.name, email: sql<string>`coalesce(${dmsIdentity.email},${user.email})` })
@@ -201,7 +201,9 @@ export function adminGroupRoutes(db: AppDatabase) {
               .where(eq(dmsIdentity.origin, dmsOrigin))
               .orderBy(dmsIdentity.name)
           : undefined,
+        oidcMembers(db),
       ]);
+      groups.push({ id: oidcMembersKey, key: oidcMembersKey, name: "Alle OIDC-Mitglieder" });
       c.header("Cache-Control", "private, no-store");
       return c.json(
         {
@@ -238,7 +240,10 @@ export function adminGroupRoutes(db: AppDatabase) {
                 userId,
                 expiresAt: expiresAt.toISOString(),
               })),
-            members: members.filter((row) => row.groupId === item.id).map((row) => row.userId),
+            members:
+              item.key === oidcMembersKey
+                ? [...new Set(oidc.map((row) => row.userId))]
+                : members.filter((row) => row.groupId === item.id).map((row) => row.userId),
             mappings: mappings
               .filter((row) => row.groupId === item.id)
               .map(({ issuer, externalGroup }) => ({ issuer, externalGroup })),
@@ -346,6 +351,7 @@ export function adminGroupRoutes(db: AppDatabase) {
       return c.body(null, 204);
     })
     .openapi(createGroup, async (c) => {
+      if (c.req.valid("json").key === oidcMembersKey) return c.body(null, 409);
       const created = await db.transaction(async (tx) => {
         const [row] = await tx.insert(localGroup).values(c.req.valid("json")).onConflictDoNothing().returning();
         if (row)

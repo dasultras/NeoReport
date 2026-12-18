@@ -27,7 +27,7 @@ import { sign } from "hono/jwt";
 import { makeSignature } from "better-auth/crypto";
 import { $ } from "bun";
 import { eq } from "drizzle-orm";
-import { loadTemplateRepo } from "./templates";
+import { loadTemplateRepo, templateRepos } from "./templates";
 
 const fake = createFakeDvelop();
 const dms = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: fake.fetch });
@@ -128,6 +128,7 @@ beforeAll(async () => {
   await $`git -C ${source} add -A`;
   await $`git -C ${source} -c user.name=Test -c user.email=test@neoreport.local commit --quiet -m ${"test: bind invoices"}`;
   const repo = await loadTemplateRepo({ ...demoSource, url: source }, join(workDir, "repo"));
+  repo.access.clear();
   repo.access.set("access.json", { hr: ["use"] });
   await call(fakeSessions.writer, "/api/v1/me");
   const [group] = await database.insert(localGroup).values({ key: "hr", name: "Personal" }).returning();
@@ -283,6 +284,15 @@ describe("gateway and silent SSO", () => {
       expect(await owner()).toBeUndefined();
       expect((await call(fakeSessions.admin, path, { session })).status).toBe(200);
       expect((await owner())?.userId).toBe(userId);
+      const rules = templateRepos.get("demo")!.access;
+      rules.set("templates/brief/access.json", { "oidc-members": ["use"] });
+      try {
+        const brief = "/api/v1/templates/demo/brief";
+        expect((await call(undefined, brief, { session })).status).toBe(200);
+        expect((await call(fakeSessions.admin, brief)).status).toBe(404);
+      } finally {
+        rules.delete("templates/brief/access.json");
+      }
       expect((await call(fakeSessions.admin, "/api/v1/me")).status).toBe(200);
       expect(await database.select().from(auditEvent).where(eq(auditEvent.action, "dms.link.auto"))).toHaveLength(1);
     } finally {

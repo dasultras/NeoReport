@@ -42,9 +42,27 @@ export async function confirmGroups(
     .onConflictDoUpdate({ target: groupProof.identity, set: row });
 }
 
-export function externalMemberships(db: Pick<AppDatabase, "select">, userId?: string) {
+function activeIssuer(db: Pick<AppDatabase, "select">) {
   const { issuer, locked } = configuredProvider();
   const active = db.select({ issuer: oidcSettings.issuer }).from(oidcSettings).where(eq(oidcSettings.id, "active"));
+  return locked ? sql`${issuer}::text` : sql`coalesce((${active}),${issuer})`;
+}
+
+export function oidcMembers(db: Pick<AppDatabase, "select">, userId?: string) {
+  return db
+    .select({ userId: account.userId })
+    .from(account)
+    .innerJoin(member, eq(member.userId, account.userId))
+    .where(
+      and(
+        eq(account.providerId, "oidc"),
+        sql`starts_with(${account.accountId}, '[' || to_json(${activeIssuer(db)})::text || ',')`,
+        userId !== undefined ? eq(account.userId, userId) : undefined,
+      ),
+    );
+}
+
+export function externalMemberships(db: Pick<AppDatabase, "select">, userId?: string) {
   return db
     .select({
       key: localGroup.key,
@@ -65,7 +83,7 @@ export function externalMemberships(db: Pick<AppDatabase, "select">, userId?: st
     .where(
       and(
         eq(account.providerId, "oidc"),
-        eq(groupProof.issuer, locked ? issuer : sql`coalesce((${active}),${issuer})`),
+        eq(groupProof.issuer, activeIssuer(db)),
         gt(groupProof.expiresAt, sql`clock_timestamp()`),
         userId !== undefined ? eq(account.userId, userId) : undefined,
       ),

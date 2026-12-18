@@ -9,7 +9,7 @@ import { account, groupMapping, groupMember, localGroup, member, user } from "@n
 import { parseEnv, type TemplateSource } from "@neoreport/shared/env";
 import { oidcIdentity } from "./oidc-groups";
 import { provisionMembership } from "./rbac";
-import { demoSource } from "./test-source";
+import { cloneDemo, demoSource } from "./test-source";
 import oidc from "../../../dev/oidc/config.json";
 
 async function publishFixture(work: string, remote: string) {
@@ -33,7 +33,7 @@ export async function seedDemo(db: AppDatabase, dir: string): Promise<TemplateSo
     const tmp = await mkdtemp(join(tmpdir(), "neoreport-demo-"));
     try {
       const work = join(tmp, "demo");
-      await $`git clone --quiet --depth 1 --branch ${demoSource.branch} ${demoSource.url} ${work}`;
+      await cloneDemo(work);
       if (!demoExists) {
         await Bun.write(join(work, "access.json"), JSON.stringify({ grants: { [general.key]: ["use", "edit"] } }));
         await publishFixture(work, demo);

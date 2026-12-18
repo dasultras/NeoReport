@@ -45,6 +45,7 @@ beforeAll(async () => {
   ({ auth } = await import("./auth"));
   const { loadTemplateRepo } = await import("./templates");
   const repo = await loadTemplateRepo(demoSource, join(workDir, "repo"));
+  repo.access.clear();
   payload = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();
   await boss.start();
   await boss.createQueue("batch-render");

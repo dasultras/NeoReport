@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { accessRows, impact, setGrant, userActions, type Directory, type Changes } from "./access";
+import { accessRows, impact, membershipSources, setGrant, userActions, type Directory, type Changes } from "./access";
 
 const repo: Directory["repositories"][number] = {
   id: "hr",
@@ -55,4 +55,10 @@ test("treats a group named constructor like any other group", () => {
   const grants = setGrant(empty, "constructor", "use", true);
   expect(userActions(grants, keys)).toEqual(["use"]);
   expect(userActions(setGrant(grants, "constructor", "use", false), keys)).toEqual([]);
+});
+
+test("labels automatic OIDC membership separately from manual membership", () => {
+  const members = { ...directory.groups[0]!, key: "oidc-members" };
+  expect(membershipSources(members, "jan")).toEqual(["OIDC"]);
+  expect(membershipSources(members, "other")).toEqual([]);
 });

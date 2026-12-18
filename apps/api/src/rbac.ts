@@ -25,6 +25,7 @@ export type AppEnv = {
     membership: Membership;
     templateGroups: Set<string>;
     dvelopHeaders: Headers;
+    dmsOnly?: boolean;
     dmsUseGroups?: string[];
     dmsLink?: z.infer<typeof pendingLink>;
     apiKeyId?: string;

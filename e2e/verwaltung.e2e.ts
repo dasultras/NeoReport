@@ -1111,7 +1111,10 @@ test("keeps provisioned sources locked while creating and editing another reposi
   await expect(page.getByRole("heading", { name: "Personalservice personal-team" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Bearbeiten", exact: true })).toHaveCount(1);
   await capturePrMedia(page, "vorlagenquellen");
+  await context.clearCookies();
+  await context.addCookies([dmsCookie(fakeSessions.admin)]);
   const catalog = await page.request.get(adminBase + "/api/v1/templates");
+  expect(catalog.ok()).toBe(true);
   expect(await catalog.json()).not.toContainEqual(expect.objectContaining({ templateRepoId: "personal-team" }));
 });
 

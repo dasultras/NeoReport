@@ -6,7 +6,7 @@ import { findSchemaDefinition, type RJSFSchema } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
 import { $ } from "bun";
 import { z } from "@hono/zod-openapi";
-import { rulePath, type AccessRules } from "@neoreport/shared/access";
+import { oidcMembersKey, rulePath, type AccessRules } from "@neoreport/shared/access";
 import { accessFile, validateGroups, readRule } from "./template-access";
 
 export type Template = { id: string; path: string; title: string; description?: string; schema: RJSFSchema };
@@ -49,7 +49,7 @@ export function sourceHash(source: { url: string; branch: string }) {
 export function loadTemplateRepo(
   source: TemplateSource,
   baseDir: string,
-  knownGroups: ReadonlySet<string> = new Set(),
+  knownGroups: ReadonlySet<string> = new Set([oidcMembersKey]),
 ): Promise<TemplateRepo> {
   const { id } = source;
   const previous = queues.get(id) ?? Promise.resolve();

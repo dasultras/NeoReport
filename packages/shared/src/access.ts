@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+export const oidcMembersKey = "oidc-members";
 export const actions = ["use", "edit", "publish"] as const;
 export type Action = (typeof actions)[number];
 export type Grants = Record<string, Action[]>;

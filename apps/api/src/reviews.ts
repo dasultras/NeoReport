@@ -147,8 +147,8 @@ export async function decideReview(
       const work = await fetchReview(repo, sha, dir, env);
       if (!work) return 409;
       if ("paths" in review) {
-        const author = await activeGroups(tx, review.authorId, true);
-        const publisher = await activeGroups(tx, actorId, true);
+        const author = await activeGroups(tx, review.authorId, { lock: true });
+        const publisher = await activeGroups(tx, actorId, { lock: true });
         const canEdit = allowedPaths(repo, review.paths, author, "edit");
         const canPublish = allowedPaths(repo, review.paths, publisher, "publish");
         await auditAccess(tx, author, review.authorId, channel);

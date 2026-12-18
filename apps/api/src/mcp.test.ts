@@ -67,6 +67,7 @@ beforeAll(async () => {
   await $`git clone --quiet --bare ${demoSource.url} ${remote}`;
 
   repo = await loadTemplateRepo({ ...demoSource, url: remote }, join(workDir, "repo"));
+  repo.access.clear();
   repo.access.set("access.json", { hr: ["edit"] });
   handler = mcpHandler();
 }, 60_000);
