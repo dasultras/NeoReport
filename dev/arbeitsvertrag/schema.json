@@ -1,0 +1,11 @@
+{
+  "x-template-id": "arbeitsvertrag",
+  "title": "Arbeitsvertrag",
+  "description": "Muster der Personalabteilung mit Name und Position.",
+  "type": "object",
+  "properties": {
+    "name": { "type": "string", "title": "Vor- und Nachname", "minLength": 1 },
+    "position": { "type": "string", "title": "Position", "minLength": 1 }
+  },
+  "required": ["name", "position"]
+}
