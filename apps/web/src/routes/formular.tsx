@@ -36,7 +36,7 @@ import { useDocumentTitle } from "@/lib/document-title";
 import { saveDocument } from "@/lib/documents";
 import { clientUrl, type DvelopForm, objectParam, repos } from "@/lib/dvelop";
 import { actionErrors, errorToast } from "@/lib/error-texts";
-import { renderPreview } from "@/lib/preview";
+import { type PreviewMark, previewMarks, renderPreview } from "@/lib/preview";
 import { withRequiredExamples } from "@/lib/preview-payload";
 
 type FormData = Record<string, unknown>;
@@ -45,10 +45,6 @@ const uiSchema = { "ui:submitButtonOptions": { norender: true } };
 
 function stepOf(error: RJSFValidationError): string {
   return fieldPath(error).split(".")[0]!;
-}
-
-function fieldIdOf(error: RJSFValidationError): string {
-  return fieldId(fieldPath(error));
 }
 
 function missingText(count: number): string {
@@ -85,6 +81,8 @@ function Preview({
   example,
   formData,
   invalid,
+  activeField,
+  onSelect,
   className,
 }: {
   templateId: string;
@@ -95,9 +93,12 @@ function Preview({
   example: unknown;
   formData: FormData;
   invalid: boolean;
+  activeField: string | undefined;
+  onSelect: (path: string) => void;
   className?: string;
 }) {
-  const [url, setUrl] = useState<string>();
+  const [preview, setPreview] = useState<{ url: string; marks: PreviewMark[] }>();
+  const url = preview?.url;
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -107,7 +108,13 @@ function Preview({
         const payload = withRequiredExamples(schemaUtils, schemaUtils.getRootSchema(), formData, example);
         const svg = await renderPreview(templateRepoId, templateId, templatePath, payload);
         if (!current) return;
-        setUrl(URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })));
+        let marks: PreviewMark[] = [];
+        try {
+          marks = previewMarks(svg, payload, schemaUtils);
+        } catch (error) {
+          console.warn("Preview field positions unavailable", error);
+        }
+        setPreview({ url: URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })), marks });
         setFailed(false);
       } catch (error) {
         console.error(error);
@@ -146,7 +153,23 @@ function Preview({
           aria-label="Vorschauseite"
           className="max-h-[calc(100svh-9rem)] overflow-auto rounded-lg bg-white ring-1 ring-foreground/10 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
         >
-          <img src={url} alt={`Vorschau: ${title}`} className="w-full" />
+          <div className="relative">
+            <img src={url} alt={`Vorschau: ${title}`} className="block w-full" />
+            {!failed &&
+              preview.marks.map(({ path, label, style }) => (
+                <button
+                  type="button"
+                  key={path + style.top + style.left}
+                  title={label}
+                  aria-current={activeField === fieldId(path) || undefined}
+                  className="absolute cursor-pointer rounded-xs bg-primary/5 ring-1 ring-primary/25 hover:bg-primary/15 hover:ring-primary focus-visible:outline-2 focus-visible:outline-primary aria-current:bg-primary/20 aria-current:ring-primary"
+                  style={style}
+                  onClick={() => onSelect(path)}
+                >
+                  <span className="sr-only">{label} bearbeiten</span>
+                </button>
+              ))}
+          </div>
         </div>
       ) : (
         <Skeleton className="aspect-[210/297] rounded-lg" />
@@ -213,6 +236,7 @@ function TemplateForm({
   const [revealAll, setRevealAll] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [storing, setStoring] = useState(false);
+  const [activeField, setActiveField] = useState<string>();
   const pendingFocus = useRef<string | undefined>(undefined);
   const stepList = useRef<HTMLOListElement>(null);
   // WHY: a retry under the same render id lets the DMS uniqueTag prevent a duplicate
@@ -254,7 +278,7 @@ function TemplateForm({
     transformErrors(raw, formSchema),
   );
   const shown = [
-    ...errors.filter((error) => revealAll || visited.has(stepOf(error)) || touched.has(fieldIdOf(error))),
+    ...errors.filter((error) => revealAll || visited.has(stepOf(error)) || touched.has(fieldId(fieldPath(error)))),
     ...serverErrors,
   ];
   const missingIn = (key: string) => errors.filter((error) => stepOf(error) === key).length;
@@ -270,23 +294,28 @@ function TemplateForm({
 
   const goToStep = (index: number) => {
     if (!steps[index]) return;
+    setActiveField(undefined);
     setVisited((previous) => new Set(previous).add(current.key));
     // WHY: the footer button that triggered the change may unmount, focus would fall back to body
     stepList.current?.querySelectorAll("button")[index]?.focus();
     void navigate({ search: (previous) => ({ ...previous, schritt: index + 1 }), resetScroll: false });
   };
 
-  function jumpTo(error: RJSFValidationError) {
+  function jumpTo(path: string) {
+    const key = path.split(".")[0];
+    const index = steps.findIndex((step) => step.key === key);
+    const id = fieldId(path);
+    if (index === stepIndex && view === "eingaben" && focusField(id)) return;
     setView("eingaben");
-    pendingFocus.current = fieldIdOf(error);
-    goToStep(steps.findIndex((step) => step.key === stepOf(error)));
+    pendingFocus.current = id;
+    if (index !== stepIndex) goToStep(index);
   }
 
   function showMissing() {
     const first = errors[0];
     if (!first) return;
     setRevealAll(true);
-    jumpTo(first);
+    jumpTo(fieldPath(first));
   }
 
   function showInvalid(
@@ -298,7 +327,7 @@ function TemplateForm({
     );
     setServerErrors(fieldErrors);
     const first = fieldErrors[0];
-    if (first) jumpTo(first);
+    if (first) jumpTo(fieldPath(first));
     const other = details.flatMap(({ property, message }) => (property || !message ? [] : [message]));
     toast.add({
       ...errorToast(action, 422),
@@ -660,6 +689,7 @@ function TemplateForm({
               setServerErrors([]);
               setFormData(event.formData ?? {});
             }}
+            onFocus={(id) => setActiveField(id)}
             onBlur={(id) => {
               if (!touched.has(id)) setTouched((previous) => new Set(previous).add(id));
             }}
@@ -705,6 +735,8 @@ function TemplateForm({
           example={example}
           formData={formData}
           invalid={shown.length > 0}
+          activeField={activeField}
+          onSelect={jumpTo}
           className={cn(view === "eingaben" && "max-md:hidden")}
         />
       </div>

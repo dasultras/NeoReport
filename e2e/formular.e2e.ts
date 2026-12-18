@@ -52,6 +52,24 @@ test("fills an invoice with live preview, downloads the PDF and edits it again",
   await expect(page.getByLabel("Firma oder Name")).toHaveValue("Hofmann Bau GmbH");
 });
 
+test("links the active invoice field to its position in the preview across steps", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await page.getByRole("link", { name: /^Rechnung/ }).click();
+  const preview = page.getByRole("region", { name: "Vorschauseite" });
+  const name = preview.getByRole("button", { name: "Firma oder Name bearbeiten" });
+  await page.getByLabel("Firma oder Name").focus();
+  await expect(name).toHaveAttribute("aria-current", "true", { timeout: 15_000 });
+  await preview.getByRole("button", { name: "Rechnungsnummer bearbeiten" }).first().click();
+  await expect(page.getByLabel("Rechnungsnummer")).toBeFocused();
+  await name.click();
+  await expect(page.getByLabel("Firma oder Name")).toBeFocused();
+  await page.getByLabel("Firma oder Name").fill("Beispiel");
+  await page.getByLabel("Ort *", { exact: true }).fill("Beispiel");
+  await expect(name).toHaveCount(0);
+  await expect(preview.getByRole("button", { name: "Ort bearbeiten" })).toHaveCount(0);
+});
+
 for (const templateId of ["arbeitszeugnis", "brief", "rechnung"]) {
   test(`previews the empty ${templateId} form with example values`, async ({ page }) => {
     await page.goto("/");
@@ -134,5 +152,7 @@ test.describe("mobile", () => {
     await expect(page.getByRole("img", { name: "Vorschau: Rechnung" })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByLabel("Firma oder Name")).toBeHidden();
     await capturePrMedia(page, "formular-mobile-vorschau");
+    await page.getByRole("button", { name: "Rechnungsdatum bearbeiten" }).tap();
+    await expect(page.getByLabel("Rechnungsdatum")).toBeFocused();
   });
 });
