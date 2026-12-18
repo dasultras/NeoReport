@@ -4,8 +4,10 @@ import { AuthPage, authPrimaryAction } from "@/components/auth-page";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { appBase, authClient, me } from "@/lib/api";
+import { api, appBase, authClient, me } from "@/lib/api";
 import { clientUrl } from "@/lib/dvelop";
+
+const setupKey = appBase + "admin-setup";
 
 export function AnmeldenPage() {
   const [status, setStatus] = useState<"idle" | "pending" | "failed">(() =>
@@ -16,7 +18,65 @@ export function AnmeldenPage() {
   const search = new URLSearchParams(window.location.search);
   const revision = search.get("oidc");
   const [recovery] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("recovery"));
+  const [setup] = useState(
+    () =>
+      new URLSearchParams(location.hash.slice(1)).get("setup") ??
+      (search.has("setup") ? sessionStorage.getItem(setupKey) : null),
+  );
   const link = recovery || (revision && user?.sessionSource === "oidc");
+
+  if (setup) {
+    const signedIn = user?.sessionSource === "oidc";
+    async function setupAdmin(token: string) {
+      setStatus("pending");
+      if (location.hash) history.replaceState(null, "", location.pathname + "?setup");
+      try {
+        if (!signedIn) {
+          sessionStorage.setItem(setupKey, token);
+          const { error } = await authClient.signIn.social({
+            provider: "oidc",
+            callbackURL: appBase + "anmelden?setup",
+          });
+          if (error) setStatus("failed");
+          return;
+        }
+        sessionStorage.removeItem(setupKey);
+        const result = await api.api.v1.admin.setup.$post({ json: { token } });
+        if (result.ok) location.replace(appBase + "verwaltung/gruppen");
+        else setStatus("failed");
+      } catch {
+        setStatus("failed");
+      }
+    }
+    return (
+      <AuthPage title="Einrichtung" heading="Ersten Admin einrichten">
+        <p className="text-muted-foreground">
+          {signedIn
+            ? `Du gibst ${user.name} (${user.email}) volle Verwaltungsrechte für diese Instanz.`
+            : "Melde dich mit dem Organisationskonto an, das NeoReport verwalten soll."}
+        </p>
+        {status === "failed" && (
+          <Alert variant="destructive">
+            <CircleAlert aria-hidden="true" />
+            <AlertTitle>Einrichtung fehlgeschlagen</AlertTitle>
+            <AlertDescription>
+              Prüfe, ob bereits ein Admin existiert. Andernfalls erstelle einen neuen Link auf dem Server.
+            </AlertDescription>
+          </Alert>
+        )}
+        <Button
+          size="lg"
+          className={authPrimaryAction}
+          disabled={status !== "idle"}
+          aria-busy={pending || undefined}
+          onClick={() => setupAdmin(setup)}
+        >
+          {pending && <Spinner data-icon="inline-start" />}
+          {signedIn ? "Als ersten Admin einrichten" : "Mit Single Sign-on anmelden"}
+        </Button>
+      </AuthPage>
+    );
+  }
 
   if (revision === "linked" || search.get("error") === "oidc_link") {
     const linked = revision === "linked";

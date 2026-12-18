@@ -1,6 +1,6 @@
 import { oidcIdentity } from "../apps/api/src/oidc-groups";
 import { provisionMembership } from "../apps/api/src/rbac";
-import { user, account, member } from "../packages/shared/src/db/schema";
+import { user, account } from "../packages/shared/src/db/schema";
 import { createDatabase, migrateDatabase } from "../packages/shared/src/db";
 import { parseEnv } from "../packages/shared/src/env";
 
@@ -30,7 +30,8 @@ try {
       },
     ]);
     await provisionMembership(db, userId);
-    await db.update(member).set({ role: "admin" });
+    process.env.OIDC_ISSUER = env.OIDC_ISSUER;
+    process.env.BOOTSTRAP_ADMIN_SUBJECT = userId;
   } finally {
     await db.$client.end();
   }

@@ -18,6 +18,12 @@ describe("environment", () => {
     expect(env.AUDIT_RETENTION_DAYS).toBe(0);
   });
 
+  test("binds automatic setup to an explicitly configured issuer", () => {
+    expect(() => parseEnv({ BOOTSTRAP_ADMIN_SUBJECT: "admin-sub" })).toThrow();
+    const values = { OIDC_ISSUER: "https://id.example.test", BOOTSTRAP_ADMIN_SUBJECT: "admin-sub" };
+    expect(parseEnv(values)).toMatchObject(values);
+  });
+
   test("accepts independent template repositories and rejects duplicate IDs", () => {
     const source = { id: "hr", name: "Personal", url: "https://example.test/hr.git" };
     expect(parseEnv({ TEMPLATE_REPOSITORIES: JSON.stringify([source]) }).TEMPLATE_REPOSITORIES).toEqual([

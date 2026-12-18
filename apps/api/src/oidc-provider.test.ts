@@ -13,6 +13,7 @@ import {
   mcpRevocation,
   oidcChallenge,
   oidcSettings,
+  verification,
 } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
 import { makeSignature } from "better-auth/crypto";
@@ -73,6 +74,61 @@ function request(cookie: string, body?: object, route = adminPath) {
     body: body && JSON.stringify(body),
   });
 }
+
+async function issueLink() {
+  const child = Bun.spawn([process.execPath, "--no-env-file", "apps/api/src/admin-setup.ts"], {
+    cwd: new URL("../../../", import.meta.url).pathname,
+    env: { DATABASE_URL: url.href },
+    stderr: "pipe",
+  });
+  const output = await new Response(child.stdout).text();
+  const code = await child.exited;
+  return code === 0 ? new URLSearchParams(new URL(output.trim()).hash.slice(1)).get("setup") : null;
+}
+
+test("only one OIDC member can redeem the current setup link, even across concurrent requests", async () => {
+  const path = "/api/v1/admin/setup";
+  const expired = await issueLink();
+  expect(expired).toHaveLength(64);
+  const a = await signIn("setup-a", "member");
+  const b = await signIn("setup-b", "member");
+  const claim = async (cookie: string, token: string | null) => (await request(cookie, { token }, path)).status;
+  await db.update(verification).set({ expiresAt: new Date(0) });
+  expect(await claim(a.cookie, expired)).toBe(403);
+  const replaced = await issueLink();
+  const ticket = await issueLink();
+  expect(await claim(a.cookie, replaced)).toBe(403);
+  expect(await claim("", ticket)).toBe(401);
+  expect((await Promise.all([claim(a.cookie, ticket), claim(b.cookie, ticket)])).toSorted()).toEqual([204, 403]);
+  expect(await claim(b.cookie, ticket)).toBe(403);
+  expect(await issueLink()).toBeNull();
+  const roles = (await db.select().from(member)).map((row) => row.role);
+  expect(roles.filter((role) => role.split(",").includes("admin"))).toHaveLength(1);
+  const audit = await db.select().from(auditEvent).where(eq(auditEvent.action, "role.assign"));
+  expect(audit.filter((event) => event.outcome === "succeeded")).toHaveLength(1);
+  expect(JSON.stringify(audit)).not.toContain(ticket!);
+});
+
+test("automatic setup requires the exact issuer and subject and stops after the first admin", async () => {
+  const { claimAdmin } = await import("./admin-setup");
+  const candidate = await signIn("candidate", "member");
+  const other = await signIn("other-candidate", "member");
+  await db.update(member).set({ role: "member" });
+  const issuer = parseEnv(process.env).OIDC_ISSUER;
+  try {
+    process.env.OIDC_ISSUER = "https://different.example.test";
+    process.env.BOOTSTRAP_ADMIN_SUBJECT = candidate.id;
+    expect(await claimAdmin(db, candidate.id)).toBe(false);
+    process.env.OIDC_ISSUER = issuer;
+    expect(await claimAdmin(db, other.id)).toBe(false);
+    expect(await claimAdmin(db, candidate.id)).toBe(true);
+    process.env.BOOTSTRAP_ADMIN_SUBJECT = other.id;
+    expect(await claimAdmin(db, other.id)).toBe(false);
+  } finally {
+    delete process.env.OIDC_ISSUER;
+    delete process.env.BOOTSTRAP_ADMIN_SUBJECT;
+  }
+});
 
 test("restricts provider changes to system admins and redacts staged secrets", async () => {
   const { cookie } = await signIn("owner");

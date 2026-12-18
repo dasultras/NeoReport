@@ -85,6 +85,7 @@ const envSchema = z
     OIDC_DISCOVERY_URL: httpUrlSchema.optional(),
     OIDC_CLIENT_ID: z.string().min(1).default("neoreport-dev"),
     OIDC_CLIENT_SECRET: z.string().min(1).optional(),
+    BOOTSTRAP_ADMIN_SUBJECT: z.string().min(1).optional(),
     OIDC_NEXT_ISSUER: httpUrlSchema.optional(),
     OIDC_NEXT_CLIENT_ID: z.string().min(1).optional(),
     OIDC_NEXT_CLIENT_SECRET: z.string().min(1).optional(),
@@ -109,6 +110,8 @@ export type Environment = z.infer<typeof envSchema> & { OIDC_LOCKED: boolean };
 
 export function parseEnv(source: Record<string, string | undefined>): Environment {
   const env = envSchema.parse(source);
+  if (env.BOOTSTRAP_ADMIN_SUBJECT && !source.OIDC_ISSUER)
+    throw new Error("BOOTSTRAP_ADMIN_SUBJECT requires an explicit OIDC_ISSUER");
   if (
     [
       source.OIDC_NEXT_ISSUER,

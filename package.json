@@ -21,6 +21,7 @@
     "test:e2e": "playwright test -c e2e",
     "db:generate": "bun run --filter @neoreport/shared db:generate",
     "db:migrate": "bun run --filter @neoreport/shared db:migrate",
+    "admin:setup": "bun apps/api/src/admin-setup.ts",
     "admin:recover": "bun apps/api/src/oidc-recover.ts",
     "init-env": "bun dev/init-env.ts"
   },

@@ -1,6 +1,7 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { AppDatabase } from "@neoreport/shared/db";
 import { member, organization, organizationRole } from "@neoreport/shared/db/schema";
+import { claimAdmin } from "./admin-setup";
 import { oidcMembers } from "./oidc-groups";
 import { and, eq } from "drizzle-orm";
 import { writeAudit } from "./admin-audit";
@@ -63,6 +64,27 @@ async function roleState(db: Pick<AppDatabase, "select">, organizationId: string
 
 export function roleRoutes(db: AppDatabase) {
   return new OpenAPIHono<AppEnv>()
+    .openapi(
+      createRoute({
+        method: "post",
+        path: "/api/v1/admin/setup",
+        request: {
+          body: {
+            required: true,
+            content: { "application/json": { schema: z.strictObject({ token: z.string().regex(/^[0-9a-f]{64}$/) }) } },
+          },
+        },
+        responses: {
+          204: { description: "First administrator assigned" },
+          403: { description: "Invalid or unavailable setup" },
+        },
+      }),
+      async (c) => {
+        if (c.get("dmsOnly") || c.get("apiKeyId")) return c.body(null, 403);
+        const ok = await claimAdmin(db, c.get("user").id, c.req.valid("json").token);
+        return ok ? c.body(null, 204) : c.body(null, 403);
+      },
+    )
     .openapi(
       createRoute({
         method: "get",

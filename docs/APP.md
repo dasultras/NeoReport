@@ -11,7 +11,21 @@ Die Installation besteht aus zwei Laufzeitkomponenten.
 
 Zum Herunterladen erzeugte PDFs aus Formular und Serienbrief legt der App-Service im Volume `pdf-data` ab (`PDF_STORAGE_DIR`). Abrufen kann sie nur das erzeugende Konto über die API, standardmäßig 7 Tage lang (`PDF_RETENTION_DAYS`) und bis zusammen 1 GiB (`PDF_MAX_MIB`). Passt ein neues PDF nicht mehr hinein, fallen die ältesten zuerst weg. Ins DMS abgelegte PDFs bleiben nur im DMS ([ADR 0009](decisions/0009-pdf-ablage-im-volume.md)).
 
+### Erster Admin
+
+1. Erzeuge mit `bun run init-env` die Konfiguration. Setze `BETTER_AUTH_URL` auf die öffentliche Adresse der Instanz und trage deinen OIDC-Anbieter ein. Starte die Instanz mit `docker compose up -d --wait`.
+2. Führe `docker compose exec app bun run admin:setup` aus. Ohne Docker genügt `bun run admin:setup` mit der Konfiguration der laufenden Instanz. Halte den Link geheim. Er gilt fünf Minuten und ersetzt den vorherigen Link.
+3. Öffne den Link, melde dich per OIDC an und prüfe das angezeigte Konto. Bestätige mit **Als ersten Admin einrichten**. Das Protokoll erfasst die Rollenvergabe.
+
+Für die automatische Einrichtung setzt du vor dem Start auf allen App-Servern denselben `OIDC_ISSUER` und `BOOTSTRAP_ADMIN_SUBJECT`. Verwende die exakten Claims `iss` und `sub`. Dann ist die Einrichtung per Link gesperrt. Die erste Anmeldung dieses Kontos vergibt die Rolle. Entferne anschließend `BOOTSTRAP_ADMIN_SUBJECT`.
+
+Die App-Server einer Instanz koordinieren die Vergabe über PostgreSQL. Sobald ein Admin existiert, sind beide Wege gesperrt. Weitere Admins vergibst du unter **Verwaltung → Berechtigungen → Rollen**. Bei einem verlorenen Zugang hilft die [Wiederherstellung](#oidc-anbieter-wechseln).
+
 ### Vorlagenquellen
+
+Neue OIDC-Konten erhalten die Rolle `member`. Alle Konten mit einer Identität beim aktiven Anbieter gehören automatisch zur schreibgeschützten Gruppe **Alle OIDC-Mitglieder** (`oidc-members`). Eine reine DMS-Anmeldung zählt dafür nicht.
+
+Das [Standard-Repository](https://github.com/dasultras/NeoReport-Vorlagen) gibt dieser Gruppe in den Ordnern für Arbeitszeugnis, Geschäftsbrief und Rechnung jeweils `{"grants":{"oidc-members":["use"]}}`. Neue Ordner daneben bleiben privat. Unterordner erben die Freigabe. Wenn du eine Vorlage kopierst, prüfe die kopierte `access.json` vor der Veröffentlichung.
 
 Unter **Verwaltung → Vorlagen & Repositories** speicherst du ID, Name, HTTPS-Adresse ohne Zugangsdaten und Branch in PostgreSQL. Die ID bleibt gleich, wenn sich Name oder Git-Host ändern. Verwende eine neue ID für ein fachlich anderes Repository.
 

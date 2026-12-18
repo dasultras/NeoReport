@@ -39,6 +39,8 @@ Add HTTPS repositories in **Verwaltung → Vorlagen & Repositories** or provisio
 
 `compose.yml` startet das Image aus der GitHub Container Registry mit PostgreSQL. `bun run init-env` erzeugt die `.env` aus `.env.example`, setzt zufällige Secrets und fragt fehlende Werte ab.
 
+Set the public `BETTER_AUTH_URL` and your OIDC provider before starting the stack. Once the app is healthy, run `docker compose exec app bun run admin:setup`. Open the private link within five minutes, sign in through OIDC and confirm the account. For automated setup, set `OIDC_ISSUER` and `BOOTSTRAP_ADMIN_SUBJECT` instead. See [first administrator](docs/APP.md#erster-admin).
+
 ## Lizenz
 
 [AGPL-3.0-or-later](LICENSE)

@@ -62,7 +62,13 @@ const anmeldenRoute = createRoute({
   path: "anmelden",
   beforeLoad: async () => {
     const search = new URLSearchParams(window.location.search);
-    if (search.has("oidc") || search.get("error") === "oidc_link" || window.location.hash.startsWith("#recovery="))
+    if (
+      search.has("setup") ||
+      window.location.hash.startsWith("#setup=") ||
+      search.has("oidc") ||
+      search.get("error") === "oidc_link" ||
+      window.location.hash.startsWith("#recovery=")
+    )
       return;
     if (!search.has("sig") && (await me)?.sessionSource === "oidc") {
       throw redirect({ to: "/", replace: true });

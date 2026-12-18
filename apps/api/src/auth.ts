@@ -19,6 +19,7 @@ import { APIError } from "better-auth/api";
 import { genericOAuth, jwt, organization } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { and, arrayContains, eq, notExists, gt, isNull, sql } from "drizzle-orm";
+import { claimAdmin } from "./admin-setup";
 import { writeAudit } from "./admin-audit";
 import { database } from "./db";
 import { authProvider, challengeDigest, oidcProvider, pendingProvider } from "./oidc-provider";
@@ -191,6 +192,7 @@ function createAuth(provider: Awaited<ReturnType<typeof authProvider>>) {
               await database.delete(sessions).where(eq(sessions.id, session.id));
               throw new APIError("UNAUTHORIZED");
             }
+            if (env.BOOTSTRAP_ADMIN_SUBJECT) await claimAdmin(database, session.userId);
             await writeAudit(database, {
               actorId: session.userId,
               action: "login",
