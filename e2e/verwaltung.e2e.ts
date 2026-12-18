@@ -1089,6 +1089,10 @@ test("creates a local group and manages its members independently from the repos
   await expect(page.getByText("OIDC · HR-DE", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Zuordnung HR-DE entfernen" }).click();
   await expect(page.getByText("OIDC · HR-DE", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Alle OIDC-Mitglieder/ }).click();
+  await expect(page.getByText(/gehören automatisch zu dieser Gruppe/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Umbenennen" })).toBeHidden();
+  await expect(first).toHaveCount(0);
 });
 
 test("keeps provisioned sources locked while creating and editing another repository", async ({ page, context }) => {
