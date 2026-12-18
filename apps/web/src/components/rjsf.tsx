@@ -45,6 +45,10 @@ export const validator = customizeValidator();
 
 export type FormContext = { step: string };
 
+export function fieldPath(error: RJSFValidationError): string {
+  return error.property?.replace(/^\./, "") ?? "";
+}
+
 export function fieldId(path: string): string {
   return `root_${path.replaceAll(".", "_")}`;
 }

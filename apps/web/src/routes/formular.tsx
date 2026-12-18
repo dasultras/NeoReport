@@ -21,7 +21,7 @@ import {
   Pencil,
 } from "lucide-react";
 import { use, useEffect, useMemo, useRef, useState } from "react";
-import { fieldId, templates, transformErrors, validator, widgets } from "@/components/rjsf";
+import { fieldId, fieldPath, templates, transformErrors, validator, widgets } from "@/components/rjsf";
 import { DvelopBanner } from "@/components/dvelop-banner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -44,11 +44,11 @@ type FormData = Record<string, unknown>;
 const uiSchema = { "ui:submitButtonOptions": { norender: true } };
 
 function stepOf(error: RJSFValidationError): string {
-  return error.property?.split(".")[1] ?? "";
+  return fieldPath(error).split(".")[0]!;
 }
 
 function fieldIdOf(error: RJSFValidationError): string {
-  return fieldId(error.property?.slice(1) ?? "");
+  return fieldId(fieldPath(error));
 }
 
 function missingText(count: number): string {

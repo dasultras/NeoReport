@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { RJSFSchema } from "@rjsf/utils";
-import { transformErrors, validator } from "./rjsf";
+import { fieldPath, transformErrors, validator } from "./rjsf";
 
 const vatId = (examples?: string[]): RJSFSchema => ({
   type: "object",
@@ -21,4 +21,17 @@ function messageFor(schema: RJSFSchema) {
 test("explains pattern errors with the first example, never with the regex", () => {
   expect(messageFor(vatId(["DE123456789"]))).toBe("Gib eine gültige USt-IdNr. ein, z. B. DE123456789.");
   expect(messageFor(vatId())).toBe("Prüf das Format dieser Angabe.");
+});
+
+test("uses the same field paths for missing top-level and nested values", () => {
+  const schema: RJSFSchema = {
+    type: "object",
+    required: ["name"],
+    properties: {
+      name: { type: "string" },
+      job: { type: "object", required: ["title"], properties: { title: { type: "string" } } },
+    },
+  };
+  const { errors } = validator.validateFormData({ job: {} }, schema, undefined, (raw) => transformErrors(raw, schema));
+  expect(errors.map(fieldPath)).toEqual(["name", "job.title"]);
 });

@@ -39,7 +39,8 @@ test("the demo grants access by source and preserves revoked rights on restart",
     expect(groups.sources.get("personal")).toContain("oidc");
     const contract = usableTemplate(hr, "arbeitsvertrag", groups)!;
     expect(contract.title).toBe("Arbeitsvertrag");
-    expect((await render(hr, contract, { name: "Alex Beispiel", position: "Vertrieb" })).byteLength).toBeGreaterThan(0);
+    const example = await Bun.file(join(hr.dir, contract.path, "example.json")).json();
+    expect((await render(hr, contract, example)).byteLength).toBeGreaterThan(0);
 
     await db.delete(groupMember);
     await db.update(member).set({ role: "member" });
