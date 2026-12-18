@@ -1,7 +1,7 @@
 import { oidcMembersKey } from "@neoreport/shared/access";
 import { useLoaderData, useRouter } from "@tanstack/react-router";
 import type { InferRequestType } from "hono/client";
-import { use, useEffect, useRef, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -13,6 +13,7 @@ import { api, me } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { useDocumentTitle } from "@/lib/document-title";
 
+import { PermissionSection } from "./layout";
 import { RolesView } from "./rollen";
 import { AccessView, UsersView } from "./freigaben";
 
@@ -84,20 +85,12 @@ export function VerwaltungGruppenPage() {
   const directory = useLoaderData({ from: "/app/verwaltung/gruppen" });
   const { groups, users, dms } = directory;
   const can = use(me)!.permissions;
-  const tabs = [
-    ...(can.includes("repositories") ? ["Freigaben"] : []),
-    ...(can.includes("groups") ? ["Gruppen"] : []),
-    "Benutzer",
-    ...(directory.roleState ? ["Rollen"] : []),
-  ];
-  const [section, setSection] = useState(tabs[0]);
+  const section = use(PermissionSection);
   const router = useRouter();
   const [selected, setSelected] = useState<string>();
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus({ preventScroll: true }), []);
   useEffect(() => {
     let next = Infinity;
     for (const group of groups) {
@@ -156,23 +149,7 @@ export function VerwaltungGruppenPage() {
 
   return (
     <>
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <h1 tabIndex={-1} ref={heading} className="text-3xl font-bold tracking-[-0.03em] outline-none">
-          Berechtigungen
-        </h1>
-        <div className="flex flex-wrap gap-1">
-          {tabs.map((tab) => (
-            <Button
-              aria-pressed={section === tab}
-              key={tab}
-              variant={section === tab ? "default" : "ghost"}
-              onClick={() => setSection(tab)}
-            >
-              {tab}
-            </Button>
-          ))}
-        </div>
-      </header>
+      <h1 className="text-3xl font-bold tracking-[-0.03em]">Berechtigungen</h1>
       {section === "Rollen" && directory.roleState && <RolesView state={directory.roleState} users={users} />}
       {can.includes("repositories") && (
         <div hidden={section !== "Freigaben"}>

@@ -1127,13 +1127,25 @@ test("shares one draft across the three access views and separates submission fr
   context,
 }) => {
   await signInAdmin(context);
-  await page.goto(adminBase + "/verwaltung/gruppen");
+  await page.goto(adminBase + "/verwaltung/vorlagen");
+  const nav = page.getByRole("navigation", { name: "Verwaltung" });
+  const grants = nav.getByRole("button", { name: "Freigaben", exact: true });
+  await nav.getByRole("link", { name: "Berechtigungen" }).press("Enter");
+  await expect(grants).toBeFocused();
+  await expect(grants).toHaveAttribute("aria-pressed", "true");
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await expect(page.getByLabel("Repository filtern")).toHaveValue("");
   await page.getByLabel("Pfad suchen").fill("templates/rechnung");
   await button("E2E für demo/templates/rechnung").click();
   await page.getByRole("menuitemcheckbox", { name: "Veröffentlichen" }).click();
   await page.keyboard.press("Escape");
+  const permissions = nav.getByText("Berechtigungen", { exact: true });
+  await permissions.press("Enter");
+  await expect(grants).toBeHidden();
+  await permissions.press("Enter");
+  await nav.getByRole("button", { name: "Gruppen", exact: true }).click();
+  await expect(button("Gruppe hinzufügen")).toBeVisible();
+  await grants.click();
   await button("Gruppenmatrix").click();
   await expect(
     page.getByRole("checkbox", { name: "Veröffentlichen für demo/templates/rechnung", exact: true }),
