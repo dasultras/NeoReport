@@ -1,0 +1,19 @@
+{
+  "x-template-id": "hafenfuehrung",
+  "title": "Hafenführung",
+  "description": "Einladung, Programm und Eintrittskarte mit QR-Code auf drei Seiten.",
+  "type": "object",
+  "required": ["adresse", "datum", "treffpunkt", "ticket"],
+  "properties": {
+    "adresse": {
+      "type": "array",
+      "title": "Anschrift",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": { "type": "string", "title": "Adresszeile", "minLength": 1, "maxLength": 48 }
+    },
+    "datum": { "type": "string", "title": "Datum", "format": "date" },
+    "treffpunkt": { "type": "string", "title": "Treffpunkt", "minLength": 1, "maxLength": 48 },
+    "ticket": { "type": "string", "title": "Buchungsnummer", "minLength": 1, "maxLength": 24 }
+  }
+}
