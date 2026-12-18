@@ -4,10 +4,51 @@ import { z } from "zod";
 
 const httpUrlSchema = z.url({ protocol: /^https?$/ });
 
-const groupsSchema = z
+export const templateSourceSchema = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+  name: z.string().trim().min(1).max(120),
+  url: z
+    .string()
+    .min(1)
+    .refine((value) => !value.startsWith("-") && !/\p{Cc}/u.test(value)),
+  branch: z
+    .string()
+    .min(1)
+    .regex(/^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/)
+    .refine(
+      (branch) => !branch.startsWith("mcp/") && !branch.startsWith("neoreport/reviews/") && !branch.includes(".."),
+    )
+    .default("main"),
+  sshKeyFile: z.string().min(1).optional(),
+  knownHostsFile: z.string().min(1).optional(),
+  webhookSecret: z.string().min(16).optional(),
+  pushUrl: z
+    .string()
+    .min(1)
+    .refine((value) => !value.startsWith("-"))
+    .optional(),
+});
+export type TemplateSource = z.infer<typeof templateSourceSchema>;
+
+const repositories = z
   .string()
-  .optional()
-  .transform((groups) => groups?.split(",").flatMap((group) => group.trim() || []) ?? []);
+  .default("[]")
+  .transform((raw, ctx): unknown => {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      ctx.addIssue({ code: "custom", message: "Expected a JSON array of template repositories" });
+      return z.NEVER;
+    }
+  })
+  .pipe(
+    z
+      .array(templateSourceSchema)
+      .refine(
+        (sources) => new Set(sources.map((source) => source.id)).size === sources.length,
+        "Duplicate template repository ID",
+      ),
+  );
 
 const dmsSchema = z.union([
   z.object({ DMS_ADAPTER: z.undefined().optional() }),
@@ -16,15 +57,20 @@ const dmsSchema = z.union([
   z.object({
     DMS_ADAPTER: z.literal("dvelop"),
     DVELOP_BASE_URL: httpUrlSchema,
+    DVELOP_REQUIRE_OIDC: z
+      .enum(["true", "false"])
+      .transform((value) => value === "true")
+      .optional(),
     DVELOP_APP_PATH: z
       .string()
       .regex(/^\/(?!\.{1,2}$)[\w.~-]+$/)
       .default("/neoreport"),
-    DVELOP_ADMIN_GROUPS: groupsSchema,
-    DVELOP_USER_GROUPS: groupsSchema,
-    DVELOP_READER_GROUPS: groupsSchema,
   }),
 ]);
+
+export function oidcDiscoveryUrl(issuer: string) {
+  return issuer.replace(/\/+$/, "") + "/.well-known/openid-configuration";
+}
 
 const envSchema = z
   .object({
@@ -39,26 +85,47 @@ const envSchema = z
     OIDC_DISCOVERY_URL: httpUrlSchema.optional(),
     OIDC_CLIENT_ID: z.string().min(1).default("neoreport-dev"),
     OIDC_CLIENT_SECRET: z.string().min(1).optional(),
-    GIT_REPO_URL: z.string().min(1).default("https://github.com/dasultras/NeoReport-Vorlagen.git"),
-    GIT_BRANCH: z.string().min(1).default("main"),
-    GIT_SSH_KEY_FILE: z.string().min(1).optional(),
-    GIT_SSH_KNOWN_HOSTS_FILE: z.string().min(1).optional(),
-    GIT_WEBHOOK_SECRET: z.string().min(16).optional(),
-    GIT_MCP_PUSH_URL: z.string().min(1).optional(),
+    BOOTSTRAP_ADMIN_SUBJECT: z.string().min(1).optional(),
+    OIDC_NEXT_ISSUER: httpUrlSchema.optional(),
+    OIDC_NEXT_CLIENT_ID: z.string().min(1).optional(),
+    OIDC_NEXT_CLIENT_SECRET: z.string().min(1).optional(),
+    OIDC_NEXT_DISCOVERY_URL: httpUrlSchema.optional(),
+    TEMPLATE_REPOSITORIES: repositories,
     PDF_STORAGE_DIR: z.string().min(1).default(join(tmpdir(), "neoreport-pdfs")),
     PDF_RETENTION_DAYS: z.coerce.number().int().min(1).default(7),
     PDF_MAX_MIB: z.coerce.number().int().min(1).default(1024),
     AUDIT_RETENTION_DAYS: z.coerce.number().int().min(0).max(2_147_483_647).default(0),
   })
   .and(dmsSchema)
-  .transform((env) => ({
-    ...env,
-    OIDC_DISCOVERY_URL:
-      env.OIDC_DISCOVERY_URL ?? `${env.OIDC_ISSUER.replace(/\/+$/, "")}/.well-known/openid-configuration`,
-  }));
+  .transform(
+    ({ OIDC_NEXT_ISSUER: issuer, OIDC_NEXT_CLIENT_ID: clientId, OIDC_NEXT_DISCOVERY_URL: discoveryUrl, ...env }) => ({
+      ...env,
+      OIDC_DISCOVERY_URL: env.OIDC_DISCOVERY_URL ?? oidcDiscoveryUrl(env.OIDC_ISSUER),
+      OIDC_NEXT:
+        issuer && clientId ? { issuer, clientId, discoveryUrl: discoveryUrl ?? oidcDiscoveryUrl(issuer) } : undefined,
+    }),
+  );
 
-export type Environment = z.infer<typeof envSchema>;
+export type Environment = z.infer<typeof envSchema> & { OIDC_LOCKED: boolean };
 
 export function parseEnv(source: Record<string, string | undefined>): Environment {
-  return envSchema.parse(source);
+  const env = envSchema.parse(source);
+  if (env.BOOTSTRAP_ADMIN_SUBJECT && !source.OIDC_ISSUER)
+    throw new Error("BOOTSTRAP_ADMIN_SUBJECT requires an explicit OIDC_ISSUER");
+  if (
+    [
+      source.OIDC_NEXT_ISSUER,
+      source.OIDC_NEXT_CLIENT_ID,
+      source.OIDC_NEXT_CLIENT_SECRET,
+      source.OIDC_NEXT_DISCOVERY_URL,
+    ].some((setting) => setting !== undefined) &&
+    (!env.OIDC_NEXT || !source.OIDC_ISSUER || !source.OIDC_CLIENT_ID)
+  )
+    throw new Error("Staging OIDC requires issuer and client ID for both current and next provider");
+  return {
+    ...env,
+    OIDC_LOCKED: [source.OIDC_ISSUER, source.OIDC_CLIENT_ID, source.OIDC_CLIENT_SECRET, source.OIDC_DISCOVERY_URL].some(
+      (setting) => setting !== undefined,
+    ),
+  };
 }

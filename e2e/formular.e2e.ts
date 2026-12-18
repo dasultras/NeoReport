@@ -57,7 +57,7 @@ for (const templateId of ["arbeitszeugnis", "brief", "rechnung"]) {
     await page.goto("/");
     await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
     await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
-    await page.goto(`/vorlagen/${templateId}`);
+    await page.goto(`/vorlagen/demo/${templateId}`);
 
     const preview = page.getByRole("img", { name: /^Vorschau/ });
     await expect(preview).toBeVisible({ timeout: 30_000 });
@@ -70,16 +70,7 @@ test("leaves optional choices empty instead of preselecting the first option", a
   await page.goto("/");
   await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
   await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
-  await page.route("**/api/v1/templates/brief", async (route) => {
-    const response = await route.fetch();
-    const template: { schema: { properties: Record<string, unknown> } } = await response.json();
-    template.schema.properties = {
-      versandart: { type: "string", title: "Versandart", enum: ["Post", "Kurier"] },
-      ...template.schema.properties,
-    };
-    await route.fulfill({ response, json: template });
-  });
-  await page.goto("/vorlagen/brief");
+  await page.goto("/vorlagen/demo/brief");
 
   const delivery = page.getByRole("combobox", { name: "Versandart" });
   await expect(delivery.getByRole("option")).toHaveText(["Bitte wählen", "Post", "Kurier"]);
@@ -122,7 +113,7 @@ test("shows the not-found page for an unknown template", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
   await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
-  await page.goto("/vorlagen/mahnung");
+  await page.goto("/vorlagen/demo/mahnung");
 
   await expect(page.getByRole("heading", { level: 1, name: "Vorlage nicht gefunden" })).toBeVisible();
   await expect(page).toHaveTitle("Vorlage nicht gefunden · NeoReport");

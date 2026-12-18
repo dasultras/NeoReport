@@ -6,7 +6,7 @@ const listTemplates = {
   jsonrpc: "2.0",
   id: 1,
   method: "tools/call",
-  params: { name: "list_templates", arguments: {} },
+  params: { name: "list_templates", arguments: { templateRepoId: "demo" } },
 };
 
 test("MCP clients discover the authorization server from a 401", async ({ request, baseURL }) => {
@@ -29,7 +29,7 @@ test("MCP clients discover the authorization server from a 401", async ({ reques
   });
 });
 
-test("an agent signs in via single sign-on, gets consent and calls a tool", async ({
+test("an agent gets consent and submits a template change that the author can preview and withdraw", async ({
   page,
   browser,
   request,
@@ -57,7 +57,7 @@ test("an agent signs in via single sign-on, gets consent and calls a tool", asyn
     response_type: "code",
     client_id: clientId,
     redirect_uri: redirectUri,
-    scope: "openid",
+    scope: "openid templates:edit",
     state: "state-1",
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
@@ -88,13 +88,42 @@ test("an agent signs in via single sign-on, gets consent and calls a tool", asyn
   expect(token.ok(), await token.text()).toBe(true);
   const { access_token: accessToken } = await token.json();
 
-  const response = await request.post("/api/mcp", {
-    data: listTemplates,
-    headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json, text/event-stream" },
-  });
-  expect(response.status()).toBe(200);
-  const body = await response.text();
-  const message = JSON.parse(body.startsWith("{") ? body : body.split("\ndata: ")[1]!.split("\n")[0]!);
-  const catalog = JSON.parse(message.result.content[0].text);
+  async function call(name: string, args: Record<string, string> = {}) {
+    const response = await request.post("/api/mcp", {
+      data: { ...listTemplates, params: { name, arguments: { ...listTemplates.params.arguments, ...args } } },
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json, text/event-stream" },
+    });
+    expect(response.status()).toBe(200);
+    const body = await response.text();
+    const message = JSON.parse(body.startsWith("{") ? body : body.split("\ndata: ")[1]!.split("\n")[0]!);
+    expect(message.error, body).toBeUndefined();
+    expect(message.result.isError, body).toBeFalsy();
+    return JSON.parse(message.result.content[0].text);
+  }
+
+  const catalog = await call("list_templates");
   expect(catalog.templates).toContainEqual(expect.objectContaining({ id: "rechnung", title: "Rechnung" }));
+  const branch = "mcp/rechnung-" + randomBytes(4).toString("hex");
+  const path = "templates/rechnung/main.typ";
+  await call("create_project_branch", { branch });
+  await call("write_template_file", {
+    branch,
+    path,
+    content: "= Rechnung\n\nBitte überweise den Betrag innerhalb von 14 Tagen.",
+  });
+  const { commitSha } = await call("commit_project_branch", { branch, message: "feat: update payment terms" });
+  await call("submit_project_branch", { branch, commitSha });
+
+  await page.getByRole("link", { name: "Prüfung" }).click();
+  const submission = page.getByRole("region", { name: "Demo" }).filter({ hasText: branch });
+  await expect(submission.getByText(path)).toBeVisible();
+  await expect(submission.getByRole("button", { name: "Veröffentlichen" })).toHaveCount(0);
+  const preview = submission.getByRole("link", { name: /Beispiel-PDF/ });
+  await expect(preview).toHaveAttribute("target", "_blank");
+  const pdf = await page.request.get((await preview.getAttribute("href"))!);
+  await expect(pdf).toBeOK();
+  expect((await pdf.body()).subarray(0, 5).toString()).toBe("%PDF-");
+  await submission.getByRole("button", { name: "Verwerfen" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Verwerfen" }).click();
+  await expect(submission).toHaveCount(0);
 });

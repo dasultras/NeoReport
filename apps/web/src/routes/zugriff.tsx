@@ -43,8 +43,8 @@ export function ZugriffPage() {
   return (
     <AuthPage title="MCP-Zugriff erlauben" heading={`${clientName ?? "Eine Anwendung"} möchte auf NeoReport zugreifen`}>
       <p className="text-muted-foreground">
-        Die Anwendung arbeitet dann in deinem Namen: Sie liest Vorlagen, erzeugt Vorschauen und committet Änderungen auf
-        eigenen Projekt-Branches mit deinem Namen.
+        Die Anwendung darf Vorlagen lesen, für die du Bearbeitungsrechte hast. Sie kann Vorschauen erstellen und
+        Änderungen unter deinem Namen in einem eigenen Git-Branch speichern.
       </p>
       {clientId && (
         <p

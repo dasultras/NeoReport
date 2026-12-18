@@ -23,7 +23,10 @@ test("signs in via single sign-on and signs out again", async ({ page }) => {
     name: "Alice Example",
     email: "alice@neoreport.local",
     role: "member",
+    roles: ["member"],
+    permissions: [],
     sessionSource: "oidc",
+    canReview: true,
     organization: expect.objectContaining({ slug: "neoreport" }),
   });
 
@@ -32,6 +35,19 @@ test("signs in via single sign-on and signs out again", async ({ page }) => {
   await expect(signIn).toBeVisible();
   await expect(page).toHaveURL(/\/anmelden$/);
   expect((await page.request.get("/api/v1/me")).status()).toBe(401);
+});
+
+test("asks for confirmation after OIDC without sending the setup secret through the provider", async ({ page }) => {
+  const token = "b".repeat(64);
+  const urls: string[] = [];
+  page.on("request", (request) => urls.push(request.url()));
+  await page.goto("/anmelden#setup=" + token);
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await expect(page.getByText(/alice@neoreport.local/)).toBeVisible();
+  expect(urls.some((url) => url.includes(token))).toBe(false);
+  await page.getByRole("button", { name: "Als ersten Admin einrichten" }).click();
+  await expect(page.getByRole("alert")).toContainText("Einrichtung fehlgeschlagen");
+  expect((await (await page.request.get("/api/v1/me")).json()).role).toBe("member");
 });
 
 test("shows a sign-in error and keeps the sign-in button focused during a retry", async ({ page }) => {

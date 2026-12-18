@@ -15,11 +15,16 @@ class RepoAccessModel extends FetchAccessModel {
   }
 }
 
-async function createTypst() {
-  const response = await api.api.v1.fonts.$get();
+async function createTypst(templateRepoId: string, templateId: string) {
+  const response = await api.api.v1.fonts[":templateRepoId"].$get({ param: { templateRepoId } });
   if (!response.ok) throw new Error("Fonts could not be loaded");
   const fonts = await response.json();
-  const files = new RepoAccessModel(`${appBase}api/v1/repo`, { fullyCached: true });
+  const files = new RepoAccessModel(
+    `${appBase}api/v1/repo/${encodeURIComponent(templateRepoId)}/${encodeURIComponent(templateId)}`,
+    {
+      fullyCached: true,
+    },
+  );
   const preview = new FetchPackageRegistry(files);
   const compiler = createTypstCompiler();
   const renderer = createTypstRenderer();
@@ -46,11 +51,17 @@ async function createTypst() {
   return { compiler, renderer };
 }
 
-let typst: ReturnType<typeof createTypst> | undefined;
+let typst: { id: string; instance: ReturnType<typeof createTypst> } | undefined;
 
-export async function renderPreview(templatePath: string, payload: unknown): Promise<string> {
-  typst ??= createTypst();
-  const { compiler, renderer } = await typst;
+export async function renderPreview(
+  templateRepoId: string,
+  templateId: string,
+  templatePath: string,
+  payload: unknown,
+): Promise<string> {
+  const id = templateRepoId + "/" + templateId;
+  if (typst?.id !== id) typst = { id, instance: createTypst(templateRepoId, templateId) };
+  const { compiler, renderer } = await typst.instance;
   const { result, diagnostics } = await compiler.compile({
     mainFilePath: `/${templatePath}/main.typ`,
     inputs: { payload: JSON.stringify(payload) },

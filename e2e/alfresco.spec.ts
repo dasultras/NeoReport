@@ -83,7 +83,12 @@ test("creates a customer invoice, restores internal fields and rejects a stale v
   expect(entry).toMatchObject({
     parentId,
     createdByUser: { id: "writer" },
-    properties: { "nr:renderId": renderId, "nr:costCenter": "4711", "nr:templateId": "rechnung" },
+    properties: {
+      "nr:renderId": renderId,
+      "nr:costCenter": "4711",
+      "nr:templateRepoId": "demo",
+      "nr:templateId": "rechnung",
+    },
   });
   await expect(page.getByText(entry.name, { exact: true })).toBeVisible();
   await folder.goto(`${aca}/#/repository/${parentId}`);
@@ -156,6 +161,8 @@ test("Alfresco consumer cannot write, including via the API", async ({ page }) =
   await page.getByRole("link", { name: /^Rechnung/ }).click();
   await expect(page.getByText(/Du kannst hier nur lesen/)).toBeVisible();
   await expect(page.getByRole("button", { name: "In Alfresco ablegen" })).toHaveCount(0);
-  const rejected = await page.request.post(storePath, { data: { templateId: "rechnung", parentId, payload: invoice } });
+  const rejected = await page.request.post(storePath, {
+    data: { templateRepoId: "demo", templateId: "rechnung", parentId, payload: invoice },
+  });
   expect(rejected.status()).toBe(403);
 });

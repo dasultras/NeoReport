@@ -10,10 +10,12 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { auditActionLabels, auditChannelLabels, auditPageSize, auditPeriods } from "@/lib/admin-filters";
+import { labels } from "@/lib/access";
 import { appBase } from "@/lib/api";
 import { useDocumentTitle } from "@/lib/document-title";
 import { formatDateTime, formatNumber } from "@/lib/format";
 
+const sources = { manual: "Manuell", oidc: "OIDC", dms: "DMS" };
 export function VerwaltungProtokollPage() {
   return (
     <Suspense fallback={<VerwaltungProtokollPending />}>
@@ -182,6 +184,7 @@ function ProtokollContent() {
             <TableBody>
               {entries.map((entry) => {
                 const timestamp = formatDateTime(entry.createdAt);
+                const decision = entry.decision;
                 return (
                   <TableRow key={entry.id} className="*:py-2.5 *:align-top">
                     <TableCell className="tabular-nums">
@@ -198,7 +201,30 @@ function ProtokollContent() {
                         <span className="text-muted-foreground">–</span>
                       )}
                     </TableCell>
-                    <TableCell className="whitespace-normal">{auditActionLabels[entry.action]}</TableCell>
+                    <TableCell className="whitespace-normal">
+                      {decision ? (
+                        <details className="min-w-36 wrap-anywhere">
+                          <summary className="cursor-pointer font-medium">
+                            {decision.folder === null && "Liste · "}
+                            {labels[decision.action]}
+                          </summary>
+                          <div className="mt-1 grid max-w-64 gap-1 text-xs text-muted-foreground">
+                            {decision.rule ?? "Keine Freigaberegel"}
+                            {decision.reason === "no-grant" && <span>Keine passende Freigabe</span>}
+                            {Object.entries(decision.sources).map(([key, via]) => (
+                              <span key={key}>
+                                {key} · {via.map((source) => sources[source]).join(", ")}
+                              </span>
+                            ))}
+                            <span className="font-mono" translate="no">
+                              Commit {decision.commit}
+                            </span>
+                          </div>
+                        </details>
+                      ) : (
+                        auditActionLabels[entry.action]
+                      )}
+                    </TableCell>
                     <TableCell className="whitespace-normal">
                       <span className="font-mono text-xs wrap-anywhere" translate="no">
                         {entry.objectId ?? "–"}
@@ -207,7 +233,13 @@ function ProtokollContent() {
                     <TableCell>{auditChannelLabels[entry.channel]}</TableCell>
                     <TableCell>
                       <Badge variant={entry.outcome === "succeeded" ? "success" : "destructive"}>
-                        {entry.outcome === "succeeded" ? "Erfolgreich" : "Fehlgeschlagen"}
+                        {decision
+                          ? decision.reason === "granted"
+                            ? "Erlaubt"
+                            : "Abgelehnt"
+                          : entry.outcome === "succeeded"
+                            ? "Erfolgreich"
+                            : "Fehlgeschlagen"}
                       </Badge>
                     </TableCell>
                   </TableRow>

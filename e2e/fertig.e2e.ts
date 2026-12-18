@@ -11,7 +11,9 @@ async function signIn(page: Page) {
 
 async function renderInvoice(page: Page) {
   await signIn(page);
-  const response = await page.request.post("/api/v1/render", { data: { templateId: "rechnung", payload: invoice } });
+  const response = await page.request.post("/api/v1/render", {
+    data: { templateRepoId: "demo", templateId: "rechnung", payload: invoice },
+  });
   expect(response.status()).toBe(200);
   return response.headers()["x-render-id"]!;
 }

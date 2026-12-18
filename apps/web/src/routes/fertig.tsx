@@ -212,8 +212,8 @@ export function FertigPage() {
             </Link>
           ) : (
             <Link
-              to="/vorlagen/$templateId"
-              params={{ templateId: doc.templateId }}
+              to="/vorlagen/$templateRepoId/$templateId"
+              params={{ templateRepoId: doc.templateRepoId, templateId: doc.templateId }}
               search={doc.dms?.adapter === "alfresco" ? { dmsObjectId: doc.dms.objectId } : { dokument: doc.id }}
               className={buttonVariants({ variant: "outline" })}
             >

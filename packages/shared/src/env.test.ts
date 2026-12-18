@@ -10,13 +10,29 @@ describe("environment", () => {
     expect(env.DATABASE_URL).toStartWith("postgres://");
     expect(env.BETTER_AUTH_SECRET).toBeUndefined();
     expect(env.OIDC_DISCOVERY_URL).toBe(`${env.OIDC_ISSUER}/.well-known/openid-configuration`);
-    expect(env.GIT_REPO_URL).toBe("https://github.com/dasultras/NeoReport-Vorlagen.git");
-    expect(env.GIT_BRANCH).toBe("main");
+    expect(env.TEMPLATE_REPOSITORIES).toEqual([]);
     expect(env.DMS_ADAPTER).toBeUndefined();
     expect(env.PDF_STORAGE_DIR).toEndWith("neoreport-pdfs");
     expect(env.PDF_RETENTION_DAYS).toBe(7);
     expect(env.PDF_MAX_MIB).toBe(1024);
     expect(env.AUDIT_RETENTION_DAYS).toBe(0);
+  });
+
+  test("binds automatic setup to an explicitly configured issuer", () => {
+    expect(() => parseEnv({ BOOTSTRAP_ADMIN_SUBJECT: "admin-sub" })).toThrow();
+    const values = { OIDC_ISSUER: "https://id.example.test", BOOTSTRAP_ADMIN_SUBJECT: "admin-sub" };
+    expect(parseEnv(values)).toMatchObject(values);
+  });
+
+  test("accepts independent template repositories and rejects duplicate IDs", () => {
+    const source = { id: "hr", name: "Personal", url: "https://example.test/hr.git" };
+    expect(parseEnv({ TEMPLATE_REPOSITORIES: JSON.stringify([source]) }).TEMPLATE_REPOSITORIES).toEqual([
+      { ...source, branch: "main" },
+    ]);
+    expect(() => parseEnv({ TEMPLATE_REPOSITORIES: JSON.stringify([source, source]) })).toThrow();
+    expect(() =>
+      parseEnv({ TEMPLATE_REPOSITORIES: JSON.stringify([{ ...source, branch: "neoreport/reviews/unsafe" }]) }),
+    ).toThrow();
   });
 
   test("requires both Alfresco URLs", () => {
@@ -32,20 +48,52 @@ describe("environment", () => {
     expect(parseEnv(source)).toMatchObject(source);
   });
 
-  test("accepts a d.velop DMS adapter with IdP group lists", () => {
+  test("accepts a d.velop DMS adapter", () => {
     const env = parseEnv({
       DMS_ADAPTER: "dvelop",
       DVELOP_BASE_URL: "https://dms.example.com",
-      DVELOP_ADMIN_GROUPS: "admins, tm-admins",
-      DVELOP_READER_GROUPS: "readers",
     });
     expect(env).toMatchObject({
       DMS_ADAPTER: "dvelop",
       DVELOP_BASE_URL: "https://dms.example.com",
       DVELOP_APP_PATH: "/neoreport",
-      DVELOP_ADMIN_GROUPS: ["admins", "tm-admins"],
-      DVELOP_USER_GROUPS: [],
-      DVELOP_READER_GROUPS: ["readers"],
+    });
+  });
+
+  test("distinguishes an optional d.velop login policy from a locked false", () => {
+    const source = { DMS_ADAPTER: "dvelop", DVELOP_BASE_URL: "https://dms.example.com" };
+    expect(parseEnv(source)).not.toHaveProperty("DVELOP_REQUIRE_OIDC");
+    for (const value of ["true", "false"])
+      expect(parseEnv({ ...source, DVELOP_REQUIRE_OIDC: value })).toMatchObject({
+        DVELOP_REQUIRE_OIDC: value === "true",
+      });
+    expect(() => parseEnv({ ...source, DVELOP_REQUIRE_OIDC: "nope" })).toThrow();
+  });
+
+  test("locks sign-in only when a provider setting is explicitly provisioned", () => {
+    expect(parseEnv({}).OIDC_LOCKED).toBe(false);
+    for (const setting of [
+      { OIDC_ISSUER: "https://id.example.test" },
+      { OIDC_CLIENT_SECRET: "secret" },
+      { OIDC_DISCOVERY_URL: "https://id.example.test/discovery" },
+      { OIDC_CLIENT_ID: "test" },
+    ])
+      expect(parseEnv(setting).OIDC_LOCKED).toBe(true);
+  });
+
+  test("stages only a complete target alongside an explicit current provider", () => {
+    const active = { OIDC_ISSUER: "https://old.example.test", OIDC_CLIENT_ID: "old" };
+    const next = { OIDC_NEXT_ISSUER: "https://next.example.test/", OIDC_NEXT_CLIENT_ID: "new" };
+    expect(() => parseEnv(next)).toThrow();
+    expect(() => parseEnv({ ...active, OIDC_NEXT_CLIENT_SECRET: "secret" })).toThrow();
+    expect(() => parseEnv({ ...active, OIDC_NEXT_ISSUER: next.OIDC_NEXT_ISSUER })).toThrow();
+    expect(parseEnv({ ...active, ...next })).toMatchObject({
+      OIDC_LOCKED: true,
+      OIDC_NEXT: {
+        issuer: next.OIDC_NEXT_ISSUER,
+        clientId: next.OIDC_NEXT_CLIENT_ID,
+        discoveryUrl: "https://next.example.test/.well-known/openid-configuration",
+      },
     });
   });
 
@@ -77,8 +125,8 @@ describe("environment", () => {
     { BETTER_AUTH_URL: "file:///tmp/app" },
     { OIDC_ISSUER: "ftp://login.example.com" },
     { OIDC_CLIENT_ID: "" },
-    { GIT_REPO_URL: "" },
-    { GIT_BRANCH: "" },
+    { TEMPLATE_REPOSITORIES: "malformed" },
+    { TEMPLATE_REPOSITORIES: '[{"id":"../unsafe","url":"https://example.test/a","name":"Unsafe"}]' },
     { PDF_STORAGE_DIR: "" },
     { PDF_RETENTION_DAYS: "0" },
     { PDF_RETENTION_DAYS: "1.5" },

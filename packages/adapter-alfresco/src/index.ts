@@ -49,6 +49,7 @@ const version = z.object({ entry: z.object({ versionComment: z.string().nullish(
 const nodes = "/alfresco/versions/1/nodes";
 const managedAspect = "nr:managed";
 const renderTag = "nr:renderId";
+const repoTag = "nr:templateRepoId";
 const templateTag = "nr:templateId";
 const writable = new Set([
   "nr:customer",
@@ -57,6 +58,7 @@ const writable = new Set([
   "nr:invoiceDate",
   "nr:costCenter",
   templateTag,
+  repoTag,
 ]);
 
 function nodePath(id: string): string {
@@ -79,8 +81,14 @@ function receipt({ objectId, name, versionId, href }: AlfrescoContext): Alfresco
   return { objectId, fileName: name, versionId, href };
 }
 
-function requireTemplate(context: AlfrescoContext, templateId: string | undefined): void {
-  if (!context.managed || !templateId || context.properties[templateTag] !== templateId) {
+function requireTemplate(context: AlfrescoContext, properties: Record<string, string>): void {
+  if (
+    !context.managed ||
+    !properties[repoTag] ||
+    context.properties[repoTag] !== properties[repoTag] ||
+    !properties[templateTag] ||
+    context.properties[templateTag] !== properties[templateTag]
+  ) {
     throw new DmsConflictError("The Alfresco document does not belong to this template");
   }
 }
@@ -185,7 +193,7 @@ export function createAlfrescoAdapter({
     let stored: DmsStoreResult | undefined;
     try {
       const current = await getContext(headers, objectId);
-      requireTemplate(current, properties[templateTag]);
+      requireTemplate(current, properties);
       if (current.properties[renderTag] === renderId) return receipt(current);
       if (current.locked) throw new DmsConflictError("The Alfresco document is locked");
       if (!current.canWrite) throw new AlfrescoPermissionError("Cannot update the Alfresco document");
@@ -194,7 +202,7 @@ export function createAlfrescoAdapter({
       const acquired = await request(headers, `${path}/lock`, lock);
       try {
         const locked = await readNode(acquired);
-        requireTemplate(locked, properties[templateTag]);
+        requireTemplate(locked, properties);
         const comment = `NeoReport ${renderId}`;
         if (locked.versionId === expectedVersion) {
           const content = await request(

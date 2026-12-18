@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./access": "./src/access.ts",
     "./env": "./src/env.ts",
     "./db": "./src/db/index.ts",
     "./db/schema": "./src/db/schema.ts",

@@ -22,6 +22,7 @@ import { formatFileSize } from "@/lib/format";
 
 type Imported = {
   kind: "ok";
+  templateRepoId: string;
   templateId: string;
   title: string;
   commitSha?: string;
@@ -46,14 +47,23 @@ async function analyzePdf(file: File): Promise<Analysis> {
   const envelope = await extractEnvelope(await file.arrayBuffer()).catch(() => undefined);
   if (!envelope) return { kind: "no-envelope" };
   const manifest = isRecord(envelope.manifest) ? envelope.manifest : {};
+  const templateRepoId = typeof manifest.templateRepoId === "string" ? manifest.templateRepoId : undefined;
   const templateId = typeof manifest.templateId === "string" ? manifest.templateId : undefined;
 
-  const templates = await api.api.v1.templates.$get();
+  const templates = await api.api.v1.templates.$get({ query: {} });
   if (!templates.ok) throw new Error("Die Vorlagen konnten nicht geladen werden.");
-  if (!templateId || !(await templates.json()).some((template) => template.id === templateId)) {
+  if (
+    !templateRepoId ||
+    !templateId ||
+    !(await templates.json()).some(
+      (template) => template.templateRepoId === templateRepoId && template.id === templateId,
+    )
+  ) {
     return { kind: "unknown-template", templateId };
   }
-  const response = await api.api.v1.templates[":templateId"].schema.$get({ param: { templateId } });
+  const response = await api.api.v1.templates[":templateRepoId"][":templateId"].schema.$get({
+    param: { templateRepoId, templateId },
+  });
   if (!response.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
   const schema = (await response.json()) as RJSFSchema;
 
@@ -63,6 +73,7 @@ async function analyzePdf(file: File): Promise<Analysis> {
   const formData = isRecord(filled) ? filled : {};
   return {
     kind: "ok",
+    templateRepoId,
     templateId,
     title: schema.title ?? templateId,
     commitSha: typeof manifest.commitSha === "string" ? manifest.commitSha : undefined,
@@ -220,6 +231,7 @@ function ImportResult({
 
   function openForm(imported: Imported) {
     const document = saveDocument({
+      templateRepoId: imported.templateRepoId,
       templateId: imported.templateId,
       title: imported.title,
       fileName: file.name,
@@ -228,8 +240,8 @@ function ImportResult({
       manifest: imported.manifest,
     });
     void navigate({
-      to: "/vorlagen/$templateId",
-      params: { templateId: imported.templateId },
+      to: "/vorlagen/$templateRepoId/$templateId",
+      params: { templateRepoId: imported.templateRepoId, templateId: imported.templateId },
       search: { dokument: document.id },
     });
   }

@@ -24,6 +24,7 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOSt
 const listFixture = [
   {
     batchId: "5c90e4f2-0000-4000-8000-000000000003",
+    templateRepoId: "demo",
     templateId: "rechnung",
     target: "create",
     total: 5,
@@ -35,6 +36,7 @@ const listFixture = [
   },
   {
     batchId: "3f2a9c1e-0000-4000-8000-000000000001",
+    templateRepoId: "demo",
     templateId: "rechnung",
     target: "download",
     total: 40,
@@ -46,6 +48,7 @@ const listFixture = [
   },
   {
     batchId: "b81d07aa-0000-4000-8000-000000000002",
+    templateRepoId: "demo",
     templateId: "brief",
     target: "download",
     total: 12,
@@ -91,6 +94,7 @@ function detailFixture(state: "running" | "failed" | "retried", fileName4 = "rec
   const count = (status: string) => items.filter((item) => item.status === status).length;
   return {
     batchId: detailId,
+    templateRepoId: "demo",
     templateId: "rechnung",
     target: "download",
     dms: null,
@@ -127,7 +131,7 @@ test("renders a serial letter as PDF files and restores each recipient from its 
 
   await page.getByRole("navigation", { name: "Hauptnavigation" }).getByRole("link", { name: "Serienbrief" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Serienbrief" })).toBeVisible();
-  await page.getByLabel("Vorlage", { exact: true }).selectOption("rechnung");
+  await page.getByLabel("Vorlage", { exact: true }).selectOption("demo/rechnung");
   await page.getByRole("button", { name: "Beispieldaten einfügen" }).click();
   const textarea = page.getByLabel("Empfänger als JSON-Array");
   await expect(textarea).toHaveValue(/"RE-2026-0042"/);
@@ -182,7 +186,14 @@ test("renders a serial letter as PDF files and restores each recipient from its 
   const batches = page.getByRole("table", { name: "Deine Serienbriefe" });
   await expect(batches.getByRole("row", { name: new RegExp(batchId.slice(0, 8)) })).toContainText("Abgeschlossen");
   expect(await (await page.request.get("/api/v1/batches")).json()).toContainEqual(
-    expect.objectContaining({ batchId, templateId: "rechnung", target: "download", total: 2, succeeded: 2 }),
+    expect.objectContaining({
+      batchId,
+      templateRepoId: "demo",
+      templateId: "rechnung",
+      target: "download",
+      total: 2,
+      succeeded: 2,
+    }),
   );
 });
 
@@ -217,7 +228,7 @@ test("sorts and searches the batch list", async ({ page }) => {
   await expect(table.getByText("Kein Serienbrief passt zur Suche.")).toBeVisible();
 
   await search.clear();
-  await page.getByLabel("Vorlage", { exact: true }).selectOption("rechnung");
+  await page.getByLabel("Vorlage", { exact: true }).selectOption("demo/rechnung");
   await page.getByRole("button", { name: "Beispieldaten einfügen" }).click();
   await expect(page.getByLabel("Empfänger als JSON-Array")).toHaveValue(/"RE-2026-0042"/);
   await capturePrMedia(page, "serienbrief-desktop");
@@ -411,6 +422,7 @@ test("stores a serial letter in Paperless-ngx with one document per recipient", 
 
   const response = await page.request.post("/api/v1/batches", {
     data: {
+      templateRepoId: "demo",
       templateId: "rechnung",
       target: "create",
       items: [
@@ -446,7 +458,12 @@ test("stores a serial letter in Paperless-ngx with one document per recipient", 
   expect(await retry.json()).toEqual({ batchId, retried: 0 });
 
   const singleRetry = await page.request.post("/api/v1/dms/store", {
-    data: { templateId: "rechnung", payload: recipient("Hofmann Bau GmbH", numbers[0]!), renderId: items[0].id },
+    data: {
+      templateRepoId: "demo",
+      templateId: "rechnung",
+      payload: recipient("Hofmann Bau GmbH", numbers[0]!),
+      renderId: items[0].id,
+    },
   });
   expect(singleRetry.status()).toBe(404);
 
@@ -466,8 +483,18 @@ test("hides other users' batches", async ({ page }) => {
     `${otherUserId}@neoreport.local`,
   ]);
   await db.$client.query(
-    'INSERT INTO "render" (id, user_id, batch_id, template_id, commit_sha, file_name, target, status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
-    [otherRenderId, otherUserId, otherBatchId, "rechnung", "0".repeat(40), "rechnung-1.pdf", "download", "failed"],
+    'INSERT INTO "render" (id, user_id, batch_id, template_id, commit_sha, file_name, target, status, template_repo_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+    [
+      otherRenderId,
+      otherUserId,
+      otherBatchId,
+      "rechnung",
+      "0".repeat(40),
+      "rechnung-1.pdf",
+      "download",
+      "failed",
+      "demo",
+    ],
   );
   try {
     expect((await page.request.get(`/api/v1/batches/${otherBatchId}`)).status()).toBe(404);

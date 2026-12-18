@@ -25,7 +25,7 @@ function failureOf(status: number): DvelopFailure {
     return {
       kind: "failed",
       title: "Kein Zugriff",
-      description: "Deine d.velop-Gruppen geben dir keinen Zugriff auf NeoReport. Wende dich an die Administration.",
+      description: "Prüfe, ob deine Anmeldungen in d.velop und NeoReport demselben Konto zugeordnet sind.",
     };
   }
   if (status === 404) {
@@ -57,7 +57,9 @@ export async function loadDvelopContext({ repoId, docId, mode }: { repoId: strin
   }
   if (!response.ok) return failureOf(response.status);
   const envelope = await response.json();
-  const schema = await api.api.v1.templates[":templateId"].schema.$get({ param: { templateId: envelope.templateId } });
+  const schema = await api.api.v1.templates[":templateRepoId"][":templateId"].schema.$get({
+    param: { templateRepoId: envelope.templateRepoId, templateId: envelope.templateId },
+  });
   if (schema.status === 404) {
     return {
       kind: "failed" as const,
@@ -69,10 +71,16 @@ export async function loadDvelopContext({ repoId, docId, mode }: { repoId: strin
   return { kind: "edit" as const, ...envelope, currentSchema: (await schema.json()) as RJSFSchema };
 }
 
-export async function loadDvelopForm(repoId: string, docId: string, bindingId: string, version?: string) {
+export async function loadDvelopForm(
+  templateRepoId: string,
+  repoId: string,
+  docId: string,
+  bindingId: string,
+  version?: string,
+) {
   const response = await repos.objects[":docId"].prefill.$get({
     param: objectParam(repoId, docId),
-    query: { bindingId, version },
+    query: { templateRepoId, bindingId, version },
   });
   if (response.status === 422) {
     return {
@@ -88,7 +96,7 @@ export async function loadDvelopForm(repoId: string, docId: string, bindingId: s
       const values = await repos["valid-values"][":propertyRef"]
         .$post({
           param: { repoId: objectParam(repoId).repoId, propertyRef: encodeURIComponent(name) },
-          json: { bindingId },
+          json: { templateRepoId, bindingId },
         })
         .then((list) => (list.ok ? list.json() : undefined))
         .catch(() => undefined);

@@ -14,7 +14,12 @@ const renderId = "6f9c2f4e-8a51-4c1e-9d1e-3c2b8f0a7d11";
 const headers = new Headers({ cookie: "session=test" });
 const nodes = "/alfresco/api/-default-/public/alfresco/versions/1/nodes";
 const path = `${nodes}/${objectId}`;
-const properties = { "nr:customer": "Example GmbH", "nr:templateId": "invoice", "nr:invoiceNumber": "1234" };
+const properties = {
+  "nr:customer": "Example GmbH",
+  "nr:templateRepoId": "demo",
+  "nr:templateId": "invoice",
+  "nr:invoiceNumber": "1234",
+};
 const create: DmsStoreRequest = {
   renderId,
   parentId,
@@ -43,7 +48,7 @@ const file = {
   isFile: true,
   allowableOperations: ["update"],
   aspectNames: ["nr:managed", "cm:versionable", "cm:titled"],
-  properties: { "cm:versionLabel": "1.0", "nr:templateId": "invoice" },
+  properties: { "cm:versionLabel": "1.0", "nr:templateRepoId": "demo", "nr:templateId": "invoice" },
 };
 const updated = { ...file, properties: { ...properties, "cm:versionLabel": "2.0", "nr:renderId": renderId } };
 
@@ -129,6 +134,7 @@ test("creates a managed versioned PDF with its metadata and render tag in one up
   expect(form?.get("aspectNames")).toBe("nr:managed");
   expect(form?.get("nr:renderId")).toBe(renderId);
   expect(form?.get("nr:invoiceNumber")).toBe("1234");
+  expect(form?.get("nr:templateRepoId")).toBe("demo");
   expect(form?.get("nr:templateId")).toBe("invoice");
   expect(form?.get("overwrite")).not.toBe("true");
 });
@@ -171,6 +177,7 @@ test.each([
   [{ isLocked: true }, DmsConflictError],
   [{ allowableOperations: [] }, AlfrescoPermissionError],
   [{ aspectNames: ["cm:versionable"] }, DmsConflictError],
+  [{ properties: { ...file.properties, "nr:templateRepoId": "other" } }, DmsConflictError],
   [{ properties: { ...file.properties, "nr:templateId": "other" } }, DmsConflictError],
 ] as const)("refuses incompatible version targets %j before taking a lock", async (change, error) => {
   routes[`GET ${path}`] = () => Response.json({ entry: { ...file, ...change } });

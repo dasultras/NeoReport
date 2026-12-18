@@ -7,7 +7,7 @@
     ".": "./src/app.ts"
   },
   "scripts": {
-    "dev": "bun --watch src/index.ts",
+    "dev": "bun --watch src/dev.ts",
     "start": "bun src/index.ts",
     "typecheck": "bun check",
     "test": "bun test --isolate"

@@ -11,6 +11,7 @@
             "sub": "neoreport-dev-alice",
             "name": "Alice Example",
             "email": "alice@neoreport.local",
+            "groups": ["HR-DE"],
             "email_verified": true
           }
         }

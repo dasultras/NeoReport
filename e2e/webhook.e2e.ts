@@ -5,14 +5,14 @@ import { webhookSecret } from "./playwright.config";
 const body = JSON.stringify({ ref: "refs/heads/main" });
 
 test("a signed push webhook reloads the templates", async ({ request }) => {
-  const forged = await request.post("/api/webhooks/git", {
+  const forged = await request.post("/api/webhooks/git/demo", {
     data: body,
     headers: { "Content-Type": "application/json", "X-Hub-Signature-256": "sha256=00" },
   });
   expect(forged.status()).toBe(401);
 
   const signature = `sha256=${createHmac("sha256", webhookSecret).update(body).digest("hex")}`;
-  const signed = await request.post("/api/webhooks/git", {
+  const signed = await request.post("/api/webhooks/git/demo", {
     data: body,
     headers: { "Content-Type": "application/json", "X-Hub-Signature-256": signature },
   });

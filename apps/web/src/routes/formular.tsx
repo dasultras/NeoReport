@@ -77,6 +77,8 @@ function focusField(id: string): boolean {
 }
 
 function Preview({
+  templateId,
+  templateRepoId,
   templatePath,
   title,
   schemaUtils,
@@ -85,6 +87,8 @@ function Preview({
   invalid,
   className,
 }: {
+  templateId: string;
+  templateRepoId: string;
   templatePath: string;
   title: string;
   schemaUtils: SchemaUtilsType;
@@ -101,7 +105,7 @@ function Preview({
     const timer = setTimeout(async () => {
       try {
         const payload = withRequiredExamples(schemaUtils, schemaUtils.getRootSchema(), formData, example);
-        const svg = await renderPreview(templatePath, payload);
+        const svg = await renderPreview(templateRepoId, templateId, templatePath, payload);
         if (!current) return;
         setUrl(URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })));
         setFailed(false);
@@ -114,7 +118,7 @@ function Preview({
       current = false;
       clearTimeout(timer);
     };
-  }, [templatePath, schemaUtils, example, formData]);
+  }, [templateRepoId, templateId, templatePath, schemaUtils, example, formData]);
 
   useEffect(() => () => (url ? URL.revokeObjectURL(url) : undefined), [url]);
 
@@ -153,6 +157,7 @@ function Preview({
 
 function TemplateForm({
   templateId,
+  templateRepoId,
   templatePath,
   schema,
   example,
@@ -163,6 +168,7 @@ function TemplateForm({
   dvelop,
 }: {
   templateId: string;
+  templateRepoId: string;
   templatePath: string;
   schema: RJSFSchema;
   example: unknown;
@@ -175,8 +181,8 @@ function TemplateForm({
   prefillFailed?: boolean;
   dvelop?: DvelopForm;
 }) {
-  const search = useSearch({ from: "/app/vorlagen/$templateId" });
-  const navigate = useNavigate({ from: "/vorlagen/$templateId" });
+  const search = useSearch({ from: "/app/vorlagen/$templateRepoId/$templateId" });
+  const navigate = useNavigate({ from: "/vorlagen/$templateRepoId/$templateId" });
   const schemaUtils = useMemo(() => createSchemaUtils(validator, schema, defaultFormStateBehavior), [schema]);
   const steps = useMemo(
     () =>
@@ -302,7 +308,9 @@ function TemplateForm({
 
   async function generate() {
     setGenerating(true);
-    const response = await api.api.v1.render.$post({ json: { templateId, payload: formData } }).catch(() => undefined);
+    const response = await api.api.v1.render
+      .$post({ json: { templateRepoId, templateId, payload: formData } })
+      .catch(() => undefined);
     const renderId = response?.ok ? response.headers.get("X-Render-Id") : null;
     if (renderId) {
       await navigate({ to: "/fertig/$documentId", params: { documentId: renderId } });
@@ -323,6 +331,7 @@ function TemplateForm({
     const response = await api.api.v1.dms.store
       .$post({
         json: {
+          templateRepoId,
           templateId,
           payload: formData,
           renderId: retryRenderId.current,
@@ -359,6 +368,7 @@ function TemplateForm({
     }
     const stored = await response.json();
     const document = saveDocument({
+      templateRepoId,
       templateId,
       title,
       fileName: stored.fileName ?? `${templateId}.pdf`,
@@ -383,6 +393,7 @@ function TemplateForm({
           )
         : undefined;
       const request = {
+        templateRepoId,
         contextDocId: form.context.objectId,
         bindingId: form.binding.bindingId,
         mode: isVersion ? ("version" as const) : ("new" as const),
@@ -429,6 +440,7 @@ function TemplateForm({
       }
       const stored = await response.json();
       const document = saveDocument({
+        templateRepoId,
         templateId,
         title,
         fileName: `${templateId}.pdf`,
@@ -685,6 +697,8 @@ function TemplateForm({
         </section>
 
         <Preview
+          templateId={templateId}
+          templateRepoId={templateRepoId}
           templatePath={templatePath}
           title={title}
           schemaUtils={schemaUtils}
@@ -724,14 +738,17 @@ function TemplateNotFound({ templateId }: { templateId: string }) {
 }
 
 export function FormularPage() {
-  const { templateId } = useParams({ from: "/app/vorlagen/$templateId" });
-  const { dokument, repoId, docId, bindingId, version, dmsObjectId } = useSearch({ from: "/app/vorlagen/$templateId" });
-  const template = useLoaderData({ from: "/app/vorlagen/$templateId" });
+  const { templateRepoId, templateId } = useParams({ from: "/app/vorlagen/$templateRepoId/$templateId" });
+  const { dokument, repoId, docId, bindingId, version, dmsObjectId } = useSearch({
+    from: "/app/vorlagen/$templateRepoId/$templateId",
+  });
+  const template = useLoaderData({ from: "/app/vorlagen/$templateRepoId/$templateId" });
   if (!template) return <TemplateNotFound templateId={templateId} />;
 
   return (
     <TemplateForm
-      key={JSON.stringify([templateId, dokument, repoId, docId, bindingId, version, dmsObjectId])}
+      key={JSON.stringify([templateRepoId, templateId, dokument, repoId, docId, bindingId, version, dmsObjectId])}
+      templateRepoId={templateRepoId}
       templateId={templateId}
       {...template}
     />

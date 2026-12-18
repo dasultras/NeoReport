@@ -15,7 +15,8 @@ import { useDocumentTitle } from "@/lib/document-title";
 import { errorToast } from "@/lib/error-texts";
 import { formatDateTime } from "@/lib/format";
 
-type Template = InferResponseType<typeof api.api.v1.admin.templates.$get, 200>["templates"][number];
+type Repository = InferResponseType<typeof api.api.v1.admin.templates.$get, 200>[number];
+type Template = Repository["templates"][number];
 type Installation = InferResponseType<(typeof api.api.v1.admin.dvelop)[":repoId"]["installation-test"]["$get"], 200>;
 
 const helper = createColumnHelper<DataTableFeatures, Template>();
@@ -24,8 +25,8 @@ const columns = helper.columns([
     header: "Vorlage",
     cell: ({ row }) => (
       <Link
-        to="/vorlagen/$templateId"
-        params={{ templateId: row.original.id }}
+        to="/vorlagen/$templateRepoId/$templateId"
+        params={{ templateRepoId: row.original.templateRepoId, templateId: row.original.id }}
         title={row.original.title}
         className="line-clamp-2 font-semibold underline underline-offset-2 hover:decoration-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
       >
@@ -33,6 +34,7 @@ const columns = helper.columns([
       </Link>
     ),
   }),
+  helper.accessor("repositoryName", { header: "Repository" }),
   helper.accessor("id", {
     header: "ID",
     cell: ({ getValue }) => (
@@ -51,70 +53,162 @@ const columns = helper.columns([
 ]);
 
 export function VerwaltungVorlagenPage() {
-  const { repository, dms } = useLoaderData({ from: "/app/verwaltung/vorlagen" });
+  const { repository: repositories, dms } = useLoaderData({ from: "/app/verwaltung/vorlagen" });
   const router = useRouter();
-  const [syncing, setSyncing] = useState(false);
+  const [busy, setBusy] = useState<string>();
+  const [editing, setEditing] = useState<Repository | "new">();
   const headingRef = useRef<HTMLHeadingElement>(null);
   useDocumentTitle("Vorlagen & Repositories");
   useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
+  const current = editing === "new" ? undefined : editing;
+  const templates = repositories.flatMap((repo) => repo.templates);
 
-  async function sync() {
-    setSyncing(true);
+  async function sync(id: string, form?: FormData) {
+    setBusy(id);
     try {
-      const response = await api.api.v1.admin.templates.sync.$post().catch(() => undefined);
+      const endpoint = api.api.v1.admin.templates;
+      const response = await (
+        form
+          ? endpoint.$post({
+              json: {
+                edit: !!current,
+                id,
+                name: String(form.get("name")),
+                branch: String(form.get("branch")),
+                url: String(form.get("url")),
+              },
+            })
+          : endpoint[":templateRepoId"].sync.$post({ param: { templateRepoId: id } })
+      ).catch(() => undefined);
+      await router.invalidate();
       if (!response?.ok) {
-        toast.add(errorToast("templateSync", response?.status));
+        if (form && response?.status === 502) setEditing(undefined);
+        toast.add(
+          response?.status === 409
+            ? { type: "error", title: "Repository-ID ist vergeben oder gesperrt." }
+            : response?.status === 400
+              ? { type: "error", title: "Prüfe ID, Branch und HTTPS-Adresse ohne Zugangsdaten." }
+              : errorToast("templateSync", response?.status),
+        );
         return;
       }
-      const { commitSha, templates } = await response.json();
-      await router.invalidate();
+      const result = await response.json();
+      setEditing(undefined);
       toast.add({
         type: "success",
         title: "Vorlagen synchronisiert",
-        description: `Stand ${commitSha.slice(0, 7)}, ${templates.length} ${templates.length === 1 ? "Vorlage" : "Vorlagen"}.`,
+        description: `${result.name} · ${result.commitSha?.slice(0, 7)}`,
       });
     } finally {
-      setSyncing(false);
+      setBusy(undefined);
     }
   }
 
   return (
     <>
       <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex max-w-2xl flex-col gap-1.5">
-          <h1 ref={headingRef} tabIndex={-1} className="text-3xl font-bold tracking-[-0.03em] outline-none">
-            Vorlagen & Repositories
-          </h1>
-          <p className="text-muted-foreground">
-            Gepflegt wird im Git-Host per Merge Request. Hier siehst du, welchen Stand NeoReport gerade ausliefert.
-          </p>
-        </div>
-        <Button size="lg" disabled={syncing} focusableWhenDisabled={syncing} onClick={() => void sync()}>
-          {syncing ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
-          {syncing ? "Wird synchronisiert…" : "Jetzt synchronisieren"}
+        <h1 ref={headingRef} tabIndex={-1} className="text-3xl font-bold tracking-[-0.03em] outline-none">
+          Vorlagen & Repositories
+        </h1>
+        <Button disabled={!!busy || !!editing} onClick={() => setEditing("new")}>
+          Repository hinzufügen
         </Button>
       </header>
-
+      {editing && (
+        <Card>
+          <CardContent>
+            <form
+              className="grid gap-4 sm:grid-cols-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                void sync(current?.id ?? String(form.get("id")), form);
+              }}
+            >
+              <Field>
+                <FieldLabel htmlFor="source-name">Name</FieldLabel>
+                <Input id="source-name" name="name" required maxLength={120} defaultValue={current?.name} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="source-id">Git-Repository-ID</FieldLabel>
+                <Input
+                  id="source-id"
+                  name="id"
+                  required
+                  readOnly={!!current}
+                  pattern="[a-z0-9][a-z0-9\-]{0,62}"
+                  defaultValue={current?.id}
+                  placeholder="personal"
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="source-url">Git-Adresse (HTTPS ohne Zugangsdaten)</FieldLabel>
+                <Input
+                  id="source-url"
+                  type="url"
+                  name="url"
+                  required
+                  pattern="https://.+"
+                  defaultValue={current?.url}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="source-branch">Branch</FieldLabel>
+                <Input id="source-branch" name="branch" required defaultValue={current?.branch ?? "main"} />
+              </Field>
+              <div className="flex gap-2 sm:col-span-2">
+                <Button type="submit" disabled={!!busy}>
+                  Speichern und synchronisieren
+                </Button>
+                <Button type="button" disabled={!!busy} variant="outline" onClick={() => setEditing(undefined)}>
+                  Abbrechen
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+      )}
       <Card>
         <CardHeader>
           <CardTitle>
-            <h2>Geladener Repository-Stand</h2>
+            <h2>Repositories</h2>
           </CardTitle>
         </CardHeader>
-        <CardContent>
-          <dl className="grid gap-3 sm:grid-cols-2">
-            {[
-              ["Branch", repository.branch],
-              ["Commit", repository.commitSha],
-              ["Geladen am", formatDateTime(repository.loadedAt)],
-              ["Typst", repository.typstVersion],
-            ].map(([label, value]) => (
-              <div key={label} className="flex min-w-0 flex-col gap-1">
-                <dt className="text-sm text-muted-foreground">{label}</dt>
-                <dd className="font-mono text-sm break-all">{value}</dd>
+        <CardContent className="divide-y">
+          {repositories.length === 0 && (
+            <p className="text-sm text-muted-foreground">Noch kein Repository eingerichtet.</p>
+          )}
+          {repositories.map((repo) => (
+            <div key={repo.id} className="flex flex-wrap items-center gap-3 py-3 first:pt-0 last:pb-0">
+              <div className="min-w-0 flex-1">
+                <h3 className="font-semibold">
+                  {repo.name} <span className="font-mono text-sm font-normal text-muted-foreground">{repo.id}</span>
+                </h3>
+                <p className="text-sm text-muted-foreground">
+                  {repo.branch} ·{" "}
+                  {repo.loadedAt
+                    ? `${repo.commitSha?.slice(0, 7)} · ${formatDateTime(repo.loadedAt)} · Typst ${repo.typstVersion}`
+                    : "Nicht geladen"}
+                </p>
               </div>
-            ))}
-          </dl>
+              {repo.locked ? (
+                <span className="text-sm text-muted-foreground">Per Environment festgelegt</span>
+              ) : (
+                <Button variant="ghost" disabled={!!busy || !!editing} onClick={() => setEditing(repo)}>
+                  Bearbeiten
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                focusableWhenDisabled={!!busy}
+                disabled={!!busy || !!editing}
+                onClick={() => void sync(repo.id)}
+              >
+                {busy === repo.id ? <Spinner /> : <RefreshCw />}
+                {busy === repo.id ? "Wird synchronisiert…" : "Synchronisieren"}
+              </Button>
+            </div>
+          ))}
         </CardContent>
       </Card>
 
@@ -128,14 +222,15 @@ export function VerwaltungVorlagenPage() {
           <DataTable
             label="Vorlagen"
             columns={columns}
-            data={repository.templates}
-            getRowId={(template) => template.id}
+            data={templates}
+            getRowId={(template) => `${template.templateRepoId}/${template.id}`}
             unit={["Vorlage", "Vorlagen"]}
-            emptyText="Das Repository enthält keine Vorlagen."
+            emptyText="Keine Vorlagen für dich freigegeben."
             search={{
-              placeholder: "Name, ID oder Beschreibung",
+              placeholder: "Name, Repository, ID oder Beschreibung",
               emptyText: "Keine Vorlage passt zur Suche.",
-              text: (template) => `${template.title} ${template.id} ${template.description ?? ""}`,
+              text: (template) =>
+                `${template.title} ${template.repositoryName} ${template.id} ${template.description ?? ""}`,
             }}
             initialSorting={{ id: "title", desc: false }}
           />
@@ -212,9 +307,9 @@ function DvelopInstallation() {
                   {result.bindings.map((binding) => {
                     const findings = [...binding.problems, ...binding.unmapped];
                     return (
-                      <li key={binding.bindingId}>
+                      <li key={`${binding.templateRepoId}/${binding.bindingId}`}>
                         <strong>
-                          {binding.templateId} ({binding.bindingId})
+                          {binding.templateRepoId} / {binding.templateId} ({binding.bindingId})
                         </strong>
                         {": "}
                         {findings.length ? (

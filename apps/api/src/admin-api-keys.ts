@@ -5,7 +5,7 @@ import { writeAudit } from "./admin-audit";
 import { auth, machineKeyConfigIds, machineKeyNameMaxLength, machineKeyScope } from "./auth";
 import { database } from "./db";
 import { errorSchema } from "./errors";
-import { type AppEnv, requireAdmin } from "./rbac";
+import { type AppEnv, requireAction } from "./rbac";
 
 const path = "/api/v1/admin/api-keys";
 const metadataSchema = z.object({
@@ -20,7 +20,7 @@ const metadataSchema = z.object({
 const listRoute = createRoute({
   method: "get",
   path,
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("credentials")] as const,
   responses: {
     200: { description: "Active API keys", content: { "application/json": { schema: z.array(metadataSchema) } } },
     401: { description: "No session" },
@@ -31,7 +31,7 @@ const listRoute = createRoute({
 const createKeyRoute = createRoute({
   method: "post",
   path,
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("credentials")] as const,
   request: {
     body: {
       required: true,
@@ -63,7 +63,7 @@ const createKeyRoute = createRoute({
 const revokeKeyRoute = createRoute({
   method: "delete",
   path: `${path}/{keyId}`,
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("credentials")] as const,
   request: {
     params: z.object({
       keyId: z

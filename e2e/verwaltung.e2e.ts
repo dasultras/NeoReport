@@ -1,8 +1,25 @@
 import { type BrowserContext, type Page, type Route, expect, test } from "@playwright/test";
-import { fakeRepoId, fakeSessions } from "../packages/adapter-dvelop/src/fake-dvelop";
+import { fakeRepoId, fakeSessions, fakeObjects, fakeGroups } from "../packages/adapter-dvelop/src/fake-dvelop";
+import { demoSource } from "../apps/api/src/test-source";
 import { invoice } from "./fixtures";
 import { dvelopAppPath, fakeDvelopUrl } from "./playwright.config";
 import { capturePrMedia } from "./pr-media";
+
+const dmsCookie = (value: string) => ({ name: "AuthSessionId", value, url: fakeDvelopUrl });
+
+async function signInAdmin(context: BrowserContext) {
+  await context.addCookies(JSON.parse(process.env.E2E_ADMIN_COOKIES!));
+}
+
+test("requires OIDC before a linked d.velop administrator can open administration", async ({ context, page }) => {
+  await context.addCookies([dmsCookie(fakeSessions.admin)]);
+  await page.goto(adminBase + "/");
+  await page.getByRole("button", { name: /Benutzermenü/ }).click();
+  await page.getByRole("menuitem", { name: "Mit Organisationskonto anmelden" }).click({ timeout: 5000 });
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await expect(page.getByRole("link", { name: "Verwaltung", exact: true })).toBeVisible();
+  expect((await page.request.get(adminApi + "/groups")).status()).toBe(200);
+});
 
 test("restricts the real template administration to admins and syncs the configured repository", async ({
   context,
@@ -12,32 +29,34 @@ test("restricts the real template administration to admins and syncs the configu
   const templatesApi = `${fakeDvelopUrl}${dvelopAppPath}/api/v1/admin/templates`;
   await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.writer, url: fakeDvelopUrl }]);
   expect((await page.request.get(templatesApi)).status()).toBe(403);
-  expect((await page.request.post(`${templatesApi}/sync`)).status()).toBe(403);
+  expect((await page.request.post(`${templatesApi}/demo/sync`)).status()).toBe(403);
   await page.goto(adminUrl);
   await expect(page.getByRole("heading", { name: "Neues Dokument erstellen" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Verwaltung", exact: true })).toHaveCount(0);
 
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
-  const foreign = await page.request.post(`${templatesApi}/sync`, { headers: { Origin: "https://elsewhere.example" } });
+  await context.addCookies([dmsCookie(fakeSessions.admin)]);
+  expect((await page.request.get(templatesApi)).status()).toBe(403);
+  await signInAdmin(context);
+  const foreign = await page.request.post(`${templatesApi}/demo/sync`, {
+    headers: { Origin: "https://elsewhere.example" },
+  });
   expect(foreign.status()).toBe(403);
   await page.goto(adminUrl);
 
   await expect(page).toHaveURL(`${adminUrl}/vorlagen`);
   await expect(page).toHaveTitle("Vorlagen & Repositories · NeoReport");
-  const before = await (await page.request.get(templatesApi)).json();
+  const [before] = await (await page.request.get(templatesApi)).json();
   await page.evaluate(`new MutationObserver(() => {
     if (document.querySelector("[data-slot=skeleton], [aria-busy=true]")) document.body.dataset.flicker = "true";
   }).observe(document.body, { childList: true, subtree: true, attributes: true })`);
-  const synced = page.waitForResponse(`${templatesApi}/sync`);
-  await page.getByRole("button", { name: "Jetzt synchronisieren" }).click();
+  const synced = page.waitForResponse(`${templatesApi}/demo/sync`);
+  await page.getByRole("button", { name: "Synchronisieren" }).click();
   const after = await (await synced).json();
   expect(after.commitSha).toBe(before.commitSha);
   expect(after.loadedAt > before.loadedAt).toBe(true);
   await expect(page.getByText("Vorlagen synchronisiert")).toBeVisible();
-  await expect(
-    page.getByText(`Stand ${after.commitSha.slice(0, 7)}, ${after.templates.length} Vorlagen.`),
-  ).toBeVisible();
-  await expect(page.getByText(after.commitSha)).toBeVisible();
+  await expect(page.getByText(`Demo · ${after.commitSha.slice(0, 7)}`)).toBeVisible();
+  await expect(page.getByText(after.commitSha.slice(0, 7)).first()).toBeVisible();
   await expect(page.locator("body")).not.toHaveAttribute("data-flicker");
   await page.getByLabel("d.velop-Repository-ID").fill(fakeRepoId);
   const [diagnosis] = await Promise.all([
@@ -60,33 +79,56 @@ const adminBase = fakeDvelopUrl + dvelopAppPath;
 const adminApi = adminBase + "/api/v1/admin";
 
 const repository = {
+  id: "demo",
+  name: "Demo",
+  locked: true,
   branch: "main",
   commitSha: "efe612a8c0d94b6f2e1a7c35b9d04f81e6a2c7d3",
   loadedAt: "2026-12-12T08:14:03.000Z",
   typstVersion: "0.14.2",
   templates: [
-    { id: "rechnung", title: "Rechnung", description: "Rechnung mit Positionen und Steuer." },
-    { id: "geschaeftsbrief", title: "Geschäftsbrief", description: "Brief nach DIN 5008." },
-    { id: "arbeitszeugnis", title: "Arbeitszeugnis", description: "Qualifiziertes Arbeitszeugnis." },
+    {
+      templateRepoId: "demo",
+      repositoryName: "Demo",
+      id: "rechnung",
+      title: "Rechnung",
+      description: "Rechnung mit Positionen und Steuer.",
+    },
+    {
+      templateRepoId: "demo",
+      repositoryName: "Demo",
+      id: "geschaeftsbrief",
+      title: "Geschäftsbrief",
+      description: "Brief nach DIN 5008.",
+    },
+    {
+      templateRepoId: "demo",
+      repositoryName: "Demo",
+      id: "arbeitszeugnis",
+      title: "Arbeitszeugnis",
+      description: "Qualifiziertes Arbeitszeugnis.",
+    },
   ],
 };
 
 async function openTemplateAdmin(page: Page, context: BrowserContext, templates: (route: Route) => unknown) {
   await page.route(adminApi + "/templates", templates);
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.goto(adminBase + "/verwaltung/vorlagen");
 }
 
 test("lays out the template administration and searches from the first page", async ({ context, page }) => {
   const templates = Array.from({ length: 25 }, (_, index) => ({
+    templateRepoId: "demo",
+    repositoryName: "Demo",
     id: `vorlage-${index + 1}`,
     title: `Vorlage ${String(index + 1).padStart(2, "0")}`,
     description: `Beschreibung ${index + 1}`,
   })).toReversed();
-  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: { ...repository, templates } }));
+  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: [{ ...repository, templates }] }));
 
   await expect(page.getByRole("heading", { level: 1, name: "Vorlagen & Repositories" })).toBeFocused();
-  await expect(page.getByText("Gepflegt wird im Git-Host per Merge Request.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Per Environment festgelegt", { exact: false })).toBeVisible();
   await expect(page.getByRole("main")).toHaveCount(1);
   const active = page
     .getByRole("navigation", { name: "Verwaltung" })
@@ -110,27 +152,27 @@ test("lays out the template administration and searches from the first page", as
 });
 
 test("keeps focus while syncing and explains failed syncs", async ({ context, page }) => {
-  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: repository }));
+  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: [repository] }));
   const held = Promise.withResolvers<void>();
   let abort = false;
-  await page.route(adminApi + "/templates/sync", async (route) => {
+  await page.route(adminApi + "/templates/demo/sync", async (route) => {
     if (abort) return route.abort();
     await held.promise;
     await route.fulfill({ status: 502, json: { error: "Git synchronization failed" } });
   });
 
-  await page.getByRole("button", { name: "Jetzt synchronisieren" }).click();
+  await page.getByRole("button", { name: "Synchronisieren" }).click();
   await expect(page.getByRole("button", { name: "Wird synchronisiert…" })).toBeFocused();
   held.resolve();
   await expect(page.getByText("Vorlagen konnten nicht synchronisiert werden")).toBeVisible();
   await expect(
     page.getByText("Der Git-Host hat nicht geantwortet oder das Repository ist nicht lesbar."),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Jetzt synchronisieren" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Synchronisieren" })).toBeFocused();
 
   await page.reload();
   abort = true;
-  await page.getByRole("button", { name: "Jetzt synchronisieren" }).click();
+  await page.getByRole("button", { name: "Synchronisieren" }).click();
   await expect(page.getByText("NeoReport ist gerade nicht erreichbar. Versuch es gleich noch einmal.")).toBeVisible();
 });
 
@@ -145,9 +187,16 @@ test("explains failed installation tests and marks binding problems", async ({ c
             categories: 3,
             extensions: ["neoreport-rechnung"],
             bindings: [
-              { bindingId: "rechnung-ausgang", templateId: "rechnung", problems: [], unmapped: [] },
+              {
+                bindingId: "rechnung-ausgang",
+                templateRepoId: "demo",
+                templateId: "rechnung",
+                problems: [],
+                unmapped: [],
+              },
               {
                 bindingId: "rechnung-kopie",
+                templateRepoId: "demo",
                 templateId: "rechnung",
                 problems: ["Kostenstelle ist nicht zugeordnet"],
                 unmapped: [],
@@ -157,7 +206,7 @@ test("explains failed installation tests and marks binding problems", async ({ c
         })
       : route.fulfill({ status, json: { error: "failed" } }),
   );
-  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: repository }));
+  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: [repository] }));
   const repoId = page.getByLabel("d.velop-Repository-ID");
   const submit = page.getByRole("button", { name: "Installation prüfen" });
   await repoId.fill(fakeRepoId);
@@ -245,12 +294,12 @@ test.describe("mobile", () => {
   test("keeps the template administration inside the viewport", async ({ context, page }) => {
     let fail = false;
     await openTemplateAdmin(page, context, (route) =>
-      fail ? route.fulfill({ status: 503, json: { error: "unavailable" } }) : route.fulfill({ json: repository }),
+      fail ? route.fulfill({ status: 503, json: { error: "unavailable" } }) : route.fulfill({ json: [repository] }),
     );
     const table = page.getByRole("table", { name: "Vorlagen" });
     await expect(table.locator("tbody tr")).toHaveCount(3);
-    await page.getByRole("button", { name: "Jetzt synchronisieren" }).scrollIntoViewIfNeeded();
-    await expect(page.getByRole("button", { name: "Jetzt synchronisieren" })).toBeInViewport();
+    await page.getByRole("button", { name: "Synchronisieren" }).scrollIntoViewIfNeeded();
+    await expect(page.getByRole("button", { name: "Synchronisieren" })).toBeInViewport();
     expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
 
     fail = true;
@@ -295,6 +344,7 @@ test("manages a writer's real batch without exposing recipient documents", async
   });
   const queued = await writer.post(adminBase + "/api/v1/batches", {
     data: {
+      templateRepoId: "demo",
       templateId: "rechnung",
       target: "download",
       items: Array.from({ length: 60 }, () => ({ payload: invoice, fileName: "vertraulich.pdf" })),
@@ -305,7 +355,7 @@ test("manages a writer's real batch without exposing recipient documents", async
   expect((await writer.get(adminApi + "/batches")).status()).toBe(403);
   await writer.dispose();
 
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.goto(adminBase + "/verwaltung/auftraege?auftrag=" + batchId);
   await expect(page.getByRole("table", { name: "Auftragsvorgänge" })).toBeVisible();
   await expect(page.getByText("vertraulich.pdf")).toHaveCount(0);
@@ -329,6 +379,7 @@ test("manages a writer's real batch without exposing recipient documents", async
 test("keeps status filter matches visible after paging to the end of the batch list", async ({ context, page }) => {
   const batches = Array.from({ length: 23 }, (_, index) => ({
     batchId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    templateRepoId: "demo",
     templateId: index < 2 ? "brief" : "rechnung",
     target: "download",
     total: 2,
@@ -339,7 +390,7 @@ test("keeps status filter matches visible after paging to the end of the batch l
     createdAt: new Date(Date.now() - index * 60_000).toISOString(),
   }));
   await page.route(adminApi + "/batches", (route) => route.fulfill({ json: batches }));
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.goto(adminBase + "/verwaltung/auftraege");
   const next = page.getByRole("button", { name: "Weiter" });
   await next.click();
@@ -365,6 +416,7 @@ const batchIds = Array.from({ length: 12 }, (_, index) => `3f2a9c1e-4c1e-4d1e-9c
 const runningId = batchIds[0]!;
 const adminBatches = batchIds.map((batchId, index) => ({
   batchId,
+  templateRepoId: "demo",
   templateId: index % 3 === 2 ? "arbeitszeugnis" : "rechnung",
   target: index % 4 === 1 ? "create" : "download",
   dms: index % 4 === 1 ? "paperless" : null,
@@ -399,7 +451,7 @@ async function openBatchAdmin(
 ) {
   await page.route(adminApi + "/batches", list);
   await page.route(adminApi + "/batches/*", detail);
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.goto(adminBase + "/verwaltung/auftraege" + search);
 }
 
@@ -421,8 +473,8 @@ test("lays out, searches and sorts the batch list", async ({ context, page }) =>
   await expect(rows.first()).toContainText("PDF-Dateien");
   await expect(rows.nth(1)).toContainText("DMS");
   await expect(rows.first()).toContainText("12 von 40 · 1 fehlgeschlagen");
-  await expect(table.getByRole("link", { name: "Rechnung", exact: true }).first()).toBeVisible();
-  await expect(table.getByRole("link", { name: "Arbeitszeugnis", exact: true }).first()).toBeVisible();
+  await expect(table.getByRole("link", { name: "Rechnung · Demo", exact: true }).first()).toBeVisible();
+  await expect(table.getByRole("link", { name: "Arbeitszeugnis · Demo", exact: true }).first()).toBeVisible();
   await expect(table.getByRole("link", { name: /rechnung$/ })).toHaveCount(0);
   await expect(page.getByText("1–10 von 12 Aufträgen")).toBeVisible();
   await capturePrMedia(page, "verwaltung-auftraege-liste");
@@ -628,8 +680,8 @@ test("shows batch list loading and loader errors next to the navigation", async 
 });
 
 test("shows persisted events and exports the active audit filters", async ({ context, page }) => {
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
-  const sync = await page.request.post(adminApi + "/templates/sync");
+  await signInAdmin(context);
+  const sync = await page.request.post(adminApi + "/templates/demo/sync");
   expect(sync.ok()).toBe(true);
   const { commitSha } = await sync.json();
   await page.goto(adminBase + "/verwaltung/protokoll?zeitraum=alle");
@@ -648,8 +700,25 @@ test("shows persisted events and exports the active audit filters", async ({ con
   await capturePrMedia(page, "verwaltung-protokoll");
 });
 
+test("explains the effective template permission and its Git revision in the audit log", async ({ context, page }) => {
+  await signInAdmin(context);
+  const catalog = await page.request.get(adminBase + "/api/v1/templates");
+  expect(catalog.ok()).toBe(true);
+  expect((await page.request.get(adminBase + "/api/v1/templates/demo/rechnung")).ok()).toBe(true);
+  await page.goto(adminBase + "/verwaltung/protokoll?zeitraum=alle&aktion=template.access");
+  await page.getByLabel("Aktion").selectOption("template.access");
+  const table = page.getByRole("table", { name: "Protokolleinträge" });
+  await expect(table.getByText("Liste · Nutzen").first()).toBeVisible();
+  const row = table.locator("tbody tr").filter({ hasText: "demo/templates/rechnung" }).first();
+  await row.getByText("Nutzen", { exact: true }).click();
+  await expect(row).toContainText("access.json");
+  await expect(row).toContainText(/Commit [0-9a-f]{40}/);
+  await expect(row).toContainText("Manuell");
+  await capturePrMedia(page, "vorlagenzugriff");
+});
+
 test("keeps the audit log in server order and resets paging when filters change", async ({ context, page }) => {
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   const entries = Array.from({ length: 10 }, (_, index) => ({
     id: String(index),
     createdAt: new Date(Date.UTC(2026, 11, 12, 9, 14 - index)).toISOString(),
@@ -703,7 +772,7 @@ test("keeps the audit log in server order and resets paging when filters change"
 });
 
 test("shows audit loading and recoverable loader errors next to the navigation", async ({ context, page }) => {
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   const held = Promise.withResolvers<void>();
   const audit = /\/api\/v1\/admin\/audit\?/;
   await page.route(audit, async (route) => {
@@ -758,7 +827,7 @@ const grantFixture = {
 };
 
 async function openAccessAdmin(page: Page, context: BrowserContext) {
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.route(adminApi + "/api-keys", (route) => route.fulfill({ json: keyFixtures }));
   await page.route(adminApi + "/mcp-access", (route) => route.fulfill({ json: [grantFixture] }));
   await page.goto(adminBase + "/verwaltung/zugaenge");
@@ -823,7 +892,7 @@ test("lays out, searches and sorts the access tables", async ({ context, page })
 test("shows recoverable access loader failures next to the administration navigation", async ({ context, page }) => {
   const held = Promise.withResolvers<void>();
   let state: "server-error" | "abort" | "empty" = "server-error";
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+  await signInAdmin(context);
   await page.route(adminApi + "/api-keys", (route) => route.fulfill({ json: [] }));
   await page.route(adminApi + "/mcp-access", async (route) => {
     await held.promise;
@@ -952,7 +1021,7 @@ test("issues a once-visible scoped API key and revokes its real access", async (
   const context = await browser.newContext();
   try {
     const page = await context.newPage();
-    await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
+    await signInAdmin(context);
     await page.goto(adminBase + "/verwaltung/zugaenge");
     await expect(page.getByRole("heading", { name: "MCP-Zugänge" })).toBeVisible();
     await expect(page.getByRole("textbox", { name: "MCP-Adresse" })).toHaveValue(adminBase + "/api/mcp");
@@ -966,7 +1035,7 @@ test("issues a once-visible scoped API key and revokes its real access", async (
     const headers = { "x-api-key": secret };
     const generated = await page.request.post(adminBase + "/api/v1/render", {
       headers,
-      data: { templateId: "rechnung", payload: invoice },
+      data: { templateRepoId: "demo", templateId: "rechnung", payload: invoice },
     });
     expect(generated.status()).toBe(200);
     expect((await page.request.get(adminApi + "/api-keys", { headers })).status()).toBe(403);
@@ -987,5 +1056,224 @@ test("issues a once-visible scoped API key and revokes its real access", async (
     await capturePrMedia(page, "verwaltung-zugaenge");
   } finally {
     await context.close();
+  }
+});
+
+test("creates a local group and manages its members independently from the repository", async ({ page, context }) => {
+  await page.goto(adminBase);
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
+  await context.clearCookies();
+  await signInAdmin(context);
+  await page.goto(adminBase + "/verwaltung/gruppen");
+  await page.getByRole("button", { name: "Gruppen", exact: true }).click();
+  await page.getByRole("button", { name: "Gruppe hinzufügen" }).click();
+  await page.getByLabel("Gruppenname").fill("Personalabteilung");
+  await page.getByLabel("Gruppenschlüssel").fill("personal");
+  await page.getByRole("button", { name: "Anlegen" }).click();
+  await expect(page.getByRole("heading", { name: "Personalabteilung" })).toBeVisible();
+  await page.getByLabel("Externe Gruppe", { exact: true }).fill("HR-DE");
+  await page.getByRole("button", { name: "Zuordnen", exact: true }).click();
+  const first = page.getByRole("checkbox", { name: /Alice Example/ });
+  await expect(first).not.toBeChecked();
+  await expect(page.getByText("OIDC · HR-DE", { exact: true })).toBeVisible();
+  await first.click();
+  await expect(first).toBeChecked();
+  await page.reload();
+  await page.getByRole("button", { name: "Gruppen", exact: true }).click();
+  await page.getByRole("button", { name: /^Personalabteilung/ }).click();
+  await expect(first).toBeChecked();
+  await capturePrMedia(page, "lokale-gruppen");
+  await first.click();
+  await expect(first).not.toBeChecked();
+  await expect(page.getByText("OIDC · HR-DE", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Zuordnung HR-DE entfernen" }).click();
+  await expect(page.getByText("OIDC · HR-DE", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Alle OIDC-Mitglieder/ }).click();
+  await expect(page.getByText(/gehören automatisch zu dieser Gruppe/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Umbenennen" })).toBeHidden();
+  await expect(first).toHaveCount(0);
+});
+
+test("keeps provisioned sources locked while creating and editing another repository", async ({ page, context }) => {
+  await signInAdmin(context);
+  await page.goto(adminBase + "/verwaltung/vorlagen");
+  await expect(page.getByText("Per Environment festgelegt")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Bearbeiten", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Repository hinzufügen" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Personalbüro");
+  await page.getByLabel("Git-Repository-ID").fill("personal-team");
+  await page.getByLabel("Git-Adresse", { exact: false }).fill(demoSource.url);
+  await page.getByRole("button", { name: "Speichern und synchronisieren" }).click();
+  await expect(page.getByRole("heading", { name: "Personalbüro personal-team" })).toBeVisible({ timeout: 15000 });
+  await page.getByRole("button", { name: "Bearbeiten", exact: true }).click();
+  await expect(page.getByLabel("Git-Repository-ID")).toHaveAttribute("readonly", "");
+  await page.getByLabel("Name", { exact: true }).fill("Personalservice");
+  await page.getByRole("button", { name: "Speichern und synchronisieren" }).click();
+  await expect(page.getByRole("heading", { name: "Personalservice personal-team" })).toBeVisible({ timeout: 15000 });
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Personalservice personal-team" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Bearbeiten", exact: true })).toHaveCount(1);
+  await capturePrMedia(page, "vorlagenquellen");
+  await context.clearCookies();
+  await context.addCookies([dmsCookie(fakeSessions.admin)]);
+  const catalog = await page.request.get(adminBase + "/api/v1/templates");
+  expect(catalog.ok()).toBe(true);
+  expect(await catalog.json()).not.toContainEqual(expect.objectContaining({ templateRepoId: "personal-team" }));
+});
+
+test("shares one draft across the three access views and separates submission from publication", async ({
+  page,
+  context,
+}) => {
+  await signInAdmin(context);
+  await page.goto(adminBase + "/verwaltung/gruppen");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect(page.getByLabel("Repository filtern")).toHaveValue("");
+  await page.getByLabel("Pfad suchen").fill("templates/rechnung");
+  await button("E2E für demo/templates/rechnung").click();
+  await page.getByRole("menuitemcheckbox", { name: "Veröffentlichen" }).click();
+  await page.keyboard.press("Escape");
+  await button("Gruppenmatrix").click();
+  await expect(
+    page.getByRole("checkbox", { name: "Veröffentlichen für demo/templates/rechnung", exact: true }),
+  ).toBeChecked();
+  await expect(page.getByLabel("Pfad suchen")).toHaveValue("templates/rechnung");
+  await expect(page.getByText("demo/templates/rechnung", { exact: true })).toBeVisible();
+  await page.getByLabel("Repository filtern").selectOption("demo");
+  await button("Details").click();
+  await expect(page.getByLabel("Repository filtern")).toHaveValue("demo");
+  await button("E2E").click();
+  await expect(page.getByText("Manuell", { exact: true }).first()).toBeVisible();
+  await button("Alle anzeigen").click();
+  await button("Ordner").click();
+  await expect(page.getByText("templates/rechnung/access.json", { exact: true }).first()).toBeVisible();
+  await capturePrMedia(page, "berechtigungen");
+  await button("Zur Prüfung einreichen").click();
+  await expect(page.getByText("Wartet auf eine zweite Person")).toBeVisible();
+  await page.reload();
+  await expect(button("Veröffentlichen")).toHaveCount(0);
+  await button("Entwurf verwerfen").click();
+  await expect(button("Entwurf verwerfen")).toHaveCount(0);
+  await button("Benutzer").click();
+  await button("Wim Writer").click();
+  await page.locator("summary").filter({ hasText: "Rechnung" }).first().click();
+  await expect(page.locator("details[open]").getByText("access.json", { exact: true })).toBeVisible();
+});
+
+test("limits d.velop template use by group and returns from OIDC to the original folder", async ({
+  page,
+  context,
+  browser,
+}) => {
+  await signInAdmin(context);
+  await page.goto(adminBase + "/verwaltung/gruppen");
+  await page.getByRole("button", { name: "Gruppen", exact: true }).click();
+  await page.getByRole("button", { name: /^E2E/ }).click();
+  const source = page.getByLabel("d.velop-Zugriff", { exact: true });
+  await source.selectOption("all");
+  const save = page.getByRole("button", { name: "DMS-Zuordnung speichern" });
+  await save.click();
+  await expect(save).toBeDisabled();
+  await expect(source).toBeEnabled();
+  await page.reload();
+  await page.getByRole("button", { name: "Gruppen", exact: true }).click();
+  await expect(source).toHaveValue("all");
+  const guest = await browser.newContext();
+  try {
+    await guest.addCookies([dmsCookie(fakeSessions.outsider)]);
+    const preview = adminBase + "/api/v1/templates/demo/rechnung";
+    expect((await guest.request.get(preview)).status()).toBe(200);
+    await source.selectOption("groups");
+    await page.getByLabel("d.velop-Gruppen-IDs").fill(fakeGroups.admin);
+    await page.getByRole("button", { name: "DMS-Zuordnung speichern" }).click();
+    await expect.poll(async () => (await guest.request.get(preview)).status()).toBe(404);
+    await capturePrMedia(page, "dms-gruppen");
+    const policy = page.getByRole("checkbox", { name: /Zusätzliche OIDC-Anmeldung/ });
+    if (process.env.DVELOP_REQUIRE_OIDC === "false") {
+      await expect(policy).toBeDisabled();
+      await expect(policy).not.toBeChecked();
+      expect(
+        (
+          await page.request.post(adminApi + "/dms-login", { data: { origin: fakeDvelopUrl, requireOidc: true } })
+        ).status(),
+      ).toBe(409);
+      return;
+    }
+    await policy.click();
+    await expect(policy).toBeChecked();
+    expect((await guest.request.get(preview)).status()).toBe(401);
+    await guest.addCookies([dmsCookie(fakeSessions.admin)]);
+    const entry = await guest.newPage();
+    await entry.goto(adminBase + "/api/v1/dms/dvelop/client?repoId=" + fakeRepoId + "&docId=" + fakeObjects.folder);
+    await entry.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+    await expect(entry).toHaveURL(new RegExp("/dms/dvelop[?].*docId=" + fakeObjects.folder));
+    await expect(entry.getByText("KD-2026-0042")).toBeVisible();
+  } finally {
+    await page.request.post(adminApi + "/dms-login", { data: { origin: fakeDvelopUrl, requireOidc: false } });
+    await guest.close();
+  }
+});
+
+test("combines roles and previews the replacement of an assigned role", async ({ page, context }) => {
+  await signInAdmin(context);
+  await page.goto(adminBase + "/verwaltung/gruppen");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Rollen").click();
+  await button("Rolle hinzufügen").click();
+  await page.getByLabel("Rollenschlüssel").fill("revision");
+  await page.getByRole("checkbox", { name: "Protokoll lesen", exact: true }).check();
+  await button("Rolle speichern").click();
+  await page.getByRole("checkbox", { name: "Rolle revision", exact: true }).check();
+  await button("Zuweisung speichern").click();
+  await expect(button("Zuweisung speichern")).toBeDisabled();
+  await button("revision").click();
+  await button("Rolle löschen").click();
+  await expect(button("Löschen bestätigen")).toBeDisabled();
+  await page.getByLabel("Ersatzrolle").selectOption("group-manager");
+  await expect(page.getByText("Keine Änderung der Verwaltungsrechte")).toBeVisible();
+  await page.getByRole("heading", { name: "Berechtigungen", exact: true }).scrollIntoViewIfNeeded();
+  await capturePrMedia(page, "rollenmatrix");
+  await page.getByLabel("Ersatzrolle").selectOption("admin");
+  await button("Löschen bestätigen").click();
+  await expect(button("revision")).toHaveCount(0);
+});
+
+test("links two live sessions and lets only the administrator move a previously assigned identity", async ({
+  page,
+  context,
+  browser,
+}) => {
+  await signInAdmin(context);
+  const entry = adminBase + "/api/v1/dms/dvelop/client?repoId=" + fakeRepoId + "&docId=" + fakeObjects.folder;
+  await context.addCookies([dmsCookie(fakeSessions.sameEmail)]);
+  await page.goto(entry);
+  await expect(page.getByText("KD-2026-0042")).toBeVisible();
+  await context.addCookies([dmsCookie(fakeSessions.alternative)]);
+  await page.goto(entry);
+  await expect(page.getByText(/alice@dvelop.test/)).toBeVisible();
+  await capturePrMedia(page, "konten-verknuepfen");
+  await page.getByRole("button", { name: "Beide Konten verknüpfen" }).click();
+  await expect(page.getByText("KD-2026-0042")).toBeVisible();
+
+  const separate = await browser.newContext();
+  try {
+    await separate.addCookies([dmsCookie(fakeSessions.separate)]);
+    const profile = adminBase + "/api/v1/me";
+    expect(await (await separate.request.get(profile)).json()).toMatchObject({ name: "Alice Archiv" });
+    await context.addCookies([dmsCookie(fakeSessions.separate)]);
+    await page.goto(entry);
+    await expect(page.getByText(/Nur ein Systemadmin/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Beide Konten verknüpfen" })).toHaveCount(0);
+    await page.goto(adminBase + "/verwaltung/gruppen");
+    await page.getByRole("button", { name: "Benutzer", exact: true }).click();
+    await page.getByRole("button", { name: "Alice Example", exact: true }).click();
+    await page.getByLabel("d.velop-Identität").selectOption("local-alice");
+    await expect(page.getByText(/Verbindung zu Alice Archiv/)).toBeVisible();
+    await capturePrMedia(page, "zuordnung-wechseln");
+    await page.getByRole("button", { name: "Zuordnung wechseln" }).click();
+    await expect.poll(async () => (await (await separate.request.get(profile)).json()).name).toBe("Alice Example");
+  } finally {
+    await separate.close();
   }
 });

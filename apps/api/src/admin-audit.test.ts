@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { OpenAPIHono } from "@hono/zod-openapi";
+import type { AccessDecision } from "@neoreport/shared/access";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
 import { auditEvent } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
-import { adminAuditRoutes, pruneAudit, writeAudit } from "./admin-audit";
+import { AccessGroups } from "./template-access";
+import { auditAccess, adminAuditRoutes, pruneAudit, writeAudit } from "./admin-audit";
 import type { AppEnv } from "./rbac";
 
 const databaseUrl = new URL(parseEnv(process.env).DATABASE_URL);
@@ -78,6 +80,7 @@ test("audit filters precede pagination and the total covers every matching event
         channel: "api",
         outcome: "succeeded",
         objectId: "older",
+        decision: null,
         createdAt: "2026-01-03T00:00:00.000Z",
       },
     ],
@@ -125,4 +128,29 @@ test("retention keeps entries indefinitely at zero and removes only expired entr
     total: 1,
     entries: [{ objectId: "retention-fixture-fresh" }],
   });
+});
+
+test("access decisions retain the effective rule, group sources and exact revision in UI search and export", async () => {
+  const groups = new AccessGroups();
+  const decision: AccessDecision = {
+    repository: "personal",
+    commit: "f".repeat(40),
+    action: "use",
+    folder: "contracts",
+    rule: "access.json",
+    reason: "granted",
+    sources: { hr: ["manual", "oidc"] },
+  };
+  groups.decisions.set("a", decision);
+  groups.decisions.set("b", { ...decision, sources: {}, reason: "no-grant" });
+  await auditAccess(database, groups, "test-user", "mcp");
+  const response = await app.request(auditPath + "?action=template.access&q=manual");
+  expect(await response.json()).toMatchObject({
+    total: 1,
+    entries: [{ actorId: "test-user", channel: "mcp", outcome: "succeeded", objectId: "personal/contracts", decision }],
+  });
+  const csv = await (await app.request(auditPath + ".csv?action=template.access")).text();
+  expect(csv).toContain("no-grant");
+  expect(csv).toContain(decision.commit);
+  expect(csv).toContain("access.json");
 });

@@ -1,16 +1,16 @@
+import { demoSource } from "./test-source";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { extractEnvelope } from "@neoreport/shared/envelope";
-import { parseEnv } from "@neoreport/shared/env";
 import { $ } from "bun";
 import {
   type TemplateRepo,
   loadTemplateRepo,
   render,
   scanTemplateRepo,
-  templateRepo,
+  templateRepos,
   validatePayload,
 } from "./templates";
 
@@ -25,7 +25,7 @@ function template(id: string) {
 
 beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), "neoreport-templates-"));
-  repo = await loadTemplateRepo(parseEnv({}), join(workDir, "repo"));
+  repo = await loadTemplateRepo(demoSource, join(workDir, "repo"));
 }, 60_000);
 
 afterAll(() => rm(workDir, { recursive: true, force: true }));
@@ -52,26 +52,28 @@ describe("template repository", () => {
     "rejects missing or invalid IDs in direct template folders: %j",
     async (schema) => {
       const dir = await mkdtemp(join(workDir, "invalid-id-"));
+      await $`git init --quiet ${dir}`;
       const path = join(dir, "templates/brief");
       await Bun.write(join(path, "main.typ"), "Brief");
       await Bun.write(join(path, "schema.json"), JSON.stringify(schema));
-      await expect(scanTemplateRepo(dir)).rejects.toThrow("Invalid or missing template ID");
+      await expect(scanTemplateRepo(dir, demoSource)).rejects.toThrow("Invalid or missing template ID");
     },
   );
 
   test("requires unique explicit IDs for nested templates", async () => {
     const dir = join(workDir, "invalid-catalog");
+    await $`git init --quiet ${dir}`;
     const first = join(dir, "templates/50/Erstes Schreiben");
     const second = join(dir, "templates/50/Zweites Schreiben");
     await Bun.write(join(first, "main.typ"), "Erstes Schreiben");
     await Bun.write(join(first, "schema.json"), "{}");
-    await expect(scanTemplateRepo(dir)).rejects.toThrow("Invalid or missing template ID");
+    await expect(scanTemplateRepo(dir, demoSource)).rejects.toThrow("Invalid or missing template ID");
 
     const schema = JSON.stringify({ "x-template-id": "schreiben" });
     await Bun.write(join(first, "schema.json"), schema);
     await Bun.write(join(second, "main.typ"), "Zweites Schreiben");
     await Bun.write(join(second, "schema.json"), schema);
-    await expect(scanTemplateRepo(dir)).rejects.toThrow("Duplicate template ID schreiben");
+    await expect(scanTemplateRepo(dir, demoSource)).rejects.toThrow("Duplicate template ID schreiben");
   });
 
   test("keeps referenced internal values out of the PDF envelope", async () => {
@@ -102,7 +104,12 @@ describe("template repository", () => {
         expect(await extractEnvelope(pdf)).toEqual({
           payload: embedded,
           schema,
-          manifest: { templateId: id, commitSha: repo.commitSha, typstVersion: repo.typstVersion },
+          manifest: {
+            templateRepoId: "demo",
+            templateId: id,
+            commitSha: repo.commitSha,
+            typstVersion: repo.typstVersion,
+          },
         });
       }),
     );
@@ -117,9 +124,9 @@ describe("template repository", () => {
   }, 120_000);
 
   test("a reload swaps in a fresh clone and keeps the previous one for running renders", async () => {
-    const reloaded = await loadTemplateRepo(parseEnv({}), join(workDir, "repo"));
+    const reloaded = await loadTemplateRepo(demoSource, join(workDir, "repo"));
 
-    expect(templateRepo()).toBe(reloaded);
+    expect(templateRepos.get(demoSource.id)).toBe(reloaded);
     expect(reloaded.dir).not.toBe(repo.dir);
     expect(await Bun.file(join(repo.dir, "templates/rechnung/main.typ")).exists()).toBe(true);
   }, 60_000);

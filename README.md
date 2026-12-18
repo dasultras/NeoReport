@@ -16,11 +16,15 @@ bun install
 bun run dev
 ```
 
-`bun run dev` startet PostgreSQL, Dev-OIDC und Paperless-ngx aus `compose.dev.yml`, danach API (`http://localhost:3000`) und Web-App (`http://localhost:5173`). Die Anmeldung per Single Sign-on meldet dich als **Alice** an. Die API-Doku liegt unter `/api/docs`.
+`bun run dev` starts PostgreSQL, Dev-OIDC and Paperless-ngx from `compose.dev.yml`, then the [API](http://localhost:3000/api/docs) and [web app](http://localhost:5173). Sign in with SSO as **Alice** to open the administration and try four templates.
 
-Mit `DMS_ADAPTER=paperless` legt NeoReport PDFs im lokalen Paperless-ngx (`http://localhost:8000`, Login `neoreport`/`neoreport`) ab und füllt Formulare per `/vorlagen/<id>?dmsObjectId=<Dokument-ID>` aus Paperless vor. Welche Felder übertragen werden, legt `x-dms-property` im `schema.json` der Vorlage fest; `.env.example` beschreibt die Variablen.
+The first start clones the public demo templates and creates two local Git repositories under `data/dev/`. Alice belongs to **Büro** manually and to **Personalabteilung** through the OIDC group `HR-DE`. The latter grants access to the sample **Arbeitsvertrag**. The demo uses a separate database named `neoreport_dev`. Restarting preserves changes to the repositories, roles and group memberships.
 
-Die API klont beim Start die Vorlagen aus `GIT_REPO_URL`, standardmäßig das Demo-Repo [NeoReport-Vorlagen](https://github.com/dasultras/NeoReport-Vorlagen). Für eigene Änderungen an Vorlagen zeigt `GIT_REPO_URL` auf einen lokalen Klon. Die API rendert nur committete Stände. Mit `GIT_WEBHOOK_SECRET` lädt ein Push-Webhook auf `/api/webhooks/git` die Vorlagen ohne Neustart nach.
+Setting `DATABASE_URL`, an OIDC provider setting or `TEMPLATE_REPOSITORIES` (even `[]`) skips the demo and uses the configured database. The production entry point never seeds demo data.
+
+Mit `DMS_ADAPTER=paperless` legt NeoReport PDFs im lokalen Paperless-ngx (`http://localhost:8000`, Login `neoreport`/`neoreport`) ab und füllt Formulare per `/vorlagen/<templateRepoId>/<templateId>?dmsObjectId=<Dokument-ID>` aus Paperless vor. Welche Felder übertragen werden, legt `x-dms-property` im `schema.json` der Vorlage fest; `.env.example` beschreibt die Variablen.
+
+Add HTTPS repositories in **Verwaltung → Vorlagen & Repositories** or provision them with `TEMPLATE_REPOSITORIES` in [the environment](.env.example). Provisioned IDs are read-only in the UI. The template picker stays empty until a local group has a matching `use` grant in Git. See [setup and access](docs/APP.md#vorlagenquellen).
 
 | Befehl             | Zweck                                                     |
 | ------------------ | --------------------------------------------------------- |
@@ -34,6 +38,8 @@ Die API klont beim Start die Vorlagen aus `GIT_REPO_URL`, standardmäßig das De
 ## Betrieb
 
 `compose.yml` startet das Image aus der GitHub Container Registry mit PostgreSQL. `bun run init-env` erzeugt die `.env` aus `.env.example`, setzt zufällige Secrets und fragt fehlende Werte ab.
+
+Set the public `BETTER_AUTH_URL` and your OIDC provider before starting the stack. Once the app is healthy, run `docker compose exec app bun run admin:setup`. Open the private link within five minutes, sign in through OIDC and confirm the account. For automated setup, set `OIDC_ISSUER` and `BOOTSTRAP_ADMIN_SUBJECT` instead. See [first administrator](docs/APP.md#erster-admin).
 
 ## Lizenz
 
