@@ -21,7 +21,15 @@ import {
   Pencil,
 } from "lucide-react";
 import { use, useEffect, useMemo, useRef, useState } from "react";
-import { fieldId, fieldPath, templates, transformErrors, validator, widgets } from "@/components/rjsf";
+import {
+  type ActiveField,
+  fieldId,
+  fieldPath,
+  templates,
+  transformErrors,
+  validator,
+  widgets,
+} from "@/components/rjsf";
 import { DvelopBanner } from "@/components/dvelop-banner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -93,19 +101,29 @@ function Preview({
   example: unknown;
   formData: FormData;
   invalid: boolean;
-  activeField: string | undefined;
+  activeField: ActiveField | undefined;
   onSelect: (path: string) => void;
   className?: string;
 }) {
   const [preview, setPreview] = useState<{ url: string; marks: PreviewMark[] }>();
   const url = preview?.url;
   const [failed, setFailed] = useState(false);
+  const lastFormData = useRef(formData);
+  const optionalField = activeField?.required ? undefined : activeField?.path;
 
   useEffect(() => {
     let current = true;
+    const delay = lastFormData.current === formData ? 0 : 150;
+    lastFormData.current = formData;
     const timer = setTimeout(async () => {
       try {
-        const payload = withRequiredExamples(schemaUtils, schemaUtils.getRootSchema(), formData, example);
+        const payload = withRequiredExamples(
+          schemaUtils,
+          schemaUtils.getRootSchema(),
+          formData,
+          example,
+          optionalField?.split("."),
+        );
         const svg = await renderPreview(templateRepoId, templateId, templatePath, payload);
         if (!current) return;
         let marks: PreviewMark[] = [];
@@ -120,12 +138,12 @@ function Preview({
         console.error(error);
         if (current) setFailed(true);
       }
-    }, 150);
+    }, delay);
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [templateRepoId, templateId, templatePath, schemaUtils, example, formData]);
+  }, [templateRepoId, templateId, templatePath, schemaUtils, example, formData, optionalField]);
 
   useEffect(() => () => (url ? URL.revokeObjectURL(url) : undefined), [url]);
 
@@ -161,8 +179,8 @@ function Preview({
                   type="button"
                   key={path + style.top + style.left}
                   title={label}
-                  aria-current={activeField === fieldId(path) || undefined}
-                  className="absolute cursor-pointer rounded-xs bg-primary/5 ring-1 ring-primary/25 hover:bg-primary/15 hover:ring-primary focus-visible:outline-2 focus-visible:outline-primary aria-current:bg-primary/20 aria-current:ring-primary"
+                  aria-current={activeField?.path === path || undefined}
+                  className="absolute cursor-pointer rounded-sm outline-offset-2 before:pointer-events-none before:absolute before:-inset-x-0.5 before:-inset-y-px before:rounded-[3px] before:bg-primary/5 before:ring-1 before:ring-primary/25 hover:before:bg-primary/15 hover:before:ring-primary focus-visible:outline-2 focus-visible:outline-primary aria-current:z-10 aria-current:before:-inset-x-1 aria-current:before:-inset-y-0.5 aria-current:before:bg-primary/20 aria-current:before:ring-2 aria-current:before:ring-primary"
                   style={style}
                   onClick={() => onSelect(path)}
                 >
@@ -236,7 +254,7 @@ function TemplateForm({
   const [revealAll, setRevealAll] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [storing, setStoring] = useState(false);
-  const [activeField, setActiveField] = useState<string>();
+  const [activeField, setActiveField] = useState<ActiveField>();
   const pendingFocus = useRef<string | undefined>(undefined);
   const stepList = useRef<HTMLOListElement>(null);
   // WHY: a retry under the same render id lets the DMS uniqueTag prevent a duplicate
@@ -678,7 +696,7 @@ function TemplateForm({
             uiSchema={uiSchema}
             formData={formData}
             experimental_defaultFormStateBehavior={defaultFormStateBehavior}
-            formContext={{ step: current.key }}
+            formContext={{ step: current.key, focus: setActiveField }}
             validator={validator}
             templates={templates}
             widgets={widgets}
@@ -689,7 +707,6 @@ function TemplateForm({
               setServerErrors([]);
               setFormData(event.formData ?? {});
             }}
-            onFocus={(id) => setActiveField(id)}
             onBlur={(id) => {
               if (!touched.has(id)) setTouched((previous) => new Set(previous).add(id));
             }}

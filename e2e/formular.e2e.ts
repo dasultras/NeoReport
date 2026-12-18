@@ -60,6 +60,13 @@ test("links the active invoice field to its position in the preview across steps
   const name = preview.getByRole("button", { name: "Firma oder Name bearbeiten" });
   await page.getByLabel("Firma oder Name").focus();
   await expect(name).toHaveAttribute("aria-current", "true", { timeout: 15_000 });
+  await page.keyboard.press("Tab");
+  const extra = preview.getByRole("button", { name: "Zusatz bearbeiten" });
+  await expect(extra).toHaveAttribute("aria-current", "true");
+  await expect(page.getByLabel("Zusatz")).toHaveValue("");
+  await page.getByLabel("Land", { exact: true }).click();
+  await expect(preview.getByRole("button", { name: "Land bearbeiten" })).toHaveAttribute("aria-current", "true");
+  await expect(extra).toHaveCount(0);
   await preview.getByRole("button", { name: "Rechnungsnummer bearbeiten" }).first().click();
   await expect(page.getByLabel("Rechnungsnummer")).toBeFocused();
   await name.click();

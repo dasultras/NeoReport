@@ -43,7 +43,8 @@ import { Textarea } from "@/components/ui/textarea";
 
 export const validator = customizeValidator();
 
-export type FormContext = { step: string };
+export type ActiveField = { path: string; required: boolean };
+export type FormContext = { step: string; focus: (field: ActiveField) => void };
 
 export function fieldPath(error: RJSFValidationError): string {
   return error.property?.replace(/^\./, "") ?? "";
@@ -152,6 +153,7 @@ function FieldTemplate({
   fieldPathId,
 }: FieldTemplateProps) {
   if (hidden) return <div className="hidden">{children}</div>;
+  const { focus } = registry.formContext as FormContext;
   const multiSelect = schema.type === "array" && registry.schemaUtils.isMultiSelect(schema);
   if (schema.type === "object" || (schema.type === "array" && !multiSelect)) return children;
 
@@ -170,7 +172,11 @@ function FieldTemplate({
   }
 
   return (
-    <Field data-invalid={invalid} className={cn("col-span-full", classNames)}>
+    <Field
+      data-invalid={invalid}
+      className={cn("col-span-full", classNames)}
+      onFocusCapture={() => focus({ path: fieldPathId.path.join("."), required: Boolean(required) })}
+    >
       {displayLabel ? (
         <FieldLabel htmlFor={id} className={cn(typeof fieldPathId.path.at(-1) === "number" && "sr-only")}>
           {text}

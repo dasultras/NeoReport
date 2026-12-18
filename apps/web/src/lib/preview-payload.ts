@@ -54,6 +54,7 @@ export function withRequiredExamples(
   schema: RJSFSchema,
   value: unknown,
   example: unknown,
+  focus: string[] = [],
 ): unknown {
   const node = schemaUtils.retrieveSchema(schema, value);
   if (node.type === "array") {
@@ -63,7 +64,13 @@ export function withRequiredExamples(
     if (!Array.isArray(items) || !isRecord(itemSchema)) return items;
     return items.map((item, index) => {
       const itemExample = examples[index] ?? examples[0];
-      return withRequiredExamples(schemaUtils, itemSchema, item ?? itemExample, itemExample);
+      return withRequiredExamples(
+        schemaUtils,
+        itemSchema,
+        item ?? itemExample,
+        itemExample,
+        focus[0] === String(index) ? focus.slice(1) : undefined,
+      );
     });
   }
   if (node.type !== "object" || (value !== undefined && !isRecord(value))) return value;
@@ -83,8 +90,21 @@ export function withRequiredExamples(
   for (;;) {
     fillRequired(active.required);
     for (const [key, property] of Object.entries(active.properties ?? {})) {
-      if (result[key] !== undefined && isRecord(property)) {
-        result[key] = withRequiredExamples(schemaUtils, property, result[key], examples[key]);
+      if (!isRecord(property)) continue;
+      const focused = focus[0] === key;
+      if (focused && focus.length === 1 && result[key] == null && property.type === "string") {
+        const sample = examples[key];
+        if (typeof sample === "string" && sample) result[key] = sample;
+        else if (!property.format && !property.enum) result[key] = `‹${property.title ?? key}›`;
+      }
+      if (result[key] !== undefined) {
+        result[key] = withRequiredExamples(
+          schemaUtils,
+          property,
+          result[key],
+          examples[key],
+          focused ? focus.slice(1) : undefined,
+        );
       }
     }
     const resolved = schemaUtils.retrieveSchema(schema, result);

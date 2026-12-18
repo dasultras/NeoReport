@@ -91,7 +91,7 @@ export function previewMarks(svg: string, payload: unknown, schemaUtils: SchemaU
         if (isRecord(child)) collect(item, child, path ? path + "." + key : key);
       }
     } else if (typeof value === "string" && value.trim()) {
-      const text = node.format === "date" ? value.split("-").toReversed().join(".") : value;
+      const text = node.format === "date" ? value.split("-").toReversed().join(".") : value.toLowerCase();
       values.set(text, values.has(text) ? null : { path, label: node.title ?? path });
     }
   }
@@ -102,7 +102,7 @@ export function previewMarks(svg: string, payload: unknown, schemaUtils: SchemaU
   if (!box?.width || !box.height) return [];
   const marks: PreviewMark[] = [];
   for (const run of doc.querySelectorAll<SVGForeignObjectElement>(".typst-text foreignObject")) {
-    const text = run.textContent ?? "";
+    const text = run.textContent?.toLowerCase() ?? "";
     const width = run.width.baseVal.value;
     const height = run.height.baseVal.value;
     if (!text || !width || !height) continue;
