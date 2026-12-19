@@ -264,6 +264,28 @@ test("shows loading and loader errors next to the administration navigation", as
 test.describe("mobile", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
+  test("selects an inherited folder and edits its local permissions on mobile", async ({ context, page }) => {
+    await signInAdmin(context);
+    await page.goto(adminBase + "/verwaltung/gruppen");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("Ordner wählen").tap();
+    await page.getByLabel("Pfad suchen").fill("Rechnung");
+    await button("demo/templates/rechnung").tap();
+    await expect(page.getByLabel("Pfad suchen")).toBeHidden();
+    await button("Hier anpassen").tap();
+    const edit = page.getByRole("checkbox", { name: "Bearbeiten für E2E" });
+    await edit.tap();
+    await expect(edit).not.toBeChecked();
+    await expect(page.getByText(/Entfällt · .*Wim Writer/)).toBeVisible();
+    expect(await page.locator("html").evaluate((root) => root.scrollWidth <= root.clientWidth)).toBe(true);
+    if (process.env.CAPTURE_PR_MEDIA === "1") {
+      await page.setViewportSize(
+        await page.evaluate(() => ({ width: innerWidth, height: document.documentElement.scrollHeight })),
+      );
+      await capturePrMedia(page, "freigaben-mobil");
+    }
+  });
+
   test("keeps the access administration usable on a touch viewport", async ({ context, page }) => {
     await openAccessAdmin(page, context);
     const copy = page.getByRole("button", { name: "MCP-Adresse kopieren" });
@@ -1122,33 +1144,92 @@ test("keeps provisioned sources locked while creating and editing another reposi
   expect(await catalog.json()).not.toContainEqual(expect.objectContaining({ templateRepoId: "personal-team" }));
 });
 
-test("shares one draft across the three access views and separates submission from publication", async ({
+test("previews changes across folders and preserves local rules when their source changes", async ({
   page,
   context,
 }) => {
   await signInAdmin(context);
   await page.goto(adminBase + "/verwaltung/gruppen");
   const button = (name: string) => page.getByRole("button", { name, exact: true });
-  await expect(page.getByLabel("Repository filtern")).toHaveValue("");
-  await page.getByLabel("Pfad suchen").fill("templates/rechnung");
-  await button("E2E für demo/templates/rechnung").click();
-  await page.getByRole("menuitemcheckbox", { name: "Veröffentlichen" }).click();
-  await page.keyboard.press("Escape");
-  await button("Gruppenmatrix").click();
-  await expect(
-    page.getByRole("checkbox", { name: "Veröffentlichen für demo/templates/rechnung", exact: true }),
-  ).toBeChecked();
-  await expect(page.getByLabel("Pfad suchen")).toHaveValue("templates/rechnung");
+  const use = page.getByRole("checkbox", { name: "Nutzen für E2E" });
+  await button("Unterordner von Demo").click();
+  await expect(button("demo/templates")).toBeHidden();
+  await button("Unterordner von Demo").click();
+  await button("demo/templates/rechnung").click();
   await expect(page.getByText("demo/templates/rechnung", { exact: true })).toBeVisible();
+  await button("Hier anpassen").click();
+  await button("Gruppe hinzufügen").click();
+  await page.getByLabel("Gruppen suchen").fill("OIDC");
+  await button("Alle OIDC-Mitglieder").click();
+  await page.getByRole("checkbox", { name: "Nutzen für Alle OIDC-Mitglieder" }).check();
+  await button("demo/templates").click();
+  await button("Hier anpassen").click();
+  await button("Niemanden freigeben").click();
+  await expect(use).not.toBeChecked();
+  await button("demo/templates/rechnung").click();
+  await expect(use).toBeChecked();
+  await page.getByLabel("Pfad suchen").fill("rechnung");
+  await button("Änderungen prüfen").click();
+  await expect(page.getByText("templates/access.json", { exact: true })).toBeVisible();
+  await expect(page.getByText("templates/rechnung/access.json", { exact: true })).toBeVisible();
+  await button("Zurück").click();
+  await button("Wieder erben").click();
+  await expect(use).toHaveCount(0);
+  await expect(button("Regel in templates öffnen")).toBeVisible();
+  await button("Entwurf verwerfen").click();
+  await expect(use).toBeChecked();
+  await expect(use).toBeDisabled();
+});
+
+test("overrides inherited permissions, restores the source and submits the draft for independent review", async ({
+  page,
+  context,
+}) => {
+  await signInAdmin(context);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto(adminBase + "/verwaltung/vorlagen");
+  const nav = page.getByRole("navigation", { name: "Verwaltung" });
+  const grants = nav.getByRole("button", { name: "Freigaben", exact: true });
+  await nav.getByRole("link", { name: "Berechtigungen" }).press("Enter");
+  await expect(grants).toBeFocused();
+  await expect(grants).toHaveAttribute("aria-pressed", "true");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect(page.getByLabel("Repository filtern")).toHaveValue("");
+  const publish = page.getByRole("checkbox", { name: "Veröffentlichen für E2E", exact: true });
+  await button("demo/templates/rechnung").click();
+  await expect(publish).toBeDisabled();
+  await expect(page.getByRole("checkbox", { name: "Nutzen für E2E" })).toBeChecked();
+  await capturePrMedia(page, "freigaben-geerbt");
+  await button("Regel in Demo öffnen").click();
+  await expect(publish).toBeEnabled();
+  await button("Zurück zu Rechnung").click();
+  await button("Hier anpassen").click();
+  await publish.check();
+  await expect(page.getByText(/Neu · .*Wim Writer/)).toBeVisible();
+  await button("Wieder erben").click();
+  await expect(publish).not.toBeChecked();
+  await expect(publish).toBeDisabled();
+  await expect(button("Änderungen prüfen")).toHaveCount(0);
+  await button("Hier anpassen").click();
+  await publish.check();
+  await page.getByLabel("Pfad suchen").fill("templates/rechnung");
+  const permissions = nav.getByText("Berechtigungen", { exact: true });
+  await permissions.press("Enter");
+  await expect(grants).toBeHidden();
+  await permissions.press("Enter");
+  await nav.getByRole("button", { name: "Gruppen", exact: true }).click();
+  await expect(button("Gruppe hinzufügen")).toBeVisible();
+  await grants.click();
+  await expect(publish).toBeChecked();
+  await expect(page.getByLabel("Pfad suchen")).toHaveValue("templates/rechnung");
   await page.getByLabel("Repository filtern").selectOption("demo");
-  await button("Details").click();
-  await expect(page.getByLabel("Repository filtern")).toHaveValue("demo");
-  await button("E2E").click();
-  await expect(page.getByText("Manuell", { exact: true }).first()).toBeVisible();
   await button("Alle anzeigen").click();
-  await button("Ordner").click();
-  await expect(page.getByText("templates/rechnung/access.json", { exact: true }).first()).toBeVisible();
-  await capturePrMedia(page, "berechtigungen");
+  await button("Mitglieder von E2E").click();
+  await expect(page.getByText(/Wim Writer · Manuell/)).toBeVisible();
+  await button("Mitglieder von E2E").click();
+  await capturePrMedia(page, "freigaben-entwurf");
+  await button("Änderungen prüfen").click();
+  await expect(page.getByText("templates/rechnung/access.json", { exact: true })).toBeVisible();
   await button("Zur Prüfung einreichen").click();
   await expect(page.getByText("Wartet auf eine zweite Person")).toBeVisible();
   await page.reload();
