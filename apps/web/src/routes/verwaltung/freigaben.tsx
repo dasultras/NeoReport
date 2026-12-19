@@ -44,6 +44,7 @@ import {
 
 const endpoint = api.api.v1.admin.access[":repository"];
 type Request = InferRequestType<typeof endpoint.$post>["json"];
+
 function countPeople(count: number) {
   return count + (count === 1 ? " Person" : " Personen");
 }
@@ -205,8 +206,17 @@ export function UsersView({
   );
 }
 
+function ruleType(row: Row) {
+  if (row.own) return "own";
+  return row.after.path ? "inherited" : "missing";
+}
+
+const ruleIcons = { own: Pencil, inherited: Link2, missing: Minus };
+const shortLabels = { use: labels.use, edit: "Bearb.", publish: "Veröff." };
+
 function FolderPermissions({
   row,
+  source,
   rows,
   directory,
   editable,
@@ -215,6 +225,7 @@ function FolderPermissions({
   back,
 }: {
   row: Row;
+  source?: Row;
   rows: Row[];
   directory: Directory;
   editable: boolean;
@@ -228,9 +239,8 @@ function FolderPermissions({
   const [expanded, setExpanded] = useState("");
   const [personQuery, setPersonQuery] = useState("");
   const [details, setDetails] = useState<Action[]>(["publish"]);
-  const source = rows.findLast((r) => r.own && row.ancestors.includes(r.key));
-  const inherited = !row.own && source;
-  const OriginIcon = row.own ? Pencil : inherited ? Link2 : Minus;
+  const kind = ruleType(row);
+  const OriginIcon = ruleIcons[kind];
   const { groups, users } = directory;
   const active = groups.filter(
     (g) =>
@@ -238,13 +248,17 @@ function FolderPermissions({
       (row.own && (groupActions(row.before.grants, g.key) || extras.includes(g.key))),
   );
   const available = groups.filter((g) => !active.includes(g));
+  const canAddGroup = row.own && editable && available.length > 0;
   const sessionGroups = active.filter((g) => g.dmsGroups && groupActions(row.after.grants, g.key)?.includes("use"));
   const people = accessPreview(row, directory);
-  const affected = people.filter(({ before, after }) => before.join() !== after.join()).length;
+  const affected = people.filter(({ before, after }) =>
+    actions.some((action) => before.includes(action) !== after.includes(action)),
+  ).length;
   const descendants = rows.filter(
     (r) => r.template && r !== row && r.repo === row.repo && r.after.path === rulePath(row.path),
   );
   const columns = "grid grid-cols-[minmax(0,1fr)_16%_20%_25%] items-center justify-items-center";
+
   function replaceRule(grants: Grants | null) {
     setExtras([]);
     setAdding(false);
@@ -267,7 +281,7 @@ function FolderPermissions({
             {row.title}
           </h2>
           {row.changed && <Badge variant="secondary">{row.repo.review ? "Zur Prüfung" : "Entwurf"}</Badge>}
-          {row.own && editable && available.length > 0 && (
+          {canAddGroup && (
             <Button
               className="ml-auto"
               size="sm"
@@ -290,9 +304,9 @@ function FolderPermissions({
             <OriginIcon className="mt-0.5 size-4 shrink-0" />
             <div>
               <h3 className="font-semibold">
-                {row.own ? (
-                  "Hier festgelegt"
-                ) : inherited ? (
+                {row.own && "Hier festgelegt"}
+                {kind === "missing" && "Keine Regel"}
+                {!row.own && source && (
                   <>
                     Geerbt von{" "}
                     <button
@@ -304,41 +318,30 @@ function FolderPermissions({
                       {source.title} <ArrowUpRight className="inline size-3.5" />
                     </button>
                   </>
-                ) : (
-                  "Keine Regel"
                 )}
               </h3>
               <p className="mt-1 text-xs text-muted-foreground">
-                {row.own
-                  ? source
-                    ? "Änderungen in „" + source.title + "“ werden hier nicht übernommen."
-                    : "Gilt für alle Unterordner ohne eigene Regel."
-                  : inherited
-                    ? "Änderungen dort gelten hier für alle Gruppen."
-                    : "Keine Gruppe hat Zugriff."}
+                {row.own && source && <>Änderungen in „{source.title}“ werden hier nicht übernommen.</>}
+                {row.own && !source && "Gilt für alle Unterordner ohne eigene Regel."}
+                {kind === "inherited" && "Änderungen dort gelten hier für alle Gruppen."}
+                {kind === "missing" && "Keine Gruppe hat Zugriff."}
               </p>
             </div>
           </div>
-          {editable &&
-            (row.own ? (
-              <Button variant="outline" size="sm" onClick={() => replaceRule(null)}>
-                {source ? (
-                  <>
-                    <Link2 />
-                    Wieder erben
-                  </>
-                ) : (
-                  "Regel entfernen"
-                )}
-              </Button>
-            ) : (
-              <Button size="sm" onClick={() => replaceRule(row.after.grants)}>
-                <Pencil />
-                {inherited ? "Hier anpassen" : "Regel erstellen"}
-              </Button>
-            ))}
+          {editable && row.own && (
+            <Button variant="outline" size="sm" onClick={() => replaceRule(null)}>
+              {source && <Link2 />}
+              {source ? "Wieder erben" : "Regel entfernen"}
+            </Button>
+          )}
+          {editable && !row.own && (
+            <Button size="sm" onClick={() => replaceRule(row.after.grants)}>
+              <Pencil />
+              {source ? "Hier anpassen" : "Regel erstellen"}
+            </Button>
+          )}
         </div>
-        {adding && row.own && editable && available.length > 0 && (
+        {adding && canAddGroup && (
           <div className="space-y-1">
             <Input
               type="search"
@@ -374,14 +377,14 @@ function FolderPermissions({
             <span className="justify-self-start">Gruppe</span>
             {actions.map((action) => (
               <span key={action}>
-                <span className="@min-[24rem]/editor:hidden">
-                  {action === "use" ? labels.use : action === "edit" ? "Bearb." : "Veröff."}
-                </span>
+                <span className="@min-[24rem]/editor:hidden">{shortLabels[action]}</span>
                 <span className="hidden @min-[24rem]/editor:inline">{labels[action]}</span>
               </span>
             ))}
           </div>
           {active.map((group) => {
+            const before = groupActions(row.before.grants, group.key) ?? [];
+            const after = groupActions(row.after.grants, group.key) ?? [];
             const members = users.filter((u) => membershipSources(group, u.id).length);
             const open = expanded === group.key;
             return (
@@ -410,8 +413,8 @@ function FolderPermissions({
                     <ChevronRight className={open ? "rotate-90" : ""} />
                   </Button>
                   {actions.map((action) => {
-                    const checked = !!groupActions(row.after.grants, group.key)?.includes(action);
-                    const changed = checked !== !!groupActions(row.before.grants, group.key)?.includes(action);
+                    const checked = after.includes(action);
+                    const changed = checked !== before.includes(action);
                     return (
                       <Checkbox
                         key={action}
@@ -589,11 +592,12 @@ export function AccessView({ directory }: { directory: Directory }) {
     if (!matches([row.repo.name, row.path, row.template?.title].join(" "), query)) return false;
     if (!filter) return true;
     if (filter === "changed") return row.changed;
-    return filter === (row.own ? "own" : row.after.path ? "inherited" : "missing");
+    return filter === ruleType(row);
   });
   const focused = visible.find((row) => row.key === focus) ?? visible[0];
+  const source = focused && rows.findLast((row) => row.own && focused.ancestors.includes(row.key));
   const parents = new Set(rows.map((r) => r.ancestors.at(-1)));
-  const searching = filter || query;
+  const searching = !!(filter || query);
 
   function change(row: Row, grants: Grants | null) {
     const next = new Map(drafts);
@@ -711,7 +715,7 @@ export function AccessView({ directory }: { directory: Directory }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          {(repoId || filter || query) && (
+          {(repoId || searching) && (
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               {visible.length} Treffer
               <Button
@@ -730,12 +734,11 @@ export function AccessView({ directory }: { directory: Directory }) {
           )}
           <div className="max-h-[55vh] space-y-0.5 overflow-auto p-0.5">
             {visible.map((row) => {
+              if (!searching && row.ancestors.some((key) => collapsed.includes(key))) return null;
               const branch = !searching && parents.has(row.key);
               const closed = collapsed.includes(row.key);
-              if (!searching && row.ancestors.some((key) => collapsed.includes(key))) return null;
-              const source =
-                focused && !focused.own && row.repo === focused.repo && rulePath(row.path) === focused.after.path;
-              const Icon = row.own ? Pencil : row.after.path ? Link2 : Minus;
+              const isSource = row === source && !focused?.own;
+              const Icon = ruleIcons[ruleType(row)];
               return (
                 <div
                   key={row.key}
@@ -760,7 +763,7 @@ export function AccessView({ directory }: { directory: Directory }) {
                       "h-9 min-w-0 flex-1 justify-start gap-1.5 px-2",
                       !branch && !searching && "ml-6 pointer-coarse:ml-11",
                     )}
-                    variant={row === focused ? "default" : source ? "secondary" : "ghost"}
+                    variant={row === focused ? "default" : isSource ? "secondary" : "ghost"}
                     aria-label={row.key}
                     aria-pressed={row === focused}
                     title={row.key}
@@ -777,7 +780,7 @@ export function AccessView({ directory }: { directory: Directory }) {
                           )}
                         />
                       )}
-                      {source && "Quelle"}
+                      {isSource && "Quelle"}
                       <Icon className="size-3.5" />
                     </span>
                   </Button>
@@ -806,6 +809,7 @@ export function AccessView({ directory }: { directory: Directory }) {
           <FolderPermissions
             key={focused.key}
             row={focused}
+            source={source}
             rows={rows}
             directory={directory}
             editable={!busy && !focused.repo.review && !projects.find((p) => p.repo === focused.repo)?.stale}
@@ -822,7 +826,8 @@ export function AccessView({ directory }: { directory: Directory }) {
         .map(({ repo, rows: all, changes, stale }) => {
           const review = repo.review;
           const effects = impact(all, directory);
-          const showReview = review || reviewing === repo.id;
+          const canSubmit = !stale && !review;
+          const showReview = !stale && (!!review || reviewing === repo.id);
           const affected = new Set(effects.map((e) => e.user.id)).size;
           const sessionChanges = groups.filter(
             (g) =>
@@ -841,45 +846,40 @@ export function AccessView({ directory }: { directory: Directory }) {
                   {changes.size === 1 ? "Änderung" : "Änderungen"}
                   {!stale && " · " + countPeople(affected) + " betroffen"}
                 </h2>
-                {stale ? (
-                  <p>Der Ausgangsstand hat sich geändert. Entwurf verwerfen und neu prüfen.</p>
-                ) : (
-                  showReview && (
-                    <div className="w-full space-y-3 border-t pt-3">
-                      {all
-                        .filter((r) => r.changed)
-                        .map((r) => (
-                          <div key={r.key}>
-                            <code className="wrap-anywhere">{rulePath(r.path)}</code>
-                            <p>
-                              {r.own ? "Eigene Regel" : r.after.path ? "Geerbt von " + r.after.path : "Keine Regel"}
-                            </p>
-                            {groups
-                              .filter(
-                                (g) => groupActions(r.before.grants, g.key) || groupActions(r.after.grants, g.key),
-                              )
-                              .map((g) => (
-                                <p key={g.id}>
-                                  {g.name} · {actionNames(groupActions(r.before.grants, g.key))} →{" "}
-                                  {actionNames(groupActions(r.after.grants, g.key))}
-                                </p>
-                              ))}
-                          </div>
-                        ))}
-                      {sessionChanges.map((g) => (
-                        <p key={g.id}>
-                          {g.name} · {dmsSource(g.dmsGroups!)} · Nutzung je Sitzung
-                        </p>
+                {stale && <p>Der Ausgangsstand hat sich geändert. Entwurf verwerfen und neu prüfen.</p>}
+                {showReview && (
+                  <div className="w-full space-y-3 border-t pt-3">
+                    {all
+                      .filter((r) => r.changed)
+                      .map((r) => (
+                        <div key={r.key}>
+                          <code className="wrap-anywhere">{rulePath(r.path)}</code>
+                          <p>{r.own ? "Eigene Regel" : r.after.path ? "Geerbt von " + r.after.path : "Keine Regel"}</p>
+                          {groups.map((g) => {
+                            const before = groupActions(r.before.grants, g.key);
+                            const after = groupActions(r.after.grants, g.key);
+                            if (!before && !after) return null;
+                            return (
+                              <p key={g.id}>
+                                {g.name} · {actionNames(before)} → {actionNames(after)}
+                              </p>
+                            );
+                          })}
+                        </div>
                       ))}
-                      {!effects.length && !sessionChanges.length && <p>Keine Änderung für aktuelle Mitglieder.</p>}
-                      {effects.map(({ row, user, added, lost }) => (
-                        <p key={row.key + "/" + user.id}>
-                          {row.template?.title} · {user.name} {added.length > 0 && " + " + actionNames(added)}{" "}
-                          {lost.length > 0 && " − " + actionNames(lost)}
-                        </p>
-                      ))}
-                    </div>
-                  )
+                    {sessionChanges.map((g) => (
+                      <p key={g.id}>
+                        {g.name} · {dmsSource(g.dmsGroups!)} · Nutzung je Sitzung
+                      </p>
+                    ))}
+                    {!effects.length && !sessionChanges.length && <p>Keine Änderung für aktuelle Mitglieder.</p>}
+                    {effects.map(({ row, user, added, lost }) => (
+                      <p key={row.key + "/" + user.id}>
+                        {row.template?.title} · {user.name} {added.length > 0 && " + " + actionNames(added)}{" "}
+                        {lost.length > 0 && " − " + actionNames(lost)}
+                      </p>
+                    ))}
+                  </div>
                 )}
                 {review && (
                   <p className="w-full">
@@ -889,7 +889,7 @@ export function AccessView({ directory }: { directory: Directory }) {
                   </p>
                 )}
                 <div className="flex flex-wrap gap-2">
-                  {!stale && !review && (
+                  {canSubmit && (
                     <Button
                       disabled={busy}
                       variant={showReview ? "outline" : "default"}
@@ -898,7 +898,7 @@ export function AccessView({ directory }: { directory: Directory }) {
                       {showReview ? "Zurück" : "Änderungen prüfen"}
                     </Button>
                   )}
-                  {!stale && !review && showReview && (
+                  {canSubmit && showReview && (
                     <Button
                       disabled={busy}
                       onClick={() =>

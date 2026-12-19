@@ -46,6 +46,7 @@ export function accessRows(repo: Repository, changes: Changes) {
   }
   return repo.folders.map((folder) => {
     const { path } = folder;
+    const parts = path ? path.split("/") : [];
     const before = resolveAccess(active, path);
     const after = resolveAccess(draft, path);
     const own = after.path === rulePath(path);
@@ -58,8 +59,8 @@ export function accessRows(repo: Repository, changes: Changes) {
       after,
       own,
       changed: changes.has(path),
-      title: folder.template?.title || path.split("/").at(-1) || repo.name,
-      ancestors: path ? path.split("/").map((_, i, parts) => repo.id + "/" + parts.slice(0, i).join("/")) : [],
+      title: folder.template?.title || parts.at(-1) || repo.name,
+      ancestors: parts.map((_, i) => repo.id + "/" + parts.slice(0, i).join("/")),
       key: repo.id + "/" + path,
     };
   });
@@ -84,15 +85,14 @@ export function userActions(grants: Grants, keys: string[]) {
 }
 
 function memberships({ groups, users }: Directory) {
-  return users.map((user) => ({
-    user,
-    groups: groups.filter((g) => membershipSources(g, user.id).length > 0),
-  }));
+  return users.map((user) => {
+    const joined = groups.filter((g) => membershipSources(g, user.id).length > 0);
+    return { user, groups: joined, keys: joined.map((g) => g.key) };
+  });
 }
 
 export function accessPreview(row: Row, directory: Directory) {
-  return memberships(directory).map(({ user, groups }) => {
-    const keys = groups.map((group) => group.key);
+  return memberships(directory).map(({ user, groups, keys }) => {
     const before = userActions(row.before.grants, keys);
     const after = userActions(row.after.grants, keys);
     const via: Partial<Record<Action, string[]>> = {};
@@ -104,7 +104,7 @@ export function accessPreview(row: Row, directory: Directory) {
 }
 
 export function impact(rows: Row[], directory: Directory) {
-  const people = memberships(directory).map(({ user, groups }) => ({ user, keys: groups.map((g) => g.key) }));
+  const people = memberships(directory);
   return rows.flatMap((row) => {
     if (!row.template || row.before.grants === row.after.grants) return [];
     return people.flatMap(({ user, keys }) => {
