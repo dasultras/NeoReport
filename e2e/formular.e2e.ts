@@ -103,6 +103,7 @@ test("keeps the PDF view while editing the ticket on page three", async ({ page 
   await expect(ticket).toHaveAttribute("aria-current", "true");
   await expect(ticket).toHaveCSS("opacity", "1");
   await expect(meetingPoint).toHaveCSS("opacity", "0");
+  await capturePrMedia(page, "vorschau-eintrittskarte");
   await highlights.press("Space");
   await expect(highlights).toBeChecked();
   await expect(meetingPoint).toHaveCSS("opacity", "1");
@@ -178,6 +179,7 @@ test("edits address lines as one block and follows the selected line in the prev
   await expect(address).toBeFocused();
   await expect(address).toHaveJSProperty("selectionStart", 12);
   await expect(marks.nth(1)).toHaveAttribute("aria-current", "true");
+  await capturePrMedia(page, "vorschau-anschrift");
   await address.press("Control+x");
   await expect(address).toHaveValue("Musterfirma\n20457 Hamburg");
   await address.press("Control+v");
