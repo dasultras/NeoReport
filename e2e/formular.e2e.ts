@@ -117,6 +117,26 @@ test("keeps the PDF view while editing the ticket on page three", async ({ page 
   await expect(preview.getByRole("treeitem", { name: "Eintrittskarte" })).toBeVisible();
 });
 
+test("remembers field highlighting across templates and reloads", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await page.getByRole("link", { name: /^Hafenführung/ }).click();
+  const settings = page.getByRole("button", { name: "Vorschau-Einstellungen" });
+  const highlights = page.getByRole("switch", { name: "Alle Felder markieren" });
+  await settings.click();
+  await expect(highlights).toBeChecked();
+  await highlights.click();
+
+  await page.goto("/vorlagen/demo/rechnung");
+  await settings.click();
+  await expect(highlights).not.toBeChecked();
+  await highlights.click();
+
+  await page.reload();
+  await settings.click();
+  await expect(highlights).toBeChecked();
+});
+
 for (const templateId of ["arbeitszeugnis", "brief", "rechnung"]) {
   test(`previews the empty ${templateId} form with example values`, async ({ page }) => {
     await page.goto("/");

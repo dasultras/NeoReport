@@ -24,6 +24,7 @@ const colors = {
 };
 
 const settingsLabel = "Vorschau-Einstellungen";
+const highlightKey = "neoreport-highlight-all-fields";
 const panelLayout = { side: "start", width: 236, present: { medium: "dock" } } as const;
 
 const config: ViewerConfig = {
@@ -103,9 +104,24 @@ export function Preview({
   const [viewer, setViewer] = useState<Viewer>();
   const [marks, setMarks] = useState<PreviewMark[]>();
   const [failed, setFailed] = useState(false);
-  const [showAll, setShowAll] = useState(true);
+  const [showAll, setShowAll] = useState(() => {
+    try {
+      return localStorage.getItem(highlightKey) !== "false";
+    } catch {
+      return true;
+    }
+  });
   const lastFormData = useRef(formData);
   const optionalField = activeField?.required ? undefined : activeField?.path;
+
+  function changeHighlights(checked: boolean) {
+    setShowAll(checked);
+    try {
+      localStorage.setItem(highlightKey, String(checked));
+    } catch {
+      // WHY: storage can be blocked; the choice then lasts for this preview
+    }
+  }
 
   useEffect(() => {
     if (!viewer) return;
@@ -240,7 +256,7 @@ export function Preview({
                       Alle Felder markieren
                       <Switch.Root
                         checked={showAll}
-                        onCheckedChange={setShowAll}
+                        onCheckedChange={changeHighlights}
                         className="flex h-5 w-9 shrink-0 items-center rounded-full bg-input p-0.5 outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring data-checked:bg-primary"
                       >
                         <Switch.Thumb className="size-4 rounded-full bg-primary-foreground motion-safe:transition-transform data-checked:translate-x-4" />
