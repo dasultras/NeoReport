@@ -1,22 +1,33 @@
 import { actions, rulePath, type Action, type Grants } from "@neoreport/shared/access";
 import { useRouter } from "@tanstack/react-router";
 import type { InferRequestType } from "hono/client";
-import { Folder, FolderRoot, Plus } from "lucide-react";
+import { cn } from "cn";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  Eye,
+  Folder,
+  FolderRoot,
+  Link2,
+  Minus,
+  Pencil,
+  Plus,
+  Undo2,
+} from "lucide-react";
 import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { toast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import {
+  accessPreview,
   accessRows,
   actionNames,
   groupActions,
@@ -33,7 +44,11 @@ import {
 
 const endpoint = api.api.v1.admin.access[":repository"];
 type Request = InferRequestType<typeof endpoint.$post>["json"];
-const views = ["Ordner", "Gruppenmatrix", "Details"] as const;
+
+function countPeople(count: number) {
+  return count + (count === 1 ? " Person" : " Personen");
+}
+
 function dmsSource(groups: "all" | string[]) {
   return groups === "all" ? "Alle angemeldeten d.velop-Benutzer" : "d.velop · " + groups.join(", ");
 }
@@ -191,19 +206,376 @@ export function UsersView({
   );
 }
 
+function ruleType(row: Row) {
+  if (row.own) return "own";
+  return row.after.path ? "inherited" : "missing";
+}
+
+const ruleIcons = { own: Pencil, inherited: Link2, missing: Minus };
+const shortLabels = { use: labels.use, edit: "Bearb.", publish: "Veröff." };
+
+function FolderPermissions({
+  row,
+  source,
+  rows,
+  directory,
+  editable,
+  change,
+  navigate,
+  back,
+}: {
+  row: Row;
+  source?: Row;
+  rows: Row[];
+  directory: Directory;
+  editable: boolean;
+  change: (grants: Grants | null) => void;
+  navigate: (target: Row, back?: Row) => void;
+  back?: Row;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [extras, setExtras] = useState<string[]>([]);
+  const [groupQuery, setGroupQuery] = useState("");
+  const [expanded, setExpanded] = useState("");
+  const [personQuery, setPersonQuery] = useState("");
+  const [details, setDetails] = useState<Action[]>(["publish"]);
+  const kind = ruleType(row);
+  const OriginIcon = ruleIcons[kind];
+  const { groups, users } = directory;
+  const active = groups.filter(
+    (g) =>
+      groupActions(row.after.grants, g.key) ||
+      (row.own && (groupActions(row.before.grants, g.key) || extras.includes(g.key))),
+  );
+  const available = groups.filter((g) => !active.includes(g));
+  const canAddGroup = row.own && editable && available.length > 0;
+  const sessionGroups = active.filter((g) => g.dmsGroups && groupActions(row.after.grants, g.key)?.includes("use"));
+  const people = accessPreview(row, directory);
+  const affected = people.filter(({ before, after }) =>
+    actions.some((action) => before.includes(action) !== after.includes(action)),
+  ).length;
+  const descendants = rows.filter(
+    (r) => r.template && r !== row && r.repo === row.repo && r.after.path === rulePath(row.path),
+  );
+  const columns = "grid grid-cols-[minmax(0,1fr)_16%_20%_25%] items-center justify-items-center";
+
+  function replaceRule(grants: Grants | null) {
+    setExtras([]);
+    setAdding(false);
+    setExpanded("");
+    change(grants);
+  }
+
+  return (
+    <div className="grid min-w-0 content-start @min-[58rem]:grid-cols-[minmax(0,1fr)_16rem] @min-[58rem]:content-stretch">
+      <section className="@container/editor min-w-0 space-y-4 p-4">
+        {back && (
+          <Button variant="ghost" size="sm" className="max-w-full" onClick={() => navigate(back)}>
+            <ArrowLeft />
+            <span className="truncate">Zurück zu {back.title}</span>
+          </Button>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="flex min-w-0 items-center gap-2 text-lg font-semibold wrap-anywhere">
+            <Folder className="size-5 shrink-0" />
+            {row.title}
+          </h2>
+          {row.changed && <Badge variant="secondary">{row.repo.review ? "Zur Prüfung" : "Entwurf"}</Badge>}
+          {canAddGroup && (
+            <Button
+              className="ml-auto"
+              size="sm"
+              variant="outline"
+              aria-label="Gruppe hinzufügen"
+              aria-expanded={adding}
+              onClick={() => {
+                setAdding(!adding);
+                setGroupQuery("");
+              }}
+            >
+              <Plus />
+              Gruppe
+            </Button>
+          )}
+        </div>
+        <p className="-mt-3 text-xs wrap-anywhere text-muted-foreground">{row.key}</p>
+        <div className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/60 p-3">
+          <div className="flex min-w-44 flex-1 items-start gap-2 wrap-anywhere">
+            <OriginIcon className="mt-0.5 size-4 shrink-0" />
+            <div>
+              <h3 className="font-semibold">
+                {row.own && "Hier festgelegt"}
+                {kind === "missing" && "Keine Regel"}
+                {!row.own && source && (
+                  <>
+                    Geerbt von{" "}
+                    <button
+                      className="cursor-pointer rounded underline underline-offset-4 focus-visible:outline-ring"
+                      aria-label={"Regel in " + source.title + " öffnen"}
+                      title={source.key}
+                      onClick={() => navigate(source, row)}
+                    >
+                      {source.title} <ArrowUpRight className="inline size-3.5" />
+                    </button>
+                  </>
+                )}
+              </h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {row.own && source && <>Änderungen in „{source.title}“ werden hier nicht übernommen.</>}
+                {row.own && !source && "Gilt für alle Unterordner ohne eigene Regel."}
+                {kind === "inherited" && "Änderungen dort gelten hier für alle Gruppen."}
+                {kind === "missing" && "Keine Gruppe hat Zugriff."}
+              </p>
+            </div>
+          </div>
+          {editable && row.own && (
+            <Button variant="outline" size="sm" onClick={() => replaceRule(null)}>
+              {source && <Link2 />}
+              {source ? "Wieder erben" : "Regel entfernen"}
+            </Button>
+          )}
+          {editable && !row.own && (
+            <Button size="sm" onClick={() => replaceRule(row.after.grants)}>
+              <Pencil />
+              {source ? "Hier anpassen" : "Regel erstellen"}
+            </Button>
+          )}
+        </div>
+        {adding && canAddGroup && (
+          <div className="space-y-1">
+            <Input
+              type="search"
+              autoFocus
+              aria-label="Gruppen suchen"
+              placeholder="Gruppen suchen"
+              value={groupQuery}
+              onChange={(e) => setGroupQuery(e.target.value)}
+            />
+            <div className="max-h-44 overflow-y-auto">
+              {available
+                .filter((g) => matches(g.name + " " + g.key, groupQuery))
+                .map((g) => (
+                  <Button
+                    className="w-full justify-start"
+                    key={g.id}
+                    variant="ghost"
+                    onClick={() => {
+                      setExtras([...extras, g.key]);
+                      setAdding(false);
+                    }}
+                  >
+                    <Plus />
+                    <span className="truncate">{g.name}</span>
+                  </Button>
+                ))}
+              <p className="hidden py-2 text-muted-foreground only:block">Keine Treffer</p>
+            </div>
+          </div>
+        )}
+        <div className="divide-y">
+          <div className={columns + " pb-2 text-xs font-medium text-muted-foreground"}>
+            <span className="justify-self-start">Gruppe</span>
+            {actions.map((action) => (
+              <span key={action}>
+                <span className="@min-[24rem]/editor:hidden">{shortLabels[action]}</span>
+                <span className="hidden @min-[24rem]/editor:inline">{labels[action]}</span>
+              </span>
+            ))}
+          </div>
+          {active.map((group) => {
+            const before = groupActions(row.before.grants, group.key) ?? [];
+            const after = groupActions(row.after.grants, group.key) ?? [];
+            const members = users.filter((u) => membershipSources(group, u.id).length);
+            const open = expanded === group.key;
+            return (
+              <div key={group.id}>
+                <div className={columns + " py-2"}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-auto w-full justify-start gap-2 px-0 py-1 text-left"
+                    aria-label={"Mitglieder von " + group.name}
+                    aria-expanded={open}
+                    onClick={() => {
+                      setExpanded(open ? "" : group.key);
+                      setPersonQuery("");
+                    }}
+                  >
+                    <span className="hidden size-7 shrink-0 place-items-center rounded-full bg-muted font-semibold @min-[24rem]/editor:grid">
+                      {group.name[0]}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate">{group.name}</span>
+                      <span className="block text-xs font-normal text-muted-foreground">
+                        {members.length} {members.length === 1 ? "Mitglied" : "Mitglieder"}
+                      </span>
+                    </span>
+                    <ChevronRight className={open ? "rotate-90" : ""} />
+                  </Button>
+                  {actions.map((action) => {
+                    const checked = after.includes(action);
+                    const changed = checked !== before.includes(action);
+                    return (
+                      <Checkbox
+                        key={action}
+                        aria-label={labels[action] + " für " + group.name}
+                        className={cn(
+                          "size-5 pointer-coarse:after:-inset-y-3",
+                          !row.own &&
+                            "disabled:opacity-100 data-checked:border-muted-foreground data-checked:bg-muted-foreground data-checked:text-background dark:data-checked:bg-muted-foreground",
+                          changed && "ring-2 ring-primary/40 ring-offset-2 ring-offset-card",
+                        )}
+                        disabled={!row.own || !editable}
+                        checked={checked}
+                        onCheckedChange={(allow) => {
+                          if (!extras.includes(group.key)) setExtras([...extras, group.key]);
+                          setDetails([action]);
+                          change(setGrant(row.after.grants, group.key, action, allow));
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+                {open && (
+                  <div className="max-h-64 space-y-2 overflow-auto rounded-lg bg-muted/50 p-3 text-xs wrap-anywhere">
+                    {group.dmsGroups && <p>{dmsSource(group.dmsGroups)} · nur Nutzen mit aktiver Sitzung</p>}
+                    {members.length > 0 && (
+                      <Input
+                        type="search"
+                        placeholder="Mitglieder suchen"
+                        aria-label="Mitglieder suchen"
+                        value={personQuery}
+                        onChange={(e) => setPersonQuery(e.target.value)}
+                      />
+                    )}
+                    {members
+                      .filter((u) => matches(u.name + " " + u.email, personQuery))
+                      .map((u) => (
+                        <details key={u.id}>
+                          <summary className="cursor-pointer">
+                            {u.name} · {membershipSources(group, u.id).join(", ")}
+                          </summary>
+                          <h4 className="mt-2 font-semibold">Aktive Vorlagenrechte</h4>
+                          <PersonRights directory={directory} id={u.id} rows={rows} />
+                        </details>
+                      ))}
+                    {!members.length && <p>Keine Mitglieder</p>}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {!active.length && row.after.path && <p className="py-3 text-muted-foreground">Keine Gruppe hat Zugriff.</p>}
+        </div>
+        {editable && (
+          <div className="flex flex-wrap gap-1">
+            {row.own && Object.keys(row.after.grants).length > 0 && (
+              <Button variant="ghost" size="sm" onClick={() => replaceRule({})}>
+                Niemanden freigeben
+              </Button>
+            )}
+            {row.changed && row.original && (
+              <Button variant="ghost" size="sm" onClick={() => replaceRule(row.original)}>
+                <Undo2 />
+                Änderung hier verwerfen
+              </Button>
+            )}
+          </div>
+        )}
+      </section>
+      <section className="min-w-0 space-y-3 border-t p-4 wrap-anywhere @min-[58rem]:border-t-0 @min-[58rem]:border-l">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <h3 className="flex items-center gap-2 font-semibold">
+            <Eye className="size-4" />
+            Zugriff im Überblick
+          </h3>
+          <span className="text-xs text-muted-foreground" aria-live="polite">
+            {affected
+              ? countPeople(affected) + " betroffen"
+              : countPeople(people.filter((p) => p.after.length).length) + " mit Zugriff"}
+          </span>
+        </div>
+        {row.changed && row.own && !row.original && row.after.grants === source?.after.grants && (
+          <p className="text-xs text-muted-foreground">Die eigene Regel übernimmt zunächst alle bisherigen Rechte.</p>
+        )}
+        {descendants.length > 0 && (
+          <p className="text-xs text-muted-foreground">
+            Diese Regel gilt auch für {descendants.map((r) => r.title).join(", ")}.
+          </p>
+        )}
+        <div className="divide-y border-t">
+          {actions.map((action) => {
+            const before = people.filter((p) => p.before.includes(action));
+            const after = people.filter((p) => p.after.includes(action));
+            const added = after.filter((p) => !p.before.includes(action));
+            const lost = before.filter((p) => !p.after.includes(action));
+            const open = details.includes(action);
+            return (
+              <div key={action}>
+                <Button
+                  className="h-10 w-full justify-start px-0 text-[0.8rem]"
+                  variant="ghost"
+                  aria-expanded={open}
+                  onClick={() => setDetails(open ? details.filter((a) => a !== action) : [...details, action])}
+                >
+                  <ChevronRight className={open ? "rotate-90" : ""} />
+                  {labels[action]}
+                  <span className="ml-auto flex items-center gap-1 tabular-nums">
+                    {(added.length > 0 || lost.length > 0) && (
+                      <>
+                        <span className="text-muted-foreground">{before.length}</span>
+                        <ArrowRight />
+                      </>
+                    )}
+                    <strong>{after.length}</strong>
+                  </span>
+                </Button>
+                {open && (
+                  <div className="max-h-56 space-y-1 overflow-auto pb-3 pl-5 text-xs text-muted-foreground">
+                    {added.length > 0 && (
+                      <p className="text-success">Neu · {added.map((p) => p.user.name).join(", ")}</p>
+                    )}
+                    {lost.length > 0 && (
+                      <p className="text-destructive">Entfällt · {lost.map((p) => p.user.name).join(", ")}</p>
+                    )}
+                    {after
+                      .filter((p) => p.before.includes(action))
+                      .map((p) => (
+                        <p key={p.user.id}>
+                          <strong className="text-foreground">{p.user.name}</strong> über {p.via[action]?.join(" und ")}
+                        </p>
+                      ))}
+                    {!after.length && !lost.length && !(action === "use" && sessionGroups.length) && (
+                      <p>Niemand hat dieses Recht.</p>
+                    )}
+                    {action === "use" &&
+                      sessionGroups.map((g) => (
+                        <p key={g.id}>
+                          {g.name} · {dmsSource(g.dmsGroups!)} · zusätzlich je Sitzung
+                        </p>
+                      ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export function AccessView({ directory }: { directory: Directory }) {
   const { repositories, groups, users } = directory;
   const router = useRouter();
-  const [view, setView] = useState<(typeof views)[number]>("Ordner");
   const [repoId, setRepoId] = useState("");
   const [filter, setFilter] = useState("");
   const [query, setQuery] = useState("");
-  const [matrix, setMatrix] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
   const [focus, setFocus] = useState("");
-  const [groupKey, setGroupKey] = useState("");
-  const [groupQuery, setGroupQuery] = useState("");
-  const [personQuery, setPersonQuery] = useState("");
+  const [returnKey, setReturnKey] = useState("");
+  const [treeOpen, setTreeOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const [reviewing, setReviewing] = useState("");
   const [busy, setBusy] = useState(false);
   const [drafts, setDrafts] = useState(new Map<string, { base: string; changes: Changes }>());
   const projects = repositories.map((repo) => {
@@ -220,34 +592,29 @@ export function AccessView({ directory }: { directory: Directory }) {
     if (!matches([row.repo.name, row.path, row.template?.title].join(" "), query)) return false;
     if (!filter) return true;
     if (filter === "changed") return row.changed;
-    return filter === (row.own ? "own" : row.after.path ? "inherited" : "missing");
+    return filter === ruleType(row);
   });
   const focused = visible.find((row) => row.key === focus) ?? visible[0];
-  const group = groups.find((g) => g.key === groupKey);
-  const matrixGroup = matrix || groups[0]?.key;
-  const batch = visible.filter((row) => selected.includes(row.key) && !row.repo.review);
-  const editable = (row: Row) =>
-    !busy && !row.repo.review && (!drafts.has(row.repo.id) || drafts.get(row.repo.id)?.base === row.repo.commitSha);
+  const source = focused && rows.findLast((row) => row.own && focused.ancestors.includes(row.key));
+  const parents = new Set(rows.map((r) => r.ancestors.at(-1)));
+  const searching = !!(filter || query);
 
-  function change(targets: Row[], value: (row: Row) => Grants | null) {
+  function change(row: Row, grants: Grants | null) {
     const next = new Map(drafts);
-    for (const row of targets) {
-      if (!editable(row)) continue;
-      const changes = new Map(next.get(row.repo.id)?.changes);
-      const grants = value(row);
-      if (JSON.stringify(grants) === JSON.stringify(row.original)) changes.delete(row.path);
-      else changes.set(row.path, grants);
-      if (changes.size) next.set(row.repo.id, { base: row.repo.commitSha, changes });
-      else next.delete(row.repo.id);
-    }
+    const changes = new Map(next.get(row.repo.id)?.changes);
+    if (JSON.stringify(grants) === JSON.stringify(row.original)) changes.delete(row.path);
+    else changes.set(row.path, grants);
+    if (changes.size) next.set(row.repo.id, { base: row.repo.commitSha, changes });
+    else next.delete(row.repo.id);
     setDrafts(next);
-  }
-  function toggle(targets: Row[], key: string, action: Action, allow: boolean) {
-    change(targets, (row) => setGrant(row.after.grants, key, action, allow));
+    setFocus(row.key);
+    setFilter("");
+    setReviewing("");
   }
   function reset(id: string) {
     const next = new Map(drafts);
     next.delete(id);
+    setReviewing("");
     setDrafts(next);
   }
   async function send(repository: string, json: Request) {
@@ -266,7 +633,6 @@ export function AccessView({ directory }: { directory: Directory }) {
         });
       } else {
         reset(repository);
-        setSelected([]);
         if (response.status === 202) toast.add(syncPending);
         else
           toast.add({
@@ -286,345 +652,183 @@ export function AccessView({ directory }: { directory: Directory }) {
       setBusy(false);
     }
   }
-  function choose(row: Row, key = "") {
-    setView("Details");
-    setFocus(row.key);
-    setGroupKey(key);
-    setGroupQuery("");
-    setPersonQuery("");
+  function navigate(target: Row, back?: Row) {
+    setFocus(target.key);
+    setReturnKey(back?.key ?? "");
+    setTreeOpen(false);
+    setCollapsed(collapsed.filter((key) => !target.ancestors.includes(key)));
+    if (!visible.includes(target)) {
+      setQuery("");
+      setFilter("");
+    }
   }
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap gap-2">
-        <NativeSelect
-          aria-label="Repository filtern"
-          value={repoId}
-          onChange={(e) => {
-            setRepoId(e.target.value);
-            setSelected([]);
-          }}
+    <div className="@container flex flex-col gap-4">
+      <Card className="grid gap-0 py-0 @min-[40rem]:grid-cols-[14rem_minmax(0,1fr)]">
+        <Button
+          className="m-3 mb-0 justify-between @min-[40rem]:hidden"
+          variant="outline"
+          aria-expanded={treeOpen}
+          onClick={() => setTreeOpen(!treeOpen)}
         >
-          <option value="">Alle Repositories</option>
-          {repositories.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name} · {r.id}
-            </option>
-          ))}
-        </NativeSelect>
-        <NativeSelect
-          aria-label="Regel filtern"
-          value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value);
-            setSelected([]);
-          }}
+          <Folder />
+          Ordner wählen
+          <ChevronDown />
+        </Button>
+        <aside
+          className={cn(
+            "min-w-0 flex-col gap-2 border-b p-3 @min-[40rem]:flex @min-[40rem]:border-r @min-[40rem]:border-b-0",
+            treeOpen ? "flex" : "hidden",
+          )}
         >
-          <option value="">Alle Regeln</option>
-          <option value="own">Eigene</option>
-          <option value="inherited">Geerbte</option>
-          <option value="missing">Ohne Freigabe</option>
-          <option value="changed">Geändert</option>
-        </NativeSelect>
-        <Input
-          type="search"
-          className="min-w-36 flex-1"
-          aria-label="Pfad suchen"
-          placeholder="Pfad oder Vorlage suchen"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setSelected([]);
-          }}
-        />
-        {(repoId || filter || query) && (
-          <div className="flex items-center gap-2 text-sm">
-            {visible.length} Treffer
-            <Button
-              variant="outline"
-              onClick={() => {
-                setRepoId("");
-                setQuery("");
-                setFilter("");
-                setSelected([]);
-              }}
+          {repositories.length > 0 && (
+            <NativeSelect
+              className="w-full"
+              aria-label="Repository filtern"
+              value={repoId}
+              onChange={(e) => setRepoId(e.target.value)}
             >
-              Alle anzeigen
-            </Button>
-          </div>
-        )}
-      </div>
-      <Card>
-        <CardContent className="space-y-4">
-          <div className="flex flex-wrap items-center gap-1">
-            {views.map((item) => (
+              <option value="">Alle Repositories</option>
+              {repositories.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name} · {r.id}
+                </option>
+              ))}
+            </NativeSelect>
+          )}
+          <NativeSelect
+            className="w-full"
+            aria-label="Regel filtern"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            <option value="">Alle Regeln</option>
+            <option value="own">Eigene</option>
+            <option value="inherited">Geerbte</option>
+            <option value="missing">Ohne Freigabe</option>
+            <option value="changed">Geändert</option>
+          </NativeSelect>
+          <Input
+            type="search"
+            aria-label="Pfad suchen"
+            placeholder="Ordner suchen"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {(repoId || searching) && (
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              {visible.length} Treffer
               <Button
-                key={item}
-                variant={view === item ? "default" : "ghost"}
-                aria-pressed={view === item}
-                onClick={() => setView(item)}
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setRepoId("");
+                  setQuery("");
+                  setFilter("");
+                  setCollapsed([]);
+                }}
               >
-                {item}
+                Alle anzeigen
               </Button>
-            ))}
-            {view === "Gruppenmatrix" && (
-              <NativeSelect
-                className="ml-auto"
-                aria-label="Gruppe auswählen"
-                value={matrixGroup ?? ""}
-                onChange={(e) => setMatrix(e.target.value)}
-              >
-                {groups.map((g) => (
-                  <option key={g.id} value={g.key}>
-                    {g.name}
-                  </option>
-                ))}
-              </NativeSelect>
+            </div>
+          )}
+          <div className="max-h-[55vh] space-y-0.5 overflow-auto p-0.5">
+            {visible.map((row) => {
+              if (!searching && row.ancestors.some((key) => collapsed.includes(key))) return null;
+              const branch = !searching && parents.has(row.key);
+              const closed = collapsed.includes(row.key);
+              const isSource = row === source && !focused?.own;
+              const Icon = ruleIcons[ruleType(row)];
+              return (
+                <div
+                  key={row.key}
+                  className="flex items-center"
+                  style={{ paddingLeft: searching ? 0 : Math.min(row.ancestors.length, 4) * 10 }}
+                >
+                  {branch && (
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={"Unterordner von " + row.title}
+                      aria-expanded={!closed}
+                      onClick={() =>
+                        setCollapsed(closed ? collapsed.filter((k) => k !== row.key) : [...collapsed, row.key])
+                      }
+                    >
+                      <ChevronRight className={closed ? "" : "rotate-90"} />
+                    </Button>
+                  )}
+                  <Button
+                    className={cn(
+                      "h-9 min-w-0 flex-1 justify-start gap-1.5 px-2",
+                      !branch && !searching && "ml-6 pointer-coarse:ml-11",
+                    )}
+                    variant={row === focused ? "default" : isSource ? "secondary" : "ghost"}
+                    aria-label={row.key}
+                    aria-pressed={row === focused}
+                    title={row.key}
+                    onClick={() => navigate(row)}
+                  >
+                    {!row.path && <FolderRoot />}
+                    <span className="truncate">{row.title}</span>
+                    <span className="ml-auto flex items-center gap-1 text-xs">
+                      {row.changed && (
+                        <span
+                          className={cn(
+                            "size-1.5 rounded-full",
+                            row === focused ? "bg-primary-foreground" : "bg-primary",
+                          )}
+                        />
+                      )}
+                      {isSource && "Quelle"}
+                      <Icon className="size-3.5" />
+                    </span>
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1">
+              <Link2 className="size-3.5" />
+              Geerbt
+            </span>
+            <span className="flex items-center gap-1">
+              <Pencil className="size-3.5" />
+              Eigene Regel
+            </span>
+            {rows.some((r) => r.changed) && (
+              <span className="flex items-center gap-1">
+                <span className="size-1.5 rounded-full bg-primary" />
+                Entwurf
+              </span>
             )}
           </div>
-          {view === "Gruppenmatrix" && matrixGroup && batch.length > 0 && (
-            <div className="flex flex-wrap items-center gap-5 rounded-lg bg-muted p-3 text-sm">
-              {batch.length} ausgewählt
-              {actions.map((action) => {
-                const count = batch.filter((r) => groupActions(r.after.grants, matrixGroup)?.includes(action)).length;
-                return (
-                  <label key={action} className="flex items-center gap-2">
-                    <Checkbox
-                      disabled={busy}
-                      checked={count === batch.length}
-                      indeterminate={count > 0 && count < batch.length}
-                      onCheckedChange={(allow) => toggle(batch, matrixGroup, action, allow)}
-                    />
-                    {labels[action]}
-                  </label>
-                );
-              })}
-              <Button size="sm" variant="outline" onClick={() => change(batch, () => null)}>
-                Vererben
-              </Button>
-            </div>
-          )}
-          {!visible.length ? (
-            <p className="text-sm text-muted-foreground">Keine passenden Ordner</p>
-          ) : (
-            <div className={view === "Details" ? "grid gap-4 lg:grid-cols-3" : ""}>
-              <div className="min-w-0 overflow-auto">
-                <div className={view === "Gruppenmatrix" ? "min-w-[36rem]" : ""}>
-                  {view === "Gruppenmatrix" && (
-                    <div className="grid grid-cols-[1fr_5rem_6rem_8rem] text-center text-xs font-semibold">
-                      <span className="text-left">Ordner</span>
-                      {actions.map((a) => (
-                        <span key={a}>{labels[a]}</span>
-                      ))}
-                    </div>
-                  )}
-                  {visible.map((row) => {
-                    const name = row.path ? row.key : row.repo.id;
-                    const assigned = groups.filter((g) => groupActions(row.after.grants, g.key));
-                    const inherited = !row.own && row.after.path !== null;
-                    return (
-                      <div
-                        key={row.key}
-                        className={
-                          "flex min-h-12 flex-wrap items-center gap-y-1 border-b py-1 text-sm last:border-0 " +
-                          (view === "Details" && focused === row ? "bg-muted" : "")
-                        }
-                      >
-                        {view === "Gruppenmatrix" && (
-                          <Checkbox
-                            className="mx-2"
-                            aria-label={name + " auswählen"}
-                            disabled={!editable(row)}
-                            checked={selected.includes(row.key)}
-                            onCheckedChange={(on) =>
-                              setSelected(on ? [...selected, row.key] : selected.filter((key) => key !== row.key))
-                            }
-                          />
-                        )}
-                        <button
-                          type="button"
-                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md p-1 text-left hover:bg-muted"
-                          title={row.key}
-                          style={{ paddingLeft: row.path ? Math.min(row.path.split("/").length, 5) * 14 : 4 }}
-                          onClick={() => choose(row)}
-                        >
-                          {row.path ? (
-                            <Folder className="size-4 shrink-0" />
-                          ) : (
-                            <FolderRoot className="size-4 shrink-0" />
-                          )}
-                          <span className="min-w-0 truncate">
-                            <span className="font-semibold">
-                              {!row.path ? row.repo.name + " · " + row.repo.id : query || filter ? name : row.title}
-                            </span>
-                            <span className="block truncate text-xs text-muted-foreground">
-                              {row.changed ? "Geändert · " : ""}
-                              {row.own ? "Eigene Regel" : row.after.path ? "Von " + row.after.path : "Ohne Freigabe"}
-                            </span>
-                          </span>
-                        </button>
-                        {view === "Ordner" && (
-                          <div className="flex w-full flex-wrap items-center gap-1 sm:w-3/5">
-                            {assigned.slice(0, 3).map((g) => (
-                              <DropdownMenu key={g.id}>
-                                <DropdownMenuTrigger
-                                  disabled={!editable(row)}
-                                  aria-label={g.name + " für " + name}
-                                  className={
-                                    "cursor-pointer rounded-md px-2 py-1 text-left hover:bg-secondary " +
-                                    (inherited ? "text-muted-foreground" : "bg-muted")
-                                  }
-                                >
-                                  {g.name}
-                                  <span className="block text-xs">
-                                    {actionNames(groupActions(row.after.grants, g.key))}
-                                  </span>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent>
-                                  {actions.map((a) => (
-                                    <DropdownMenuCheckboxItem
-                                      key={a}
-                                      closeOnClick={false}
-                                      checked={groupActions(row.after.grants, g.key)?.includes(a)}
-                                      onCheckedChange={(allow) => toggle([row], g.key, a, allow)}
-                                    >
-                                      {labels[a]}
-                                    </DropdownMenuCheckboxItem>
-                                  ))}
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            ))}
-                            {assigned.length > 3 && (
-                              <Button variant="ghost" onClick={() => choose(row)}>
-                                +{assigned.length - 3} weitere
-                              </Button>
-                            )}
-                            {!assigned.length && <span className="text-muted-foreground">Kein Zugriff</span>}
-                            <Button
-                              aria-label={"Gruppen für " + name}
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => choose(row)}
-                            >
-                              <Plus />
-                            </Button>
-                            {row.own && (
-                              <Button
-                                disabled={!editable(row)}
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => change([row], () => null)}
-                              >
-                                Vererben
-                              </Button>
-                            )}
-                          </div>
-                        )}
-                        {view === "Gruppenmatrix" && matrixGroup && (
-                          <div className="grid grid-cols-[5rem_6rem_8rem] justify-items-center">
-                            {actions.map((a) => (
-                              <Checkbox
-                                key={a}
-                                aria-label={labels[a] + " für " + name}
-                                className={inherited ? "opacity-60" : ""}
-                                disabled={!editable(row)}
-                                checked={!!groupActions(row.after.grants, matrixGroup)?.includes(a)}
-                                onCheckedChange={(allow) => toggle([row], matrixGroup, a, allow)}
-                              />
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-              {view === "Details" && focused && (
-                <>
-                  <section className="min-w-0 space-y-2">
-                    <Input
-                      type="search"
-                      aria-label="Gruppen suchen"
-                      placeholder="Gruppen suchen"
-                      value={groupQuery}
-                      onChange={(e) => setGroupQuery(e.target.value)}
-                    />
-                    {groups
-                      .filter((g) => matches(g.name + " " + g.key, groupQuery))
-                      .map((g) => (
-                        <div key={g.id} className="border-b pb-2">
-                          <Button
-                            className="w-full justify-start"
-                            variant={g === group ? "secondary" : "ghost"}
-                            onClick={() => setGroupKey(g.key)}
-                          >
-                            {g.name}
-                          </Button>
-                          <div className="flex flex-wrap gap-x-4 px-2">
-                            {actions.map((a) => (
-                              <label key={a} className="flex min-h-9 items-center gap-2 text-xs">
-                                <Checkbox
-                                  disabled={!editable(focused)}
-                                  checked={!!groupActions(focused.after.grants, g.key)?.includes(a)}
-                                  onCheckedChange={(allow) => toggle([focused], g.key, a, allow)}
-                                />
-                                {labels[a]}
-                              </label>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    <Button
-                      variant="outline"
-                      disabled={!editable(focused)}
-                      onClick={() => change([focused], () => ({}))}
-                    >
-                      Niemanden freigeben
-                    </Button>
-                  </section>
-                  <section className="min-w-0 space-y-2">
-                    <Input
-                      type="search"
-                      placeholder="Mitglieder suchen"
-                      aria-label="Mitglieder suchen"
-                      value={personQuery}
-                      onChange={(e) => setPersonQuery(e.target.value)}
-                    />
-                    {!group && <p className="text-sm text-muted-foreground">Gruppe auswählen</p>}
-                    {group?.dmsGroups && (
-                      <p className="text-sm wrap-anywhere text-muted-foreground">
-                        {dmsSource(group.dmsGroups)} · nur Nutzen mit aktiver Sitzung
-                      </p>
-                    )}
-                    {users
-                      .filter(
-                        (u) =>
-                          group &&
-                          membershipSources(group, u.id).length > 0 &&
-                          matches(u.name + " " + u.email, personQuery),
-                      )
-                      .map((u) => (
-                        <details key={u.id} className="border-b py-2 text-sm">
-                          <summary className="cursor-pointer">
-                            {u.name}{" "}
-                            <span className="text-muted-foreground">
-                              {group && membershipSources(group, u.id).join(", ")}
-                            </span>
-                          </summary>
-                          <PersonRights directory={directory} id={u.id} rows={rows} />
-                        </details>
-                      ))}
-                  </section>
-                </>
-              )}
-            </div>
-          )}
-        </CardContent>
+        </aside>
+        {focused ? (
+          <FolderPermissions
+            key={focused.key}
+            row={focused}
+            source={source}
+            rows={rows}
+            directory={directory}
+            editable={!busy && !focused.repo.review && !projects.find((p) => p.repo === focused.repo)?.stale}
+            change={(grants) => change(focused, grants)}
+            navigate={navigate}
+            back={rows.find((r) => r.key === returnKey && r.repo === focused.repo && r !== focused)}
+          />
+        ) : (
+          <p className="p-4 text-muted-foreground">{rows.length ? "Keine Treffer" : "Keine Ordner vorhanden"}</p>
+        )}
       </Card>
       {projects
         .filter((p) => p.changes.size)
         .map(({ repo, rows: all, changes, stale }) => {
           const review = repo.review;
           const effects = impact(all, directory);
+          const canSubmit = !stale && !review;
+          const showReview = !stale && (!!review || reviewing === repo.id);
+          const affected = new Set(effects.map((e) => e.user.id)).size;
           const sessionChanges = groups.filter(
             (g) =>
               g.dmsGroups &&
@@ -636,28 +840,31 @@ export function AccessView({ directory }: { directory: Directory }) {
           );
           return (
             <Card key={repo.id}>
-              <CardContent className="space-y-3 text-sm">
+              <CardContent className="flex flex-wrap items-center justify-between gap-3 text-sm wrap-anywhere">
                 <h2 className="font-semibold">
-                  {repo.name} · {review ? "Zur Prüfung" : "Entwurf"} · {changes.size} Änderungen
+                  {repo.name} · {review ? "Zur Prüfung" : "Entwurf"} · {changes.size}{" "}
+                  {changes.size === 1 ? "Änderung" : "Änderungen"}
+                  {!stale && " · " + countPeople(affected) + " betroffen"}
                 </h2>
-                {stale ? (
-                  <p>Der Ausgangsstand hat sich geändert. Entwurf verwerfen und neu prüfen.</p>
-                ) : (
-                  <>
+                {stale && <p>Der Ausgangsstand hat sich geändert. Entwurf verwerfen und neu prüfen.</p>}
+                {showReview && (
+                  <div className="w-full space-y-3 border-t pt-3">
                     {all
                       .filter((r) => r.changed)
                       .map((r) => (
                         <div key={r.key}>
                           <code className="wrap-anywhere">{rulePath(r.path)}</code>
-                          <p>{r.own ? "Eigene Regel" : "Vererben"}</p>
-                          {groups
-                            .filter((g) => groupActions(r.before.grants, g.key) || groupActions(r.after.grants, g.key))
-                            .map((g) => (
+                          <p>{r.own ? "Eigene Regel" : r.after.path ? "Geerbt von " + r.after.path : "Keine Regel"}</p>
+                          {groups.map((g) => {
+                            const before = groupActions(r.before.grants, g.key);
+                            const after = groupActions(r.after.grants, g.key);
+                            if (!before && !after) return null;
+                            return (
                               <p key={g.id}>
-                                {g.name} · {actionNames(groupActions(r.before.grants, g.key))} →{" "}
-                                {actionNames(groupActions(r.after.grants, g.key))}
+                                {g.name} · {actionNames(before)} → {actionNames(after)}
                               </p>
-                            ))}
+                            );
+                          })}
                         </div>
                       ))}
                     {sessionChanges.map((g) => (
@@ -672,17 +879,26 @@ export function AccessView({ directory }: { directory: Directory }) {
                         {lost.length > 0 && " − " + actionNames(lost)}
                       </p>
                     ))}
-                  </>
+                  </div>
                 )}
                 {review && (
-                  <p>
+                  <p className="w-full">
                     {review.own
                       ? "Wartet auf eine zweite Person"
                       : "Eingereicht von " + (users.find((u) => u.id === review.authorId)?.name ?? review.authorId)}
                   </p>
                 )}
                 <div className="flex flex-wrap gap-2">
-                  {!stale && !review && (
+                  {canSubmit && (
+                    <Button
+                      disabled={busy}
+                      variant={showReview ? "outline" : "default"}
+                      onClick={() => setReviewing(showReview ? "" : repo.id)}
+                    >
+                      {showReview ? "Zurück" : "Änderungen prüfen"}
+                    </Button>
+                  )}
+                  {canSubmit && showReview && (
                     <Button
                       disabled={busy}
                       onClick={() =>

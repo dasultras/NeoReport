@@ -46,6 +46,7 @@ export function accessRows(repo: Repository, changes: Changes) {
   }
   return repo.folders.map((folder) => {
     const { path } = folder;
+    const parts = path ? path.split("/") : [];
     const before = resolveAccess(active, path);
     const after = resolveAccess(draft, path);
     const own = after.path === rulePath(path);
@@ -58,7 +59,8 @@ export function accessRows(repo: Repository, changes: Changes) {
       after,
       own,
       changed: changes.has(path),
-      title: path.split("/").at(-1) || repo.name,
+      title: folder.template?.title || parts.at(-1) || repo.name,
+      ancestors: parts.map((_, i) => repo.id + "/" + parts.slice(0, i).join("/")),
       key: repo.id + "/" + path,
     };
   });
@@ -82,14 +84,30 @@ export function userActions(grants: Grants, keys: string[]) {
   return actions.filter((action) => keys.some((key) => groupActions(grants, key)?.includes(action)));
 }
 
-export function impact(rows: Row[], { groups, users }: Directory) {
-  const memberships = users.map((user) => ({
-    user,
-    keys: groups.filter((g) => membershipSources(g, user.id).length > 0).map((g) => g.key),
-  }));
+function memberships({ groups, users }: Directory) {
+  return users.map((user) => {
+    const joined = groups.filter((g) => membershipSources(g, user.id).length > 0);
+    return { user, groups: joined, keys: joined.map((g) => g.key) };
+  });
+}
+
+export function accessPreview(row: Row, directory: Directory) {
+  return memberships(directory).map(({ user, groups, keys }) => {
+    const before = userActions(row.before.grants, keys);
+    const after = userActions(row.after.grants, keys);
+    const via: Partial<Record<Action, string[]>> = {};
+    for (const action of after) {
+      via[action] = groups.filter((g) => groupActions(row.after.grants, g.key)?.includes(action)).map((g) => g.name);
+    }
+    return { user, before, after, via };
+  });
+}
+
+export function impact(rows: Row[], directory: Directory) {
+  const people = memberships(directory);
   return rows.flatMap((row) => {
     if (!row.template || row.before.grants === row.after.grants) return [];
-    return memberships.flatMap(({ user, keys }) => {
+    return people.flatMap(({ user, keys }) => {
       const before = userActions(row.before.grants, keys);
       const after = userActions(row.after.grants, keys);
       const added = after.filter((a) => !before.includes(a));
