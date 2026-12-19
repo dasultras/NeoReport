@@ -1,5 +1,14 @@
 import { test, expect } from "bun:test";
-import { accessRows, impact, membershipSources, setGrant, userActions, type Directory, type Changes } from "./access";
+import {
+  accessPreview,
+  accessRows,
+  impact,
+  membershipSources,
+  setGrant,
+  userActions,
+  type Directory,
+  type Changes,
+} from "./access";
 
 const repo: Directory["repositories"][number] = {
   id: "hr",
@@ -32,6 +41,33 @@ test("preserves other groups when overriding a rule and restores inheritance on 
   expect(inherited.path).toBe("access.json");
   expect(setGrant(inherited.grants, "lead", "edit", false)).toEqual({ hr: ["use"] });
   expect(inherited.grants).toEqual({ hr: ["use"], lead: ["edit"] });
+});
+
+test("distinguishes a local copy from an inherited rule and follows the current draft when restored", () => {
+  const changes: Changes = new Map([["templates", { hr: ["publish"] }]]);
+  const inherited = accessRows(repo, changes)[2]!;
+  expect(inherited.ancestors).toEqual(["hr/", "hr/templates"]);
+  expect(inherited.own).toBe(false);
+  changes.set(inherited.path, inherited.after.grants);
+  changes.set("templates", {});
+  const local = accessRows(repo, changes)[2]!;
+  expect(local.own).toBe(true);
+  expect(local.after.grants).toEqual({ hr: ["publish"] });
+  changes.delete(inherited.path);
+  expect(accessRows(repo, changes)[2]!.after).toEqual({ path: "templates/access.json", grants: {} });
+});
+
+test("shows all sources but counts overlapping rights only once", () => {
+  const row = accessRows(repo, new Map([["templates", { hr: ["edit"], lead: ["edit", "publish"] }]]))[2]!;
+  const preview = accessPreview(row, directory);
+  expect(preview).toMatchObject([
+    {
+      user: { id: "jan" },
+      before: ["use", "edit"],
+      after: ["edit", "publish"],
+      via: { edit: ["hr", "lead"], publish: ["lead"] },
+    },
+  ]);
 });
 
 test("counts an external member once even if two mappings or a manual source grant use", () => {
