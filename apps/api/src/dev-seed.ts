@@ -35,6 +35,9 @@ export async function seedDemo(db: AppDatabase, dir: string): Promise<TemplateSo
       const work = join(tmp, "demo");
       await cloneDemo(work);
       if (!demoExists) {
+        await cp(join(import.meta.dir, "../../../dev/hafenfuehrung"), join(work, "templates/hafenfuehrung"), {
+          recursive: true,
+        });
         await Bun.write(join(work, "access.json"), JSON.stringify({ grants: { [general.key]: ["use", "edit"] } }));
         await publishFixture(work, demo);
       }

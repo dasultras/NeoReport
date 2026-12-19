@@ -1,4 +1,4 @@
-import { mkdir, rename, rm } from "node:fs/promises";
+import { cp, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { $ } from "bun";
 import { fakeBindings } from "../packages/adapter-dvelop/src/fake-dvelop";
@@ -10,6 +10,7 @@ if (!dir) throw new Error("usage: bun e2e/templates.ts <directory>");
 
 await rm(dir, { recursive: true, force: true });
 await cloneDemo(dir);
+await cp("dev/hafenfuehrung", join(dir, "templates/hafenfuehrung"), { recursive: true });
 await Bun.write(join(dir, "access.json"), JSON.stringify({ grants: { e2e: ["use", "edit"] } }));
 const schemaPath = join(dir, "templates/rechnung/schema.json");
 const schema = await Bun.file(schemaPath).json();

@@ -43,7 +43,12 @@ import { Textarea } from "@/components/ui/textarea";
 
 export const validator = customizeValidator();
 
-export type FormContext = { step: string };
+export type ActiveField = { path: string; required: boolean };
+export type FormContext = { step: string; focus: (field: ActiveField) => void };
+
+export function fieldPath(error: RJSFValidationError): string {
+  return error.property?.replace(/^\./, "") ?? "";
+}
 
 export function fieldId(path: string): string {
   return `root_${path.replaceAll(".", "_")}`;
@@ -72,13 +77,15 @@ function germanMessage(error: RJSFValidationError, root: RJSFSchema): string | u
     case "required":
       return "Diese Angabe fehlt noch.";
     case "type":
-      return "Gib eine Zahl ein.";
+      return params.type === "string" ? "Diese Angabe fehlt noch." : "Gib eine Zahl ein.";
     case "format":
       return formats[params.format] ?? message;
     case "minimum":
       return `Der Wert darf nicht kleiner als ${params.limit} sein.`;
     case "multipleOf":
       return "Gib höchstens zwei Nachkommastellen ein.";
+    case "minLength":
+      return params.limit === 1 ? "Diese Angabe fehlt noch." : `Mindestens ${params.limit} Zeichen.`;
     case "maxLength":
       return `Höchstens ${params.limit} Zeichen.`;
     case "pattern":
@@ -148,6 +155,7 @@ function FieldTemplate({
   fieldPathId,
 }: FieldTemplateProps) {
   if (hidden) return <div className="hidden">{children}</div>;
+  const { focus } = registry.formContext as FormContext;
   const multiSelect = schema.type === "array" && registry.schemaUtils.isMultiSelect(schema);
   if (schema.type === "object" || (schema.type === "array" && !multiSelect)) return children;
 
@@ -166,7 +174,11 @@ function FieldTemplate({
   }
 
   return (
-    <Field data-invalid={invalid} className={cn("col-span-full", classNames)}>
+    <Field
+      data-invalid={invalid}
+      className={cn("col-span-full", classNames)}
+      onFocusCapture={() => focus({ path: fieldPathId.path.join("."), required: Boolean(required) })}
+    >
       {displayLabel ? (
         <FieldLabel htmlFor={id} className={cn(typeof fieldPathId.path.at(-1) === "number" && "sr-only")}>
           {text}

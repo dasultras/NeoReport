@@ -7,7 +7,7 @@ import { groupMember, member } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
 import { seedDemo } from "./dev-seed";
 import { activeGroups, localGroupKeys, usableTemplate } from "./template-access";
-import { loadTemplateRepo, render } from "./templates";
+import { loadTemplateRepo, preview, render, validatePayload } from "./templates";
 import { membership } from "./rbac";
 import { confirmGroups } from "./oidc-groups";
 
@@ -28,10 +28,20 @@ test("the demo grants access by source and preserves revoked rights on restart",
     const alice = (await db.query.user.findFirst())!;
     expect(alice).toBeDefined();
     expect((await membership(alice.id, db))?.role).toBe("admin");
-    const demo = repos.find((repo) => repo.source.id === "demo");
+    const demo = repos.find((repo) => repo.source.id === "demo")!;
     const hr = repos.find((repo) => repo.source.id === "personal")!;
     const manual = await activeGroups(db, alice.id);
     expect(usableTemplate(demo, "rechnung", manual)).toBeDefined();
+    const tour = usableTemplate(demo, "hafenfuehrung", manual)!;
+    expect(tour).toBeDefined();
+    const booking = await Bun.file(join(demo.dir, tour.path, "example.json")).json();
+    expect(validatePayload(tour, booking, demo.validator)).toEqual([]);
+    const pages = await preview(demo, tour, booking, true);
+    expect(pages.map((page) => page.text)).toEqual([
+      expect.stringContaining(booking.adresse[0]),
+      expect.stringContaining("Programm"),
+      expect.stringContaining(booking.ticket),
+    ]);
     expect(usableTemplate(hr, "arbeitsvertrag", manual)).toBeUndefined();
 
     await confirmGroups(db, env.OIDC_ISSUER, "neoreport-dev-alice", ["HR-DE"], new Date(Date.now() + 60000));
@@ -39,7 +49,8 @@ test("the demo grants access by source and preserves revoked rights on restart",
     expect(groups.sources.get("personal")).toContain("oidc");
     const contract = usableTemplate(hr, "arbeitsvertrag", groups)!;
     expect(contract.title).toBe("Arbeitsvertrag");
-    expect((await render(hr, contract, { name: "Alex Beispiel", position: "Vertrieb" })).byteLength).toBeGreaterThan(0);
+    const example = await Bun.file(join(hr.dir, contract.path, "example.json")).json();
+    expect((await render(hr, contract, example)).byteLength).toBeGreaterThan(0);
 
     await db.delete(groupMember);
     await db.update(member).set({ role: "member" });

@@ -40,8 +40,8 @@ test("creates a customer invoice, restores internal fields and rejects a stale v
   await page.getByRole("link", { name: /^Rechnung/ }).click();
   await expect(page.getByLabel("Firma oder Name")).toHaveValue("Example GmbH");
   await expect(page.getByLabel("Kundennummer")).toHaveValue("K-1001");
-  const preview = page.getByRole("img", { name: "Vorschau: Rechnung" });
-  await expect(preview).toBeVisible();
+  const preview = page.getByRole("region", { name: "Vorschauseite" });
+  await expect(preview.getByRole("button", { name: "Firma oder Name bearbeiten" }).first()).toBeVisible();
   await capturePrMedia(page, "alfresco-kundendaten");
   await page.getByLabel("Straße und Hausnummer").fill(invoice.kunde.strasse);
   await page.getByLabel("PLZ").fill(invoice.kunde.plz);
