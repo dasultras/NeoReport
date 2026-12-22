@@ -36,7 +36,8 @@ services:
       - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      # WHY: rabbitmq-diagnostics runs as root and can create the Erlang cookie first, which the server then cannot read
+      test: ["CMD", "nc", "-z", "127.0.0.1", "5672"]
       interval: 2s
       timeout: 5s
       retries: 30
