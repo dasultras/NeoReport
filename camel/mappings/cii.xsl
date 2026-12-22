@@ -13,6 +13,10 @@
     <xsl:variable name="buyer" select="$agreement/ram:BuyerTradeParty"/>
     <xsl:variable name="address" select="$buyer/ram:PostalTradeAddress"/>
     <xsl:variable name="issued" select="rsm:ExchangedDocument/ram:IssueDateTime/udt:DateTimeString"/>
+    <xsl:variable name="settlement" select="$transaction/ram:ApplicableHeaderTradeSettlement"/>
+    <xsl:sequence select="nr:check(rsm:ExchangedDocument/ram:TypeCode, $settlement/ram:InvoiceCurrencyCode, (
+      $transaction//(ram:SpecifiedTradeAllowanceCharge, ram:SpecifiedLogisticsServiceCharge),
+      $settlement/*/(ram:TotalPrepaidAmount, ram:RoundingAmount)[. != 0]))"/>
     <xsl:variable name="invoice">
       <map>
         <map key="kunde">

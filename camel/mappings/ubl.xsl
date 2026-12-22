@@ -10,6 +10,9 @@
   <xsl:template match="/ubl:Invoice">
     <xsl:variable name="buyer" select="cac:AccountingCustomerParty/cac:Party"/>
     <xsl:variable name="address" select="$buyer/cac:PostalAddress"/>
+    <xsl:sequence select="nr:check(cbc:InvoiceTypeCode, cbc:DocumentCurrencyCode, (
+      cac:AllowanceCharge, cac:InvoiceLine/cac:AllowanceCharge,
+      cac:LegalMonetaryTotal/(cbc:PrepaidAmount, cbc:PayableRoundingAmount)[. != 0]))"/>
     <xsl:variable name="invoice">
       <map>
         <map key="kunde">

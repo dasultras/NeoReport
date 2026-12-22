@@ -29,6 +29,18 @@
     <xsl:sequence select="nr:number('einzelpreis', string($amount div ($base, 1)[1]))"/>
   </xsl:function>
 
+  <!-- The invoice template has no fields for these, so the PDF would silently show wrong amounts -->
+  <xsl:function name="nr:check">
+    <xsl:param name="type" as="xs:string?"/>
+    <xsl:param name="currency" as="xs:string?"/>
+    <xsl:param name="adjustments" as="element()*"/>
+    <xsl:if test="not($type = '380' and $currency = 'EUR' and empty($adjustments))">
+      <xsl:sequence select="error(xs:QName('nr:unsupported'),
+        'Only EUR invoices of type 380 without allowances, charges, prepayments or rounding can be imported. Found: '
+        || string-join(('type ' || $type, 'currency ' || $currency, distinct-values($adjustments/local-name())), ', '))"/>
+    </xsl:if>
+  </xsl:function>
+
   <!-- UN/ECE Rec 20/21 unit codes to the units of the invoice template; unknown codes fail its schema -->
   <xsl:function name="nr:einheit" as="element()?">
     <xsl:param name="code" as="xs:string?"/>

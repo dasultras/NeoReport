@@ -20,7 +20,7 @@ export async function createBatchKey(context: BrowserContext): Promise<{ key: { 
 
 const docker = (...args: string[]) => new Promise((resolve) => spawn("docker", args).on("close", resolve));
 
-export async function startCamel(routes: string, secret: string, folders: string[], ...options: string[]) {
+export async function startCamel(routes: string, secret: string, url: string, folders: string[], ...options: string[]) {
   const data = await mkdtemp(join(tmpdir(), "neoreport-camel-"));
   const dirs = [data, ...folders.map((folder) => join(data, folder))];
   await dirs.reduce(
@@ -51,7 +51,7 @@ export async function startCamel(routes: string, secret: string, folders: string
     "-e",
     "IMPORT_DIR=/data",
     "-e",
-    `NEOREPORT_URL=${neoreport}`,
+    `NEOREPORT_URL=${url}`,
     "-e",
     `NEOREPORT_API_KEY=${secret}`,
     camelImage,

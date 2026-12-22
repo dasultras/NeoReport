@@ -21,6 +21,21 @@
             # The event reaches every subscriber, the PDF only the API key that ordered it
             - log:
                 message: "renderId=${exchangeProperty.event[renderId]} result=skipped, no PDF for this API key"
+      # Waiting cannot repair a message that fails before the event is known
+      - onException:
+          exception:
+            - java.lang.Exception
+          onWhen:
+            expression:
+              simple:
+                expression: "${exchangeProperty.event} == null"
+          handled:
+            constant:
+              expression: "true"
+          steps:
+            - log:
+                message: "route=${routeId} result=discarded, not a render event"
+                loggingLevel: WARN
       # The event stays in the queue until the PDF is stored, even while NeoReport is down
       - onException:
           exception:
@@ -42,6 +57,10 @@
       steps:
         - unmarshal:
             json: {}
+        - validate:
+            expression:
+              simple:
+                expression: "${body[batchId]} regex '[0-9a-f-]{36}' && ${body[renderId]} regex '[0-9a-f-]{36}'"
         - setProperty:
             name: event
             expression:
@@ -78,5 +97,9 @@
       steps:
         - unmarshal:
             json: {}
+        - validate:
+            expression:
+              simple:
+                expression: "${body[batchId]} regex '[0-9a-f-]{36}' && ${body[renderId]} regex '[0-9a-f-]{36}'"
         - log:
             message: "batchId=${body[batchId]} renderId=${body[renderId]} templateId=${body[templateId]} status=${body[status]}"

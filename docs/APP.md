@@ -11,6 +11,8 @@ Die Installation besteht aus zwei Laufzeitkomponenten.
 
 Optional meldet NeoReport jedes fertige oder fehlgeschlagene PDF eines Auftrags an RabbitMQ (`RABBITMQ_URL`). Der Topic Exchange `neoreport.events` verteilt `render.succeeded` und `render.failed` mit IDs, Status und Dateiname. Das PDF holt der Empfänger über die API ab. Dafür braucht er den API-Schlüssel, mit dem der Auftrag erstellt wurde. Ein Event kann mehrfach ankommen, die `message_id` bleibt dabei gleich ([ADR 0017](decisions/0017-render-events-ueber-rabbitmq.md)).
 
+Rechnungen aus CSV, JSON und XRechnung importiert ein optionaler Apache-Camel-Prozess über die Batch-API ([Start](../README.md#rechnungsimport-mit-apache-camel), [ADR 0016](decisions/0016-rechnungsimport-mit-camel.md)).
+
 Zum Herunterladen erzeugte PDFs aus Formular und Serienbrief legt der App-Service im Volume `pdf-data` ab (`PDF_STORAGE_DIR`). Abrufen kann sie nur das erzeugende Konto über die API, standardmäßig 7 Tage lang (`PDF_RETENTION_DAYS`) und bis zusammen 1 GiB (`PDF_MAX_MIB`). Passt ein neues PDF nicht mehr hinein, fallen die ältesten zuerst weg. Ins DMS abgelegte PDFs bleiben nur im DMS ([ADR 0009](decisions/0009-pdf-ablage-im-volume.md)).
 
 ### Erster Admin

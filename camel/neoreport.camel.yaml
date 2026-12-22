@@ -30,8 +30,14 @@
       - onException:
           exception:
             - java.lang.Exception
+          # Only failures before the request was sent, any other retry could create a second batch
+          retryWhile:
+            expression:
+              simple:
+                expression: "${exception.class.simpleName} in 'HttpHostConnectException,NoRouteToHostException,UnknownHostException' && ${header.CamelRedeliveryCounter} <= 6"
           redeliveryPolicy:
             logExhausted: false
+            redeliveryDelay: 5000
           steps:
             - log:
                 message: "source=${exchangeProperty.source} file=${file:name} result=failed error=${exception.class.simpleName}"
@@ -126,6 +132,11 @@
         - convertBodyTo:
             type: String
             charset: UTF-8
+        # Excel and other exports start UTF-8 files with a byte order mark
+        - setBody:
+            expression:
+              simple:
+                expression: "${replace('\uFEFF','')}"
         - setProperty:
             name: messageId
             expression:
@@ -196,6 +207,10 @@
         - convertBodyTo:
             type: String
             charset: UTF-8
+        - setBody:
+            expression:
+              simple:
+                expression: "${replace('\uFEFF','')}"
         - setProperty:
             name: messageId
             expression:
