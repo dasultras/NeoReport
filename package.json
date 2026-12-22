@@ -14,9 +14,9 @@
     "dev:alfresco": "docker compose -f dev/alfresco/compose.yml up --build -d --wait && bun run --cwd apps/web build && bun --no-env-file dev/alfresco/alfresco.ts",
     "test:alfresco": "playwright test -c e2e/alfresco.config.ts",
     "build": "bun run --filter '*' build",
-    "verify": "bun run typecheck && oxlint --deny-warnings . && bun fmt --check .",
+    "verify": "bun run typecheck && bun lint --deny-warnings . && bun fmt --check .",
     "typecheck": "bun run --filter '*' typecheck && bun check -p e2e",
-    "fix": "oxlint --fix . && bun fmt .",
+    "fix": "bun lint --fix . && bun fmt .",
     "test": "bun run --filter '*' test && bun test dev",
     "test:e2e": "playwright test -c e2e",
     "db:generate": "bun run --filter @neoreport/shared db:generate",
@@ -27,12 +27,11 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
-    "@types/bun": "^1.4.5",
-    "oxlint": "1.94.0"
+    "@types/bun": "^1.5.0"
   },
   "engines": {
-    "bun": ">=1.4.4",
+    "bun": ">=1.5.0",
     "node": ">=26"
   },
-  "packageManager": "bun@1.4.4"
+  "packageManager": "bun@1.5.0"
 }

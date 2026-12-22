@@ -17,3 +17,20 @@ ignorePatterns = [
 
 [fmt.sortTailwindcss]
 stylesheet = "./apps/web/src/index.css"
+
+[lint]
+flavor = "oxlint"
+plugins = ["typescript", "unicorn", "react", "import"]
+ignorePatterns = ["node_modules", "dist", ".agents", ".claude", "**/drizzle/"]
+
+[lint.categories]
+correctness = "error"
+suspicious = "warn"
+perf = "warn"
+
+[lint.rules]
+no-console = "off"
+"react/react-in-jsx-scope" = "off"
+"import/no-unassigned-import" = "off"
+"unicorn/require-module-specifiers" = "off"
+"oxc/no-map-spread" = "off"
