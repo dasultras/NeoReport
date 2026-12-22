@@ -16,7 +16,7 @@ bun install
 bun run dev
 ```
 
-`bun run dev` starts PostgreSQL, Dev-OIDC, Paperless-ngx and RabbitMQ from `compose.dev.yml`, then the [API](http://localhost:3000/api/docs) and [web app](http://localhost:5173). Sign in with SSO as **Alice** to open the administration and try four templates.
+`bun run dev` starts PostgreSQL, Dev-OIDC and Paperless-ngx from `compose.dev.yml`, then the [API](http://localhost:3000/api/docs) and [web app](http://localhost:5173). Sign in with SSO as **Alice** to open the administration and try four templates.
 
 The first start clones the public demo templates and creates two local Git repositories under `data/dev/`. Alice belongs to **Büro** manually and to **Personalabteilung** through the OIDC group `HR-DE`. The latter grants access to the sample **Arbeitsvertrag**. The demo uses a separate database named `neoreport_dev`. Restarting preserves changes to the repositories, roles and group memberships.
 
@@ -32,7 +32,7 @@ Add HTTPS repositories in **Verwaltung → Vorlagen & Repositories** or provisio
 | `bun run verify`   | `bun check`, `bun lint` ohne Warnungen, `bun fmt --check` |
 | `bun run fix`      | Lint- und Format-Fixes                                    |
 | `bun run test`     | Unit-Tests; der Render-Test prüft mit veraPDF in Docker   |
-| `bun run test:e2e` | Playwright-E2E; braucht die Dienste aus `compose.dev.yml` |
+| `bun run test:e2e` | Playwright-E2E; `compose.dev.yml` mit Profil `events`     |
 | `bun run build`    | Produktions-Build der Web-App                             |
 
 ## Betrieb
