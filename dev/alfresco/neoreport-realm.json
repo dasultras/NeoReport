@@ -22,6 +22,7 @@
   ],
   "users": [
     {
+      "id": "2325ed46-6d44-4b22-a448-06fc9022931f",
       "username": "writer",
       "firstName": "Demo",
       "lastName": "Writer",
@@ -31,6 +32,7 @@
       "credentials": [{ "type": "password", "value": "writer" }]
     },
     {
+      "id": "279bbbac-f6aa-4c78-bef1-0804f087e4c3",
       "username": "reader",
       "firstName": "Demo",
       "lastName": "Reader",

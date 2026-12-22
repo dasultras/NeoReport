@@ -1,11 +1,12 @@
+import { demoSource } from "./test-source";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { parseEnv } from "@neoreport/shared/env";
 import { $ } from "bun";
 import { app } from "./app";
 import { mcpResource } from "./auth";
+import { AccessGroups } from "./template-access";
 import { mcpHandler } from "./mcp";
 import { projectBranchDir } from "./mcp-branch";
 import { type TemplateRepo, loadTemplateRepo } from "./templates";
@@ -22,6 +23,8 @@ const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 let workDir: string;
 let remote: string;
 let repo: TemplateRepo;
+const access = new AccessGroups();
+access.include("hr", "manual");
 let handler: ReturnType<typeof mcpHandler>;
 
 async function rpc(method: string, params: Record<string, unknown> = {}, user = alice) {
@@ -32,7 +35,7 @@ async function rpc(method: string, params: Record<string, unknown> = {}, user = 
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     }),
     {
-      authInfo: { token: "test", clientId: "test", scopes: [], extra: user },
+      authInfo: { token: "test", clientId: "test", scopes: [], extra: { ...user, groups: access } },
     },
   );
   expect(response.status).toBe(200);
@@ -43,7 +46,7 @@ async function rpc(method: string, params: Record<string, unknown> = {}, user = 
 }
 
 async function call(name: string, args: Record<string, unknown>, user = alice): Promise<ToolResult> {
-  return rpc("tools/call", { name, arguments: args }, user);
+  return rpc("tools/call", { name, arguments: { templateRepoId: demoSource.id, ...args } }, user);
 }
 
 async function callJson(name: string, args: Record<string, unknown>, user = alice) {
@@ -61,10 +64,12 @@ async function callError(name: string, args: Record<string, unknown>, user = ali
 beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), "neoreport-mcp-"));
   remote = join(workDir, "remote.git");
-  await $`git clone --quiet --bare ${parseEnv({}).GIT_REPO_URL} ${remote}`;
-  const env = parseEnv({ GIT_REPO_URL: remote });
-  repo = await loadTemplateRepo(env, join(workDir, "repo"));
-  handler = mcpHandler(env);
+  await $`git clone --quiet --bare ${demoSource.url} ${remote}`;
+
+  repo = await loadTemplateRepo({ ...demoSource, url: remote }, join(workDir, "repo"));
+  repo.access.clear();
+  repo.access.set("access.json", { hr: ["edit"] });
+  handler = mcpHandler();
 }, 60_000);
 
 afterAll(() => rm(workDir, { recursive: true, force: true }));
@@ -127,9 +132,11 @@ describe("MCP tools", () => {
       "edit_template_file",
       "get_template",
       "list_repo_files",
+      "list_repositories",
       "list_templates",
       "preview_template",
       "read_repo_file",
+      "submit_project_branch",
       "validate_payload",
       "write_template_file",
     ]);
@@ -141,6 +148,7 @@ describe("MCP tools", () => {
         tools.map(({ name, annotations }: { name: string; annotations: unknown }) => [name, annotations]),
       ),
     ).toEqual({
+      list_repositories: readOnly,
       list_templates: readOnly,
       get_template: readOnly,
       list_repo_files: readOnly,
@@ -152,9 +160,36 @@ describe("MCP tools", () => {
       write_template_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       edit_template_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
       delete_template_file: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+      submit_project_branch: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
       commit_project_branch: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     });
   });
+
+  test("requires edit at the published path, even if a draft grants access", async () => {
+    const branch = "mcp/no-edit";
+    await callJson("create_project_branch", { branch });
+    const path = "templates/rechnung/main.typ";
+    await callJson("write_template_file", { branch, path, content: "Draft" });
+    repo.access.set("templates/rechnung/access.json", { hr: ["use"] });
+    try {
+      const list = await callJson("list_templates", { branch });
+      expect(list.templates.some((item: { id: string }) => item.id === "rechnung")).toBeFalse();
+      await Promise.all(
+        Object.entries({
+          get_template: { templateId: "rechnung" },
+          read_repo_file: { path },
+          write_template_file: { path, content: "Updated" },
+          preview_template: { templateId: "rechnung" },
+        }).map(async ([name, args]) => {
+          expect(await callError(name, { ...args, branch })).toMatch(/Forbidden|Unknown template/);
+        }),
+      );
+      expect(await callError("diff_project_branch", { branch })).toMatch(/Forbidden/);
+      expect(await callError("commit_project_branch", { branch, message: "Draft" })).toMatch(/Forbidden/);
+    } finally {
+      repo.access.delete("templates/rechnung/access.json");
+    }
+  }, 60_000);
 
   test("list_repo_files lists the published files, filters by directory and truncates", async () => {
     const all = await callJson("list_repo_files", {});
@@ -174,7 +209,7 @@ describe("MCP tools", () => {
 
     const branch = "mcp/viele";
     await callJson("create_project_branch", { branch });
-    const dir = await projectBranchDir(alice.userId, branch);
+    const dir = await projectBranchDir(repo, alice.userId, branch);
     await Promise.all(Array.from({ length: 200 }, (_, index) => Bun.write(join(dir, `viele/${index}.md`), "x")));
     const truncated = await callJson("list_repo_files", { branch });
     expect(truncated.files).toHaveLength(200);
@@ -263,6 +298,25 @@ describe("MCP tools", () => {
     expect(result.content[2]!.text).toBe("templates/rechnung/example.json\n(file does not exist)");
   }, 60_000);
 
+  test("audits draft access against the published commit", async () => {
+    const branch = "mcp/audit";
+    await callJson("create_project_branch", { branch });
+    await callJson("write_template_file", { branch, path: "templates/rechnung/notiz.md", content: "Draft" });
+    await callJson("commit_project_branch", { branch, message: "Add note" });
+    access.decisions.clear();
+    await callJson("list_templates", { branch });
+    expect([...access.decisions.values()]).toMatchObject([{ folder: null, commit: repo.commitSha }]);
+    await call("get_template", { branch, templateId: "rechnung" });
+    expect([...access.decisions.values()]).toContainEqual(
+      expect.objectContaining({
+        commit: repo.commitSha,
+        folder: "templates/rechnung",
+        action: "edit",
+        sources: { hr: ["manual"] },
+      }),
+    );
+  }, 60_000);
+
   test("create_project_branch resumes an existing working copy unchanged", async () => {
     const branch = "mcp/fortsetzen";
     const created = await callJson("create_project_branch", { branch });
@@ -312,6 +366,25 @@ describe("MCP tools", () => {
       ]),
     });
   });
+
+  test.each(["/templates/brief/main.typ", "/templates/rechnung/private/main.typ", "/access.json"])(
+    "keeps %s out of a draft preview",
+    async (target) => {
+      const branch = "mcp/isolated-" + crypto.randomUUID();
+      await callJson("create_project_branch", { branch });
+      const dir = await projectBranchDir(repo, alice.userId, branch);
+      await Bun.write(join(dir, "templates/rechnung/private/main.typ"), "Private");
+      await Bun.write(join(dir, "templates/rechnung/private/schema.json"), '{"x-template-id":"private"}');
+      await Bun.write(join(dir, "access.json"), '{"grants":{}}');
+      const path = "templates/rechnung/main.typ";
+
+      await callJson("write_template_file", { branch, path, content: `#panic(read("${target}"))` });
+      const error = await callError("preview_template", { branch, templateId: "rechnung" });
+      expect(error).toContain("file not found");
+      expect(error).not.toContain("panicked");
+    },
+    60_000,
+  );
 
   test("preview_template compiles the example as page text and PNG blocks and checks PDF/A-3b", async () => {
     const result = await call("preview_template", { templateId: "rechnung", pdfStandardCheck: true });
@@ -424,7 +497,8 @@ describe("MCP tools", () => {
 
     await write("main.typ", '#panic(read("/.git/config"))\n');
     const leaked = await callError("preview_template", { branch, templateId });
-    expect(leaked).toContain("panicked");
+    expect(leaked).toContain("file not found");
+    expect(leaked).not.toContain("panicked");
     expect(leaked).not.toContain(remote);
 
     const { status, diff } = await callJson("diff_project_branch", { branch });

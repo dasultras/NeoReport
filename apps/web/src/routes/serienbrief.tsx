@@ -147,7 +147,10 @@ export function SerienbriefPage() {
   const { templates, dms, batches } = useLoaderData({ from: "/app/serienbrief" });
   const canWrite = use(me)?.role !== "reader";
   const navigate = useNavigate();
-  const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
+  const [selection, setSelection] = useState("");
+  const selected = templates.find((item) => `${item.templateRepoId}/${item.id}` === selection) ?? templates[0];
+  const templateRepoId = selected?.templateRepoId ?? "";
+  const templateId = selected?.id ?? "";
   const [target, setTarget] = useState<Target>("download");
   const [recipients, setRecipients] = useState("");
   const [recipientsError, setRecipientsError] = useState<string>();
@@ -157,13 +160,23 @@ export function SerienbriefPage() {
   useDocumentTitle("Serienbrief");
   useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
   const rows = useMemo(() => {
-    const titles = new Map(templates.map((template) => [template.id, template.title]));
-    return batches.map((batch) => ({ ...batch, title: titles.get(batch.templateId) ?? batch.templateId }));
+    const titles = new Map(
+      templates.map((template) => [
+        `${template.templateRepoId}/${template.id}`,
+        `${template.repositoryName} / ${template.title}`,
+      ]),
+    );
+    return batches.map((batch) => ({
+      ...batch,
+      title: titles.get(`${batch.templateRepoId}/${batch.templateId}`) ?? batch.templateId,
+    }));
   }, [templates, batches]);
 
   async function insertExample() {
     try {
-      const response = await api.api.v1.templates[":templateId"].$get({ param: { templateId } });
+      const response = await api.api.v1.templates[":templateRepoId"][":templateId"].$get({
+        param: { templateRepoId, templateId },
+      });
       if (!response.ok) {
         toast.add(errorToast("example", response.status));
         return;
@@ -196,7 +209,7 @@ export function SerienbriefPage() {
     setSubmitting(true);
     try {
       const response = await api.api.v1.batches.$post({
-        json: { templateId, target, items: payloads.map((payload) => ({ payload })) },
+        json: { templateRepoId, templateId, target, items: payloads.map((payload) => ({ payload })) },
       });
       if (response.status === 422) {
         setDetails((await response.json()).details);
@@ -243,25 +256,34 @@ export function SerienbriefPage() {
             <h2>Neuen Serienbrief starten</h2>
           </CardTitle>
           <CardDescription>
-            {canWrite ? "Bis zu 200 Empfänger pro Serienbrief." : "Mitglieder und Admins können Serienbriefe starten."}
+            {!templates.length
+              ? dms.adapter === "dvelop"
+                ? "Für Serienbriefe brauchst du eine Freigabe über eine manuelle oder bestätigte OIDC-Mitgliedschaft."
+                : "Keine Vorlage für Serienbriefe freigegeben."
+              : canWrite
+                ? "Bis zu 200 Empfänger pro Serienbrief."
+                : "Mitglieder und Admins können Serienbriefe starten."}
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={(event) => void submit(event)}>
             {/* WHY: the fieldset dims the column once like the mock, so its controls opt out of dimming themselves */}
-            <fieldset disabled={!canWrite} className="min-w-0 disabled:opacity-50">
+            <fieldset disabled={!canWrite || !templates.length} className="min-w-0 disabled:opacity-50">
               <FieldGroup className="gap-6">
                 <Field>
                   <FieldLabel htmlFor="serienbrief-vorlage">Vorlage</FieldLabel>
                   <NativeSelect
                     id="serienbrief-vorlage"
-                    value={templateId}
-                    onChange={(event) => setTemplateId(event.target.value)}
+                    value={`${templateRepoId}/${templateId}`}
+                    onChange={(event) => setSelection(event.target.value)}
                     className="w-full max-w-sm has-[select:disabled]:opacity-100"
                   >
                     {templates.map((template) => (
-                      <NativeSelectOption key={template.id} value={template.id}>
-                        {template.title}
+                      <NativeSelectOption
+                        key={`${template.templateRepoId}/${template.id}`}
+                        value={`${template.templateRepoId}/${template.id}`}
+                      >
+                        {template.repositoryName} / {template.title}
                       </NativeSelectOption>
                     ))}
                   </NativeSelect>

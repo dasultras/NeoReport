@@ -1,5 +1,5 @@
 import { Link, useMatchRoute } from "@tanstack/react-router";
-import { ArrowLeft, ChevronDown, FilePlus, Files, LogOut, Settings2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, ClipboardCheck, FilePlus, Files, Link2, LogIn, LogOut, Settings2 } from "lucide-react";
 import { type ReactNode, use } from "react";
 import { BrandMark } from "@/components/brand-mark";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -14,7 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { appBase, authClient, me } from "@/lib/api";
+import { adminPages, appBase, authClient, me } from "@/lib/api";
 
 type User = NonNullable<Awaited<typeof me>>;
 
@@ -22,7 +22,7 @@ const roleLabels = { admin: "Admin", member: "Mitglied", reader: "Leser" } satis
 
 const focusRing =
   "outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid";
-const navLink = `inline-flex h-8 items-center rounded-full px-3.5 text-sm font-semibold text-muted-foreground hover:text-foreground active:bg-foreground/10 aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground ${focusRing}`;
+const navLink = `inline-flex h-8 items-center rounded-full px-2 text-sm font-semibold text-muted-foreground hover:text-foreground active:bg-foreground/10 aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground lg:px-3.5 ${focusRing}`;
 const tabLink = `flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 rounded-full py-1.5 text-[11px] leading-[1.3] font-semibold text-muted-foreground hover:text-foreground active:bg-foreground/10 aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground [&_svg]:size-5 ${focusRing}`;
 
 function initials(name: string): string {
@@ -51,7 +51,7 @@ function UserMenu({ user }: { user: User }) {
             {initials(user.name)}
           </AvatarFallback>
         </Avatar>
-        <span className="hidden font-semibold md:inline">{user.name}</span>
+        <span className={`hidden font-semibold ${user.canReview ? "lg:inline" : "md:inline"}`}>{user.name}</span>
         <ChevronDown aria-hidden="true" className="size-4" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6} className="w-65">
@@ -60,16 +60,30 @@ function UserMenu({ user }: { user: User }) {
             <span className="font-semibold">{user.name}</span>
             <span className="text-xs break-all text-muted-foreground">{user.email}</span>
             <Badge variant="secondary" className="mt-1.5">
-              Rolle: {roleLabels[user.role]}
+              {user.roles
+                .map((key) => (key === "admin" || key === "reader" || key === "member" ? roleLabels[key] : key))
+                .join(", ")}
             </Badge>
           </DropdownMenuLabel>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        {user.sessionSource === "dvelop" ? (
-          <DropdownMenuItem render={<a href="/" />}>
-            <ArrowLeft aria-hidden="true" />
-            Zurück zu d.velop
+        {user.dmsLink && (
+          <DropdownMenuItem render={<Link to="/verknuepfen" />}>
+            <Link2 aria-hidden="true" />
+            d.velop-Konto verknüpfen
           </DropdownMenuItem>
+        )}
+        {user.sessionSource === "dvelop" ? (
+          <>
+            <DropdownMenuItem render={<Link to="/anmelden" />}>
+              <LogIn aria-hidden="true" />
+              Mit Organisationskonto anmelden
+            </DropdownMenuItem>
+            <DropdownMenuItem render={<a href="/" />}>
+              <ArrowLeft aria-hidden="true" />
+              Zurück zu d.velop
+            </DropdownMenuItem>
+          </>
         ) : (
           <DropdownMenuItem onClick={signOut}>
             <LogOut aria-hidden="true" />
@@ -88,11 +102,11 @@ function skipToContent(event: React.MouseEvent) {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const user = use(me);
-  const admin = user?.role === "admin";
+  const admin = adminPages(user).length > 0;
   const matchRoute = useMatchRoute();
-  const creating = (["/vorlagen/$templateId", "/fertig/$documentId", "/import", "/dms/dvelop"] as const).some(
-    (to) => matchRoute({ to }) || matchRoute({ to, pending: true }),
-  )
+  const creating = (
+    ["/vorlagen/$templateRepoId/$templateId", "/fertig/$documentId", "/import", "/dms/dvelop"] as const
+  ).some((to) => matchRoute({ to }) || matchRoute({ to, pending: true }))
     ? "page"
     : undefined;
 
@@ -130,6 +144,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Link to="/serienbrief" className={navLink}>
               Serienbrief
             </Link>
+            {user?.canReview && (
+              <Link to="/pruefung" className={navLink}>
+                Prüfung
+              </Link>
+            )}
             {admin ? (
               <Link to="/verwaltung" className={navLink}>
                 Verwaltung
@@ -158,6 +177,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Files aria-hidden="true" />
           Serienbrief
         </Link>
+        {user?.canReview && (
+          <Link to="/pruefung" className={tabLink}>
+            <ClipboardCheck aria-hidden="true" />
+            Prüfung
+          </Link>
+        )}
         {admin ? (
           <Link to="/verwaltung" className={tabLink}>
             <Settings2 aria-hidden="true" />

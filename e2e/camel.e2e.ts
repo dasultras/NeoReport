@@ -1,69 +1,23 @@
-import { spawn } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { fakeSessions } from "../packages/adapter-dvelop/src/fake-dvelop";
 import { extractEnvelope } from "../packages/shared/src/envelope";
-import { dvelopAppPath, fakeDvelopUrl } from "./playwright.config";
+import { camelDir, createBatchKey, neoreport, startCamel } from "./camel";
+import { fakeDvelopUrl } from "./playwright.config";
 import { capturePrMedia } from "./pr-media";
 
-const camelImage = "apache/camel-jbang:4.24.0";
-const camelDir = join(import.meta.dirname, "../camel");
 const samples = join(camelDir, "samples");
-const neoreport = fakeDvelopUrl + dvelopAppPath;
 const camelPort = Number(new URL(fakeDvelopUrl).port) + 1;
 const webhook = `http://127.0.0.1:${camelPort}/rechnungen`;
 const json = { "content-type": "application/json" };
 
-test("imports CSV, JSON and both XRechnung syntaxes through Apache Camel", async ({ browser, request }) => {
+test("imports CSV, JSON and both XRechnung syntaxes through Apache Camel", async ({ context, page, request }) => {
   test.setTimeout(300_000);
-  const context = await browser.newContext();
-  await context.addCookies([{ name: "AuthSessionId", value: fakeSessions.admin, url: fakeDvelopUrl }]);
-  const page = await context.newPage();
-  const created = await page.request.post(neoreport + "/api/v1/admin/api-keys", {
-    data: { name: "Apache Camel " + Date.now(), scope: "batch" },
-  });
-  expect(created.status()).toBe(201);
-  const { key, secret } = await created.json();
+  const { key, secret } = await createBatchKey(context);
   const headers = { "x-api-key": secret };
-
-  const data = await mkdtemp(join(tmpdir(), "neoreport-camel-"));
-  const inbox = join(data, "inbox");
-  const done = join(inbox, "done");
-  const failed = join(inbox, "failed");
-  await mkdir(done, { recursive: true });
-  await mkdir(failed);
-  // WHY: the container user of the image is not the user running the tests
-  await Promise.all([data, inbox, done, failed].map((dir) => chmod(dir, 0o777)));
-  const name = "neoreport-camel-e2e-" + Date.now();
-  const camel = spawn("docker", [
-    "run",
-    "--rm",
-    "--name",
-    name,
-    "--network",
-    "host",
-    "-v",
-    `${camelDir}:/camel:ro`,
-    "-v",
-    `${data}:/data`,
-    "-w",
-    "/camel",
-    "-e",
-    "IMPORT_DIR=/data",
-    "-e",
-    `NEOREPORT_URL=${neoreport}`,
-    "-e",
-    `NEOREPORT_API_KEY=${secret}`,
-    camelImage,
-    "run",
-    "neoreport.camel.yaml",
-    `--port=${camelPort}`,
-  ]);
-  let log = "";
-  camel.stdout.on("data", (chunk) => (log += chunk));
-  camel.stderr.on("data", (chunk) => (log += chunk));
+  const folders = ["inbox", "inbox/done", "inbox/failed"];
+  const camel = await startCamel("neoreport.camel.yaml", secret, folders, `--port=${camelPort}`);
+  const [inbox, done, failed] = folders.map((folder) => join(camel.data, folder)) as [string, string, string];
 
   try {
     // The first start pulls the image and downloads the Camel components
@@ -133,7 +87,7 @@ test("imports CSV, JSON and both XRechnung syntaxes through Apache Camel", async
 
     const payloads = await Promise.all(
       batchIds.map(async (batchId) => {
-        expect(log).toContain(`result=accepted batchId=${batchId}`);
+        expect(camel.log()).toContain(`result=accepted batchId=${batchId}`);
         const batch = `${neoreport}/api/v1/batches/${batchId}`;
         await expect
           .poll(
@@ -158,8 +112,8 @@ test("imports CSV, JSON and both XRechnung syntaxes through Apache Camel", async
     const [fromUbl, fromCii] = payloads.filter((payload) => payload.rechnung.nummer === "123456XX");
     expect(fromUbl).toEqual(fromCii);
     expect(fromUbl).toMatchObject({ rechnung: { nummer: "123456XX", datum: "2016-04-04" } });
-    expect(log).toContain("source=erp-csv file=erp-erneut.csv result=duplicate");
-    expect(log).not.toContain("Hofmann Bau");
+    expect(camel.log()).toContain("source=erp-csv file=erp-erneut.csv result=duplicate");
+    expect(camel.log()).not.toContain("Hofmann Bau");
 
     await page.goto(`${neoreport}/verwaltung/protokoll?zeitraum=alle&q=${portalBatch}`);
     const row = page.getByRole("table", { name: "Protokolleinträge" }).locator("tbody tr");
@@ -168,8 +122,6 @@ test("imports CSV, JSON and both XRechnung syntaxes through Apache Camel", async
     await expect(row).toContainText("API");
     await capturePrMedia(page, "camel-protokoll");
   } finally {
-    await context.close();
-    await new Promise((resolve) => spawn("docker", ["rm", "-f", name]).on("close", resolve));
-    await rm(data, { recursive: true, force: true }).catch(() => undefined);
+    await camel.remove();
   }
 });

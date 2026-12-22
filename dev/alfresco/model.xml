@@ -37,6 +37,10 @@
           <type>d:text</type>
           <index enabled="true"><tokenised>false</tokenised></index>
         </property>
+        <property name="nr:templateRepoId">
+          <title>Vorlagen-Repository</title>
+          <type>d:text</type>
+        </property>
         <property name="nr:templateId">
           <title>Vorlagen-ID</title>
           <type>d:text</type>

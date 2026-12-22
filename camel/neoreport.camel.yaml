@@ -256,7 +256,7 @@
               - setBody:
                   expression:
                     simple:
-                      expression: '{"templateId":"rechnung","target":"download","items":[{"payload":${body}}]}'
+                      expression: '{"templateRepoId":"${properties:neoreport.template-repo}","templateId":"rechnung","target":"download","items":[{"payload":${body}}]}'
               - removeHeaders:
                   pattern: "*"
                   excludePattern: CamelFile*

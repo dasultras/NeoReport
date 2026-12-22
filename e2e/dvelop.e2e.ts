@@ -128,9 +128,9 @@ test("creates an invoice from the customer file in the chosen target category", 
   await page.getByRole("link", { name: "Weiter mit Ausgangsrechnung" }).click();
   await expect(page.getByText("Ablage in d.velop als Ausgangsrechnung")).toBeVisible();
   await expect(page.getByText("Rechnungsnummer: Bitte einen Wert angeben.")).toBeVisible();
-  const preview = page.getByRole("img", { name: "Vorschau: Rechnung" });
+  const preview = page.getByRole("region", { name: "Vorschauseite" });
   await expect(preview).toBeVisible({ timeout: 30_000 });
-  await expect(preview).not.toHaveJSProperty("naturalWidth", 0);
+  await expect(preview.getByRole("button", { name: / bearbeiten$/ }).first()).toBeVisible({ timeout: 30_000 });
   await fillInvoice(page, "RE-DV-1", "4711");
   const response = await storeVia(page, "In d.velop ablegen");
   expect(response.status()).toBe(201);
@@ -154,7 +154,7 @@ test("creates an invoice from the customer file in the chosen target category", 
 test("keeps the stored file when the folder link fails and repairs the link", async ({ page }) => {
   await fake(page, "fail-links", { enabled: true });
   await page.goto(
-    `vorlagen/rechnung?${new URLSearchParams({ repoId: fakeRepoId, docId: fakeObjects.folder, bindingId: "rechnung-ausgang" })}`,
+    `vorlagen/demo/rechnung?${new URLSearchParams({ repoId: fakeRepoId, docId: fakeObjects.folder, bindingId: "rechnung-ausgang" })}`,
   );
   await fillInvoice(page, "RE-DV-2", "4712");
   const response = await storeVia(page, "In d.velop ablegen");
@@ -190,6 +190,7 @@ test("receives the confirmed receipt after a slow d.velop write", async ({ page 
     data: {
       renderId: crypto.randomUUID(),
       contextDocId: fakeObjects.folder,
+      templateRepoId: "demo",
       bindingId: "rechnung-ausgang",
       mode: "new",
       payload: { ...invoice, rechnung: { ...invoice.rechnung, kostenstelle: "4711" } },
@@ -204,6 +205,7 @@ test("re-edits a stored invoice as a new version and stops on a concurrent chang
   const created = await page.request.post(`api/v1/dms/dvelop/${fakeRepoId}/documents`, {
     data: {
       contextDocId: fakeObjects.folder,
+      templateRepoId: "demo",
       bindingId: "rechnung-ausgang",
       renderId: crypto.randomUUID(),
       mode: "new",
@@ -307,7 +309,9 @@ test("explains a customer file without a matching target", async ({ page }) => {
 });
 
 test("explains an expired d.velop session on the completion page", async ({ context, page }) => {
-  const render = await page.request.post("api/v1/render", { data: { templateId: "rechnung", payload: invoice } });
+  const render = await page.request.post("api/v1/render", {
+    data: { templateRepoId: "demo", templateId: "rechnung", payload: invoice },
+  });
   expect(render.status()).toBe(200);
   await page.goto(`fertig/${render.headers()["x-render-id"]}`);
   await expect(page.getByRole("heading", { name: "PDF erzeugt" })).toBeVisible();
@@ -323,7 +327,9 @@ test("explains an expired d.velop session on the completion page", async ({ cont
 });
 
 test("downloads single and batch PDFs through the d.velop gateway", async ({ page }) => {
-  const render = await page.request.post("api/v1/render", { data: { templateId: "rechnung", payload: invoice } });
+  const render = await page.request.post("api/v1/render", {
+    data: { templateRepoId: "demo", templateId: "rechnung", payload: invoice },
+  });
   expect(render.status()).toBe(200);
   const renderId = render.headers()["x-render-id"];
   await page.goto(`fertig/${renderId}`);
@@ -333,7 +339,7 @@ test("downloads single and batch PDFs through the d.velop gateway", async ({ pag
   );
 
   await page.getByRole("link", { name: "Serienbrief", exact: true }).click();
-  await page.getByLabel("Vorlage", { exact: true }).selectOption("rechnung");
+  await page.getByLabel("Vorlage", { exact: true }).selectOption("demo/rechnung");
   await expect(page.getByRole("radio", { name: /im DMS ablegen/i })).toHaveCount(0);
   await page.getByRole("button", { name: "Beispieldaten einfügen" }).click();
   await expect(page.getByLabel("Empfänger als JSON-Array")).not.toHaveValue("");

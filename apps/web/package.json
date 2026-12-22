@@ -11,9 +11,9 @@
   },
   "devDependencies": {
     "@base-ui/react": "^1.9.0",
+    "@embedpdf/viewer-react": "3.8.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
-    "@myriaddreamin/typst-ts-renderer": "0.7.0",
     "@myriaddreamin/typst-ts-web-compiler": "0.7.0",
     "@myriaddreamin/typst.ts": "0.7.0",
     "@neoreport/api": "workspace:*",

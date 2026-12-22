@@ -124,3 +124,34 @@ test("keeps a nested selector while dropping an inactive sibling example", () =>
     notice: "Example notice",
   });
 });
+
+test("previews only the focused empty optional text field without changing form values", () => {
+  const schema: RJSFSchema = {
+    type: "object",
+    properties: {
+      customer: {
+        type: "object",
+        properties: { note: { type: "string" }, country: { type: "string", title: "Land" } },
+      },
+    },
+  };
+  const utils = createSchemaUtils(customizeValidator(), schema);
+  const input = { customer: {} };
+  const example = { customer: { note: "Buchhaltung" } };
+  expect(withRequiredExamples(utils, schema, input, example, ["customer", "note"])).toEqual(example);
+  expect(withRequiredExamples(utils, schema, input, example, ["customer", "country"])).toEqual({
+    customer: { country: "‹Land›" },
+  });
+  const entered = { customer: { note: "Versand" } };
+  expect(withRequiredExamples(utils, schema, entered, example, ["customer", "note"])).toEqual(entered);
+  expect(withRequiredExamples(utils, schema, input, example)).toEqual({ customer: {} });
+  expect(input).toEqual({ customer: {} });
+});
+
+test("gives each blank text line a distinct position in the preview", () => {
+  const schema: RJSFSchema = { type: "array", items: { type: "string", title: "Adresszeile" } };
+  const utils = createSchemaUtils(customizeValidator(), schema);
+  const input = ["Musterfirma", "", ""];
+  expect(withRequiredExamples(utils, schema, input, ["A", "B"])).toEqual(["Musterfirma", "B", "‹Adresszeile 3›"]);
+  expect(input).toEqual(["Musterfirma", "", ""]);
+});

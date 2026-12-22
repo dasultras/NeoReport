@@ -12,7 +12,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { writeAudit } from "./admin-audit";
 import { database } from "./db";
 import { errorSchema } from "./errors";
-import { type AppEnv, requireAdmin } from "./rbac";
+import { type AppEnv, requireAction } from "./rbac";
 
 const grantSchema = z.object({
   id: z.string(),
@@ -27,7 +27,7 @@ const grantSchema = z.object({
 const accessRoute = createRoute({
   method: "get",
   path: "/api/v1/admin/mcp-access",
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("credentials")] as const,
   responses: {
     200: { description: "OAuth grants for MCP", content: { "application/json": { schema: z.array(grantSchema) } } },
     401: { description: "No session" },
@@ -38,7 +38,7 @@ const accessRoute = createRoute({
 const revokeRoute = createRoute({
   method: "delete",
   path: "/api/v1/admin/mcp-access/{grantId}",
-  middleware: [requireAdmin] as const,
+  middleware: [requireAction("credentials")] as const,
   request: { params: z.object({ grantId: z.string().min(1) }) },
   responses: {
     204: { description: "MCP grant revoked" },

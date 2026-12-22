@@ -1,0 +1,82 @@
+# Optional consumers of NeoReport's render events: run `camel run events.camel.yaml` in this directory
+- beans:
+    - name: rabbitmq
+      type: org.springframework.amqp.rabbit.connection.CachingConnectionFactory
+      properties:
+        uri: "{{rabbitmq.url}}"
+- routeConfiguration:
+    id: events
+    onException:
+      - onException:
+          exception:
+            - org.apache.camel.http.base.HttpOperationFailedException
+          onWhen:
+            expression:
+              simple:
+                expression: "${exception.statusCode} == 404"
+          handled:
+            constant:
+              expression: "true"
+          steps:
+            # The event reaches every subscriber, the PDF only the API key that ordered it
+            - log:
+                message: "renderId=${exchangeProperty.event[renderId]} result=skipped, PDF expired or ordered with another API key"
+      # The event stays in the queue until the PDF is stored, even while NeoReport is down
+      - onException:
+          exception:
+            - java.lang.Exception
+          redeliveryPolicy:
+            maximumRedeliveries: -1
+            redeliveryDelay: 5000
+            retryAttemptedLogLevel: WARN
+- route:
+    id: ablage
+    routeConfigurationId: events
+    from:
+      uri: spring-rabbitmq
+      parameters:
+        exchangeName: neoreport.events
+        exchangeType: topic
+        queues: neoreport.ablage
+        routingKey: render.succeeded
+      steps:
+        - unmarshal:
+            json: {}
+        - setProperty:
+            name: event
+            expression:
+              simple:
+                expression: "${body}"
+        - removeHeaders:
+            pattern: "*"
+        - setHeader:
+            name: X-API-Key
+            expression:
+              constant:
+                expression: "{{neoreport.api-key}}"
+        - toD:
+            uri: "{{neoreport.url}}/api/v1/batches/${exchangeProperty.event[batchId]}/items/${exchangeProperty.event[renderId]}/pdf"
+            parameters:
+              httpMethod: GET
+        - to:
+            uri: file
+            parameters:
+              directoryName: "{{import.dir}}/outbox"
+              fileName: "${exchangeProperty.event[renderId]}-${exchangeProperty.event[fileName]}"
+        - log:
+            message: "renderId=${exchangeProperty.event[renderId]} result=stored"
+- route:
+    id: monitoring
+    routeConfigurationId: events
+    from:
+      uri: spring-rabbitmq
+      parameters:
+        exchangeName: neoreport.events
+        exchangeType: topic
+        queues: neoreport.monitoring
+        routingKey: render.*
+      steps:
+        - unmarshal:
+            json: {}
+        - log:
+            message: "batchId=${body[batchId]} renderId=${body[renderId]} templateId=${body[templateId]} status=${body[status]}"

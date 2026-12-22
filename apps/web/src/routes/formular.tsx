@@ -1,12 +1,6 @@
 import { defaultFormStateBehavior, isRecord } from "@neoreport/shared/migrate";
 import Form from "@rjsf/core";
-import {
-  createSchemaUtils,
-  toErrorSchema,
-  type RJSFSchema,
-  type RJSFValidationError,
-  type SchemaUtilsType,
-} from "@rjsf/utils";
+import { createSchemaUtils, toErrorSchema, type RJSFSchema, type RJSFValidationError } from "@rjsf/utils";
 import { Link, useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
@@ -21,13 +15,22 @@ import {
   Pencil,
 } from "lucide-react";
 import { use, useEffect, useMemo, useRef, useState } from "react";
-import { fieldId, templates, transformErrors, validator, widgets } from "@/components/rjsf";
+import {
+  type ActiveField,
+  fieldId,
+  fieldPath,
+  templates,
+  transformErrors,
+  validator,
+  widgets,
+} from "@/components/rjsf";
+import { focusLine, ListField } from "@/components/text-list";
 import { DvelopBanner } from "@/components/dvelop-banner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { page } from "@/components/route-fallbacks";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Preview } from "@/components/preview";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -36,19 +39,14 @@ import { useDocumentTitle } from "@/lib/document-title";
 import { saveDocument } from "@/lib/documents";
 import { clientUrl, type DvelopForm, objectParam, repos } from "@/lib/dvelop";
 import { actionErrors, errorToast } from "@/lib/error-texts";
-import { renderPreview } from "@/lib/preview";
-import { withRequiredExamples } from "@/lib/preview-payload";
 
 type FormData = Record<string, unknown>;
 
+const fields = { ArrayField: ListField };
 const uiSchema = { "ui:submitButtonOptions": { norender: true } };
 
 function stepOf(error: RJSFValidationError): string {
-  return error.property?.split(".")[1] ?? "";
-}
-
-function fieldIdOf(error: RJSFValidationError): string {
-  return fieldId(error.property?.slice(1) ?? "");
+  return fieldPath(error).split(".")[0]!;
 }
 
 function missingText(count: number): string {
@@ -69,6 +67,14 @@ function withOptions(schema: RJSFSchema, options: Record<string, string[]>): RJS
 
 function focusField(id: string): boolean {
   const target = document.getElementById(id) ?? document.getElementById(`${id}-0`);
+  if (!target && /_\d+$/.test(id)) {
+    const list = document.getElementById(id.slice(0, id.lastIndexOf("_")));
+    if (list instanceof HTMLTextAreaElement && list.hasAttribute("data-lines")) {
+      const row = Number(id.slice(id.lastIndexOf("_") + 1));
+      focusLine(list, row);
+      return true;
+    }
+  }
   const control = target?.matches("input, select, textarea, button")
     ? target
     : target?.querySelector<HTMLElement>("input, select, textarea, button");
@@ -76,83 +82,9 @@ function focusField(id: string): boolean {
   return Boolean(control);
 }
 
-function Preview({
-  templatePath,
-  title,
-  schemaUtils,
-  example,
-  formData,
-  invalid,
-  className,
-}: {
-  templatePath: string;
-  title: string;
-  schemaUtils: SchemaUtilsType;
-  example: unknown;
-  formData: FormData;
-  invalid: boolean;
-  className?: string;
-}) {
-  const [url, setUrl] = useState<string>();
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let current = true;
-    const timer = setTimeout(async () => {
-      try {
-        const payload = withRequiredExamples(schemaUtils, schemaUtils.getRootSchema(), formData, example);
-        const svg = await renderPreview(templatePath, payload);
-        if (!current) return;
-        setUrl(URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })));
-        setFailed(false);
-      } catch (error) {
-        console.error(error);
-        if (current) setFailed(true);
-      }
-    }, 150);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [templatePath, schemaUtils, example, formData]);
-
-  useEffect(() => () => (url ? URL.revokeObjectURL(url) : undefined), [url]);
-
-  return (
-    <section aria-label="Vorschau" className={cn("flex flex-col gap-3 lg:sticky lg:top-22", className)}>
-      <p
-        aria-live="polite"
-        className={cn("flex items-center gap-2 text-sm", failed || invalid ? "text-warning" : "text-muted-foreground")}
-      >
-        {failed || invalid ? (
-          "Die Vorschau passt noch nicht zu allen Eingaben. Prüfe die markierten Felder."
-        ) : url ? (
-          "Felder, die noch fehlen, zeigt die Vorschau mit Beispielwerten."
-        ) : (
-          <>
-            <Spinner />
-            Vorschau wird geladen…
-          </>
-        )}
-      </p>
-      {url ? (
-        <div
-          tabIndex={0}
-          role="region"
-          aria-label="Vorschauseite"
-          className="max-h-[calc(100svh-9rem)] overflow-auto rounded-lg bg-white ring-1 ring-foreground/10 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
-        >
-          <img src={url} alt={`Vorschau: ${title}`} className="w-full" />
-        </div>
-      ) : (
-        <Skeleton className="aspect-[210/297] rounded-lg" />
-      )}
-    </section>
-  );
-}
-
 function TemplateForm({
   templateId,
+  templateRepoId,
   templatePath,
   schema,
   example,
@@ -163,6 +95,7 @@ function TemplateForm({
   dvelop,
 }: {
   templateId: string;
+  templateRepoId: string;
   templatePath: string;
   schema: RJSFSchema;
   example: unknown;
@@ -175,8 +108,8 @@ function TemplateForm({
   prefillFailed?: boolean;
   dvelop?: DvelopForm;
 }) {
-  const search = useSearch({ from: "/app/vorlagen/$templateId" });
-  const navigate = useNavigate({ from: "/vorlagen/$templateId" });
+  const search = useSearch({ from: "/app/vorlagen/$templateRepoId/$templateId" });
+  const navigate = useNavigate({ from: "/vorlagen/$templateRepoId/$templateId" });
   const schemaUtils = useMemo(() => createSchemaUtils(validator, schema, defaultFormStateBehavior), [schema]);
   const steps = useMemo(
     () =>
@@ -207,6 +140,7 @@ function TemplateForm({
   const [revealAll, setRevealAll] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [storing, setStoring] = useState(false);
+  const [activeField, setActiveField] = useState<ActiveField>();
   const pendingFocus = useRef<string | undefined>(undefined);
   const stepList = useRef<HTMLOListElement>(null);
   // WHY: a retry under the same render id lets the DMS uniqueTag prevent a duplicate
@@ -248,7 +182,13 @@ function TemplateForm({
     transformErrors(raw, formSchema),
   );
   const shown = [
-    ...errors.filter((error) => revealAll || visited.has(stepOf(error)) || touched.has(fieldIdOf(error))),
+    ...errors.filter(
+      (error) =>
+        revealAll ||
+        visited.has(stepOf(error)) ||
+        touched.has(fieldId(fieldPath(error))) ||
+        touched.has(fieldId(fieldPath(error).replace(/\.\d+$/, ""))),
+    ),
     ...serverErrors,
   ];
   const missingIn = (key: string) => errors.filter((error) => stepOf(error) === key).length;
@@ -264,23 +204,28 @@ function TemplateForm({
 
   const goToStep = (index: number) => {
     if (!steps[index]) return;
+    setActiveField(undefined);
     setVisited((previous) => new Set(previous).add(current.key));
     // WHY: the footer button that triggered the change may unmount, focus would fall back to body
     stepList.current?.querySelectorAll("button")[index]?.focus();
     void navigate({ search: (previous) => ({ ...previous, schritt: index + 1 }), resetScroll: false });
   };
 
-  function jumpTo(error: RJSFValidationError) {
+  function jumpTo(path: string) {
+    const key = path.split(".")[0];
+    const index = steps.findIndex((step) => step.key === key);
+    const id = fieldId(path);
+    if (index === stepIndex && view === "eingaben" && focusField(id)) return;
     setView("eingaben");
-    pendingFocus.current = fieldIdOf(error);
-    goToStep(steps.findIndex((step) => step.key === stepOf(error)));
+    pendingFocus.current = id;
+    if (index !== stepIndex) goToStep(index);
   }
 
   function showMissing() {
     const first = errors[0];
     if (!first) return;
     setRevealAll(true);
-    jumpTo(first);
+    jumpTo(fieldPath(first));
   }
 
   function showInvalid(
@@ -292,7 +237,7 @@ function TemplateForm({
     );
     setServerErrors(fieldErrors);
     const first = fieldErrors[0];
-    if (first) jumpTo(first);
+    if (first) jumpTo(fieldPath(first));
     const other = details.flatMap(({ property, message }) => (property || !message ? [] : [message]));
     toast.add({
       ...errorToast(action, 422),
@@ -302,7 +247,9 @@ function TemplateForm({
 
   async function generate() {
     setGenerating(true);
-    const response = await api.api.v1.render.$post({ json: { templateId, payload: formData } }).catch(() => undefined);
+    const response = await api.api.v1.render
+      .$post({ json: { templateRepoId, templateId, payload: formData } })
+      .catch(() => undefined);
     const renderId = response?.ok ? response.headers.get("X-Render-Id") : null;
     if (renderId) {
       await navigate({ to: "/fertig/$documentId", params: { documentId: renderId } });
@@ -323,6 +270,7 @@ function TemplateForm({
     const response = await api.api.v1.dms.store
       .$post({
         json: {
+          templateRepoId,
           templateId,
           payload: formData,
           renderId: retryRenderId.current,
@@ -359,6 +307,7 @@ function TemplateForm({
     }
     const stored = await response.json();
     const document = saveDocument({
+      templateRepoId,
       templateId,
       title,
       fileName: stored.fileName ?? `${templateId}.pdf`,
@@ -383,6 +332,7 @@ function TemplateForm({
           )
         : undefined;
       const request = {
+        templateRepoId,
         contextDocId: form.context.objectId,
         bindingId: form.binding.bindingId,
         mode: isVersion ? ("version" as const) : ("new" as const),
@@ -429,6 +379,7 @@ function TemplateForm({
       }
       const stored = await response.json();
       const document = saveDocument({
+        templateRepoId,
         templateId,
         title,
         fileName: `${templateId}.pdf`,
@@ -637,8 +588,9 @@ function TemplateForm({
             uiSchema={uiSchema}
             formData={formData}
             experimental_defaultFormStateBehavior={defaultFormStateBehavior}
-            formContext={{ step: current.key }}
+            formContext={{ step: current.key, focus: setActiveField }}
             validator={validator}
+            fields={fields}
             templates={templates}
             widgets={widgets}
             extraErrors={toErrorSchema(shown)}
@@ -685,12 +637,15 @@ function TemplateForm({
         </section>
 
         <Preview
+          templateId={templateId}
+          templateRepoId={templateRepoId}
           templatePath={templatePath}
           title={title}
           schemaUtils={schemaUtils}
           example={example}
           formData={formData}
-          invalid={shown.length > 0}
+          activeField={activeField}
+          onSelect={jumpTo}
           className={cn(view === "eingaben" && "max-md:hidden")}
         />
       </div>
@@ -724,14 +679,17 @@ function TemplateNotFound({ templateId }: { templateId: string }) {
 }
 
 export function FormularPage() {
-  const { templateId } = useParams({ from: "/app/vorlagen/$templateId" });
-  const { dokument, repoId, docId, bindingId, version, dmsObjectId } = useSearch({ from: "/app/vorlagen/$templateId" });
-  const template = useLoaderData({ from: "/app/vorlagen/$templateId" });
+  const { templateRepoId, templateId } = useParams({ from: "/app/vorlagen/$templateRepoId/$templateId" });
+  const { dokument, repoId, docId, bindingId, version, dmsObjectId } = useSearch({
+    from: "/app/vorlagen/$templateRepoId/$templateId",
+  });
+  const template = useLoaderData({ from: "/app/vorlagen/$templateRepoId/$templateId" });
   if (!template) return <TemplateNotFound templateId={templateId} />;
 
   return (
     <TemplateForm
-      key={JSON.stringify([templateId, dokument, repoId, docId, bindingId, version, dmsObjectId])}
+      key={JSON.stringify([templateRepoId, templateId, dokument, repoId, docId, bindingId, version, dmsObjectId])}
+      templateRepoId={templateRepoId}
       templateId={templateId}
       {...template}
     />

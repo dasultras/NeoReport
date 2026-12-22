@@ -1,10 +1,10 @@
 import { lstat, mkdir, mkdtemp, rename, rm, stat, unlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import type { Environment } from "@neoreport/shared/env";
+import { dirname, join, posix } from "node:path";
 import { $ } from "bun";
-import { gitEnv, templateRepo } from "./templates";
+import { accessFile, permitted } from "./template-access";
+import { gitEnv, type TemplateRepo } from "./templates";
 
-// INVARIANT: agents only ever write branches under mcp/, so GIT_BRANCH and human branches stay untouched
+// INVARIANT: agents only ever write branches under mcp/, so the published branch and human branches stay untouched
 const branchPattern = /^mcp\/[a-z0-9][a-z0-9-]*(?:[./][a-z0-9][a-z0-9-]*)*$/;
 // Trailing dots/spaces and 8.3 aliases can resolve to a different file on Windows.
 const invalidSegmentPattern = /^[.\s]|[.\s]$|[<>:"\\|?*~\p{Cc}]/u;
@@ -12,20 +12,31 @@ const devicePattern = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²�
 
 type Author = { name: string; email: string };
 
-function branchesDir(): string {
-  return join(dirname(templateRepo().dir), "branches");
+function branchesDir(repo: TemplateRepo): string {
+  return join(
+    dirname(repo.dir),
+    "branches",
+    new Bun.CryptoHasher("sha256")
+      .update(JSON.stringify([repo.source.url, repo.source.branch, repo.source.pushUrl]))
+      .digest("hex"),
+  );
 }
 
-function branchPath(userId: string, branch: string): string {
+function branchPath(repo: TemplateRepo, userId: string, branch: string): string {
   if (!userId.trim()) throw new Error("Missing user id");
   if (branch.length > 64 || !branchPattern.test(branch) || branch.endsWith(".lock")) {
     throw new Error(`Invalid branch name ${JSON.stringify(branch)}, expected e.g. mcp/kunde-a`);
   }
-  return join(branchesDir(), encodeURIComponent(userId), encodeURIComponent(branch));
+  return join(branchesDir(repo), encodeURIComponent(userId), encodeURIComponent(branch));
 }
 
-export async function projectBranchDir(userId: string, branch: string): Promise<string> {
-  const dir = branchPath(userId, branch);
+function remoteBranch(userId: string, branch: string): string {
+  const owner = new Bun.CryptoHasher("sha256").update(userId).digest("hex");
+  return `mcp/${owner}/${branch.slice("mcp/".length)}`;
+}
+
+export async function projectBranchDir(repo: TemplateRepo, userId: string, branch: string): Promise<string> {
+  const dir = branchPath(repo, userId, branch);
   if (!(await stat(dir).catch(() => undefined))) {
     throw new Error(`Unknown project branch ${branch}, create it with create_project_branch first`);
   }
@@ -33,7 +44,12 @@ export async function projectBranchDir(userId: string, branch: string): Promise<
 }
 
 function validSegment(segment: string): boolean {
-  return segment.length > 0 && !invalidSegmentPattern.test(segment) && !devicePattern.test(segment);
+  return (
+    segment.length > 0 &&
+    !accessFile.test(segment) &&
+    !invalidSegmentPattern.test(segment) &&
+    !devicePattern.test(segment)
+  );
 }
 
 export async function repoPath(dir: string, path: string): Promise<string> {
@@ -58,35 +74,47 @@ async function git(dir: string, args: string[], env?: Record<string, string | un
 }
 
 export async function createProjectBranch(
-  env: Environment,
+  repo: TemplateRepo,
   userId: string,
   branch: string,
 ): Promise<{ branch: string; baseCommitSha: string; resumed: boolean }> {
-  const dir = branchPath(userId, branch);
+  const dir = branchPath(repo, userId, branch);
   if (await stat(dir).catch(() => undefined)) {
     return { branch, baseCommitSha: (await git(dir, ["rev-parse", "refs/neoreport/base"])).trim(), resumed: true };
   }
   await mkdir(dirname(dir), { recursive: true });
-  const gitOptions = await gitEnv(env, branchesDir());
-  const pushRemote = env.GIT_MCP_PUSH_URL ?? env.GIT_REPO_URL;
-  const remoteExists =
-    (await $`git ls-remote --exit-code --heads ${pushRemote} ${branch}`.env(gitOptions).quiet().nothrow()).exitCode ===
-    0;
-  const cloneRemote = remoteExists ? pushRemote : env.GIT_REPO_URL;
-  const cloneBranch = remoteExists ? branch : env.GIT_BRANCH;
+  const gitOptions = await gitEnv(repo.source, branchesDir(repo));
+  const pushRemote = repo.source.pushUrl ?? repo.source.url;
+  const personal = remoteBranch(userId, branch);
+  const refs = await $`git ls-remote --exit-code --heads ${pushRemote} refs/heads/${personal}`
+    .env(gitOptions)
+    .quiet()
+    .nothrow();
+  const remoteExists = refs.exitCode === 0;
+  const cloneRemote = remoteExists ? pushRemote : repo.source.url;
+  const cloneBranch = remoteExists ? personal : repo.source.branch;
   // INVARIANT: "~" never occurs in branch names, and only a fully prepared clone is renamed to dir, so resume never sees a half-set-up branch
   const staging = await mkdtemp(join(dirname(dir), "~"));
   try {
     await git(
       dirname(dir),
-      ["clone", "--quiet", "--depth", "1", "--single-branch", "--branch", cloneBranch, cloneRemote, staging],
+      [
+        "clone",
+        "--quiet",
+        ...(remoteExists ? [] : ["--depth", "1"]),
+        "--single-branch",
+        "--branch",
+        cloneBranch,
+        cloneRemote,
+        staging,
+      ],
       gitOptions,
       cloneRemote,
     );
     // WHY: Typst can read /.git/config under --root, so drop the remote URL with any embedded token
     await git(staging, ["remote", "remove", "origin"]);
     await git(staging, ["update-ref", "refs/neoreport/base", "HEAD"]);
-    if (!remoteExists) await git(staging, ["switch", "--quiet", "--create", branch]);
+    await git(staging, ["branch", "--move", branch]);
     await rename(staging, dir);
   } catch (error) {
     await rm(staging, { recursive: true, force: true });
@@ -95,8 +123,14 @@ export async function createProjectBranch(
   return { branch, baseCommitSha: (await git(dir, ["rev-parse", "HEAD"])).trim(), resumed: remoteExists };
 }
 
-export async function writeProjectFile(userId: string, branch: string, path: string, content: string): Promise<void> {
-  const dir = await projectBranchDir(userId, branch);
+export async function writeProjectFile(
+  repo: TemplateRepo,
+  userId: string,
+  branch: string,
+  path: string,
+  content: string,
+): Promise<void> {
+  const dir = await projectBranchDir(repo, userId, branch);
   const file = await repoPath(dir, path);
   if (path.endsWith(".json")) {
     try {
@@ -110,13 +144,14 @@ export async function writeProjectFile(userId: string, branch: string, path: str
 }
 
 export async function editProjectFile(
+  repo: TemplateRepo,
   userId: string,
   branch: string,
   path: string,
   oldText: string,
   newText: string,
 ): Promise<void> {
-  const file = Bun.file(await repoPath(await projectBranchDir(userId, branch), path));
+  const file = Bun.file(await repoPath(await projectBranchDir(repo, userId, branch), path));
   if (!(await file.exists())) throw new Error(`Not found: ${path}, see list_repo_files for existing files`);
   const text = await file.text();
   if (text.includes("\0")) throw new Error(`Not a text file: ${path}`);
@@ -128,11 +163,22 @@ export async function editProjectFile(
       `old_text matches ${matches} in ${path}, expected exactly once: read the file with read_repo_file and ${hint}`,
     );
   }
-  await writeProjectFile(userId, branch, path, text.slice(0, first) + newText + text.slice(first + oldText.length));
+  await writeProjectFile(
+    repo,
+    userId,
+    branch,
+    path,
+    text.slice(0, first) + newText + text.slice(first + oldText.length),
+  );
 }
 
-export async function deleteProjectFile(userId: string, branch: string, path: string): Promise<void> {
-  const file = await repoPath(await projectBranchDir(userId, branch), path);
+export async function deleteProjectFile(
+  repo: TemplateRepo,
+  userId: string,
+  branch: string,
+  path: string,
+): Promise<void> {
+  const file = await repoPath(await projectBranchDir(repo, userId, branch), path);
   const entry = await lstat(file).catch(() => undefined);
   if (!entry) throw new Error(`Not found: ${path}, see list_repo_files for existing files`);
   if (!entry.isFile()) throw new Error(`Not a file: ${path}`);
@@ -152,9 +198,36 @@ export async function listRepoFiles(dir: string, prefix = ""): Promise<string[]>
     .toSorted();
 }
 
-export async function diffProjectBranch(userId: string, branch: string): Promise<{ status: string; diff: string }> {
-  const dir = await projectBranchDir(userId, branch);
+export function allowedPaths(
+  repo: TemplateRepo,
+  paths: string[],
+  groups: ReadonlySet<string>,
+  action: "edit" | "publish",
+): boolean {
+  return (
+    paths.length > 0 &&
+    paths.every(
+      (path) =>
+        path.split("/").every(validSegment) &&
+        permitted(repo, path.includes("/") ? posix.dirname(path) : "", groups, action),
+    )
+  );
+}
+
+async function stage(repo: TemplateRepo, groups: ReadonlySet<string>, dir: string) {
   await git(dir, ["add", "--all"]);
+  const paths = await git(dir, ["diff", "--cached", "--name-only", "--no-renames", "-z", "refs/neoreport/base"]);
+  if (paths && !allowedPaths(repo, paths.split("\0").filter(Boolean), groups, "edit")) throw new Error("Forbidden");
+}
+
+export async function diffProjectBranch(
+  repo: TemplateRepo,
+  groups: ReadonlySet<string>,
+  userId: string,
+  branch: string,
+): Promise<{ status: string; diff: string }> {
+  const dir = await projectBranchDir(repo, userId, branch);
+  await stage(repo, groups, dir);
   return {
     status: await git(dir, ["status", "--short"]),
     diff: await git(dir, ["diff", "--cached", "refs/neoreport/base"]),
@@ -162,7 +235,8 @@ export async function diffProjectBranch(userId: string, branch: string): Promise
 }
 
 export async function commitProjectBranch(
-  env: Environment,
+  repo: TemplateRepo,
+  groups: ReadonlySet<string>,
   userId: string,
   branch: string,
   message: string,
@@ -170,8 +244,8 @@ export async function commitProjectBranch(
   push: boolean,
 ): Promise<{ branch: string; commitSha: string; pushed: boolean }> {
   if (!message.trim()) throw new Error("Commit message must not be empty");
-  const dir = await projectBranchDir(userId, branch);
-  await git(dir, ["add", "--all"]);
+  const dir = await projectBranchDir(repo, userId, branch);
+  await stage(repo, groups, dir);
   const staged = (await $`git -C ${dir} diff --cached --quiet`.quiet().nothrow()).exitCode !== 0;
   if (staged) {
     await git(dir, [
@@ -189,12 +263,12 @@ export async function commitProjectBranch(
     throw new Error("Nothing to commit");
   }
   if (push) {
-    const remote = env.GIT_MCP_PUSH_URL ?? env.GIT_REPO_URL;
+    const remote = repo.source.pushUrl ?? repo.source.url;
     // INVARIANT: an explicit refspec without "+" pushes only this branch and never forces
     await git(
       dir,
-      ["push", "--quiet", remote, `refs/heads/${branch}:refs/heads/${branch}`],
-      await gitEnv(env, branchesDir()),
+      ["push", "--quiet", remote, `refs/heads/${branch}:refs/heads/${remoteBranch(userId, branch)}`],
+      await gitEnv(repo.source, branchesDir(repo)),
       remote,
     );
   }

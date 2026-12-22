@@ -31,7 +31,7 @@ import {
   auditPeriods,
   auditSince,
 } from "@/lib/admin-filters";
-import { api, appBase, me } from "@/lib/api";
+import { adminPages, api, appBase, me } from "@/lib/api";
 import { findDocument, loadDocument } from "@/lib/documents";
 import { loadDvelopContext, loadDvelopForm } from "@/lib/dvelop";
 
@@ -61,11 +61,26 @@ const anmeldenRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "anmelden",
   beforeLoad: async () => {
-    if (!new URLSearchParams(window.location.search).has("sig") && (await me)) {
+    const search = new URLSearchParams(window.location.search);
+    if (
+      search.has("setup") ||
+      window.location.hash.startsWith("#setup=") ||
+      search.has("oidc") ||
+      search.get("error") === "oidc_link" ||
+      window.location.hash.startsWith("#recovery=")
+    )
+      return;
+    if (!search.has("sig") && (await me)?.sessionSource === "oidc") {
       throw redirect({ to: "/", replace: true });
     }
   },
   component: lazyRouteComponent(() => import("@/routes/anmelden"), "AnmeldenPage"),
+});
+
+const verknuepfenRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "verknuepfen",
+  component: lazyRouteComponent(() => import("@/routes/verknuepfen"), "VerknuepfenPage"),
 });
 
 const zugriffRoute = createRoute({
@@ -120,11 +135,11 @@ const alfrescoRoute = createRoute({
   path: "alfresco/$objectId",
   pendingComponent: FormularPending,
   loader: async ({ params: { objectId } }) => {
-    const { templateId, isFolder } = await alfrescoNode(objectId);
-    if (isFolder || !templateId) throw new Error("Das ist kein NeoReport-Dokument.");
+    const { templateRepoId, templateId, isFolder } = await alfrescoNode(objectId);
+    if (isFolder || !templateRepoId || !templateId) throw new Error("Das ist kein NeoReport-Dokument.");
     throw redirect({
-      to: "/vorlagen/$templateId",
-      params: { templateId },
+      to: "/vorlagen/$templateRepoId/$templateId",
+      params: { templateRepoId, templateId },
       search: { dmsObjectId: objectId },
       replace: true,
     });
@@ -142,7 +157,7 @@ const startRoute = createRoute({
   loader: async ({ deps: { alfrescoFolder } }) => {
     const folder = alfrescoFolder ? await alfrescoNode(alfrescoFolder) : undefined;
     if (folder && !folder.isFolder) throw new Error("Das Ziel ist kein Alfresco-Ordner.");
-    const response = await api.api.v1.templates.$get().catch(() => undefined);
+    const response = await api.api.v1.templates.$get({ query: {} }).catch(() => undefined);
     if (!response?.ok) throw new Error("Die Vorlagen konnten nicht geladen werden.");
     return { templates: await response.json(), folderName: folder?.name };
   },
@@ -154,7 +169,7 @@ export type DvelopSearch = { repoId?: string; docId?: string; bindingId?: string
 
 const formularRoute = createRoute({
   getParentRoute: () => appRoute,
-  path: "vorlagen/$templateId",
+  path: "vorlagen/$templateRepoId/$templateId",
   gcTime: 0,
   validateSearch: (
     search: Record<string, unknown>,
@@ -175,9 +190,14 @@ const formularRoute = createRoute({
     bindingId,
     version,
   }),
-  loader: async ({ params: { templateId }, deps: { dmsObjectId, dokument, repoId, docId, bindingId, version } }) => {
+  loader: async ({
+    params: { templateRepoId, templateId },
+    deps: { dmsObjectId, dokument, repoId, docId, bindingId, version },
+  }) => {
     const [template, dms, document] = await Promise.all([
-      api.api.v1.templates[":templateId"].$get({ param: { templateId } }).catch(() => undefined),
+      api.api.v1.templates[":templateRepoId"][":templateId"]
+        .$get({ param: { templateRepoId, templateId } })
+        .catch(() => undefined),
       api.api.v1.dms.status.$get().catch(() => undefined),
       dokument ? (findDocument(dokument) ?? loadDocument(dokument)) : undefined,
     ]);
@@ -189,14 +209,14 @@ const formularRoute = createRoute({
     const dmsStatus = await dms.json();
     const dvelop =
       dmsStatus.adapter === "dvelop" && repoId && docId && bindingId
-        ? await loadDvelopForm(repoId, docId, bindingId, version)
+        ? await loadDvelopForm(templateRepoId, repoId, docId, bindingId, version)
         : undefined;
     const prefill =
       dmsObjectId && dmsStatus.enabled && dmsStatus.adapter !== "dvelop"
         ? await api.api.v1.dms.objects[":objectId"].prefill
             .$get({
               param: { objectId: encodeURIComponent(dmsObjectId) },
-              query: { templateId },
+              query: { templateRepoId, templateId },
             })
             .catch(() => undefined)
         : undefined;
@@ -208,7 +228,9 @@ const formularRoute = createRoute({
       schema: schema as RJSFSchema,
       example,
       documentPayload:
-        typeof document === "object" && document.templateId === templateId ? document.payload : undefined,
+        typeof document === "object" && document.templateRepoId === templateRepoId && document.templateId === templateId
+          ? document.payload
+          : undefined,
       dms: dmsStatus,
       prefill: prefill?.ok ? await prefill.json() : undefined,
       prefillFailed: Boolean(dmsObjectId && dmsStatus.enabled && !prefill?.ok),
@@ -277,7 +299,7 @@ const serienbriefRoute = createRoute({
   path: "serienbrief",
   loader: async () => {
     const [templates, dms, batches] = await Promise.all([
-      api.api.v1.templates.$get().catch(() => undefined),
+      api.api.v1.templates.$get({ query: { usage: "batch" } }).catch(() => undefined),
       api.api.v1.dms.status.$get().catch(() => undefined),
       api.api.v1.batches.$get().catch(() => undefined),
     ]);
@@ -294,23 +316,40 @@ const serienbriefBatchRoute = createRoute({
   loader: async ({ params: { batchId } }) => {
     const [batch, templates] = await Promise.all([
       api.api.v1.batches[":batchId"].$get({ param: { batchId } }).catch(() => undefined),
-      api.api.v1.templates.$get().catch(() => undefined),
+      api.api.v1.templates.$get({ query: {} }).catch(() => undefined),
     ]);
     if (batch && !batch.ok && batch.status < 500) return undefined;
     if (!batch?.ok || !templates?.ok) throw new Error("Der Serienbrief konnte nicht geladen werden.");
     const detail = await batch.json();
-    const title = (await templates.json()).find((entry) => entry.id === detail.templateId)?.title;
+    const title = (await templates.json()).find(
+      (entry) => entry.templateRepoId === detail.templateRepoId && entry.id === detail.templateId,
+    )?.title;
     return { ...detail, title: title ?? detail.templateId };
   },
   pendingComponent: SerienbriefBatchPending,
   component: lazyRouteComponent(() => import("@/routes/serienbrief"), "SerienbriefBatchPage"),
 });
 
+const pruefungRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "pruefung",
+  gcTime: 0,
+  beforeLoad: async () => {
+    if (!(await me)?.canReview) throw redirect({ to: "/", replace: true });
+  },
+  loader: async ({ abortController }) => {
+    const response = await api.api.v1["template-reviews"].$get({}, { init: { signal: abortController.signal } });
+    if (!response.ok) throw new Error("Die offenen Prüfungen konnten nicht geladen werden.");
+    return response.json();
+  },
+  component: lazyRouteComponent(() => import("@/routes/pruefung"), "PruefungPage"),
+});
+
 const verwaltungRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "verwaltung",
   beforeLoad: async () => {
-    if ((await me)?.role !== "admin") throw redirect({ to: "/", replace: true });
+    if (!adminPages(await me).length) throw redirect({ to: "/", replace: true });
   },
   component: lazyRouteComponent(() => import("@/routes/verwaltung/layout"), "VerwaltungLayout"),
 });
@@ -318,8 +357,8 @@ const verwaltungRoute = createRoute({
 const verwaltungIndexRoute = createRoute({
   getParentRoute: () => verwaltungRoute,
   path: "/",
-  beforeLoad: () => {
-    throw redirect({ to: "/verwaltung/vorlagen", replace: true });
+  beforeLoad: async () => {
+    throw redirect({ to: adminPages(await me)[0] ?? "/", replace: true });
   },
 });
 
@@ -346,15 +385,17 @@ const verwaltungAuftraegeListRoute = createRoute({
     const [list, templates] = await Promise.all([
       api.api.v1.admin.batches.$get().catch(() => undefined),
       api.api.v1.templates
-        .$get()
+        .$get({ query: {} })
         .then(async (response) => (response.ok ? response.json() : []))
         .catch(() => []),
     ]);
     if (!list?.ok) throw new Error("Die Aufträge konnten nicht geladen werden.");
-    const titles = new Map(templates.map((entry) => [entry.id, entry.title]));
+    const titles = new Map(
+      templates.map((entry) => [`${entry.templateRepoId}/${entry.id}`, `${entry.title} · ${entry.repositoryName}`]),
+    );
     return (await list.json()).map((batch) => ({
       ...batch,
-      title: titles.get(batch.templateId) ?? batch.templateId,
+      title: titles.get(`${batch.templateRepoId}/${batch.templateId}`) ?? batch.templateId,
     }));
   },
   pendingComponent: VerwaltungAuftraegePending,
@@ -423,6 +464,22 @@ const verwaltungProtokollRoute = createRoute({
   errorComponent: ErrorState,
 });
 
+const verwaltungGruppenRoute = createRoute({
+  getParentRoute: () => verwaltungRoute,
+  path: "gruppen",
+  loader: async ({ abortController }) => {
+    const response = await api.api.v1.admin.groups.$get({}, { init: { signal: abortController.signal } });
+    if (!response.ok) throw new Error("Die Gruppen konnten nicht geladen werden.");
+    const directory = await response.json();
+    if ((await me)?.role !== "admin") return { ...directory, roleState: undefined };
+    const roles = await api.api.v1.admin.roles.$get({}, { init: { signal: abortController.signal } });
+    if (!roles.ok) throw new Error("Die Rollen konnten nicht geladen werden.");
+    return { ...directory, roleState: await roles.json() };
+  },
+  component: lazyRouteComponent(() => import("@/routes/verwaltung/gruppen"), "VerwaltungGruppenPage"),
+  errorComponent: ErrorState,
+});
+
 const verwaltungZugaengeRoute = createRoute({
   getParentRoute: () => verwaltungRoute,
   path: "zugaenge",
@@ -433,7 +490,12 @@ const verwaltungZugaengeRoute = createRoute({
     ])
       .then(async ([keys, grants]) => {
         if (!keys.ok || !grants.ok) throw new Error();
-        return { keys: await keys.json(), grants: await grants.json() };
+        const oidc =
+          (await me)?.role === "admin"
+            ? await api.api.v1.admin.oidc.$get({}, { init: { signal: abortController.signal } })
+            : undefined;
+        if (oidc && !oidc.ok) throw new Error();
+        return { keys: await keys.json(), grants: await grants.json(), oidc: await oidc?.json() };
       })
       .catch(() => {
         throw new Error("Die Zugänge konnten nicht geladen werden.");
@@ -445,6 +507,7 @@ const verwaltungZugaengeRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   anmeldenRoute,
+  verknuepfenRoute,
   zugriffRoute,
   dvelopRoute.addChildren([dvelopPageRoute]),
   appRoute.addChildren([
@@ -455,9 +518,11 @@ const routeTree = rootRoute.addChildren([
     importRoute,
     serienbriefRoute,
     serienbriefBatchRoute,
+    pruefungRoute,
     verwaltungRoute.addChildren([
       verwaltungIndexRoute,
       verwaltungVorlagenRoute,
+      verwaltungGruppenRoute,
       verwaltungAuftraegeListRoute.addChildren([verwaltungAuftraegeRoute]),
       verwaltungProtokollRoute,
       verwaltungZugaengeRoute,

@@ -164,7 +164,7 @@ test("records the NeoReport demo scenes from development fixtures", async ({ pag
   });
 
   await page.goto("/serienbrief");
-  await page.getByLabel("Vorlage").selectOption("rechnung");
+  await page.getByLabel("Vorlage").selectOption("demo/rechnung");
   const examples = page.getByRole("button", { name: "Beispieldaten einfügen" });
   await record(page, "serienbrief", async () => {
     await page.waitForTimeout(2250);
@@ -173,7 +173,9 @@ test("records the NeoReport demo scenes from development fixtures", async ({ pag
     await page.waitForTimeout(5300);
   });
 
-  const pdf = await page.request.post("/api/v1/render", { data: { templateId: "rechnung", payload: invoice } });
+  const pdf = await page.request.post("/api/v1/render", {
+    data: { templateRepoId: "demo", templateId: "rechnung", payload: invoice },
+  });
   expect(pdf.ok()).toBe(true);
   await page.goto("/import");
   const upload = page.locator('input[type="file"]');

@@ -31,6 +31,8 @@ Die lokale Demo nutzt ACS Community 25.2.0 mit Solr, Keycloak auf Port 8180 und 
 
 Konfiguriere `DMS_ADAPTER=alfresco`, `ALFRESCO_URL` für das Repository einschließlich `/alfresco` und `ALFRESCO_APP_URL` für ACA. NeoReport und ACA verwenden denselben OIDC Provider. Das Repository muss die Access Tokens der Benutzer akzeptieren. Die API greift mit dem Token des angemeldeten Benutzers auf das Repository zu.
 
+NeoReport speichert die Quelle als `nr:templateRepoId` und die stabile Vorlagen-ID als `nr:templateId`. Beim Bearbeiten müssen beide Werte mit dem PDF übereinstimmen. Die Vorlage muss für die Person freigegeben sein. Die Schreibrechte am Ziel prüft Alfresco. Das Demo-Setup ordnet beide Testkonten über ihre festen Keycloak-IDs der lokalen Gruppe „Alfresco-Demo“ zu.
+
 Das [Content Model](../../dev/alfresco/model.xml) legt die Felder für Kundenordner und verwaltete PDFs fest. Ordne im Vorlagenschema über `x-dms-property` die passenden Felder zu. Die Demo verwendet `nr:customer`, `nr:customerNumber`, `nr:costCenter`, `nr:invoiceNumber` und `nr:invoiceDate`. NeoReport setzt `nr:templateId` und `nr:renderId` selbst. Beim Bearbeiten liest NeoReport die Formulardaten aus dem PDF der geöffneten Version und ergänzt interne Felder wie die Kostenstelle aus Alfresco.
 
 Vor dem Speichern einer neuen Version sperrt NeoReport das Dokument kurz und vergleicht die Versionsnummer mit dem Stand beim Öffnen. Bei einem Konflikt kannst du deine Eingaben als PDF sichern. Öffne danach die aktuelle Version in ACA.
