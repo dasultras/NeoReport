@@ -93,7 +93,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Install Chromium
         run: bun x --no-install playwright install --with-deps chromium
-      - name: Start PostgreSQL, Dev-OIDC and Paperless-ngx
+      - name: Start PostgreSQL, Dev-OIDC, Paperless-ngx and RabbitMQ
         run: docker compose -f compose.dev.yml up -d --wait
       - name: Playwright E2E tests
         id: e2e

@@ -20,7 +20,7 @@
           steps:
             # The event reaches every subscriber, the PDF only the API key that ordered it
             - log:
-                message: "renderId=${exchangeProperty.event[renderId]} result=skipped, PDF expired or ordered with another API key"
+                message: "renderId=${exchangeProperty.event[renderId]} result=skipped, no PDF for this API key"
       # The event stays in the queue until the PDF is stored, even while NeoReport is down
       - onException:
           exception:

@@ -29,6 +29,17 @@ services:
       timeout: 2s
       retries: 20
 
+  rabbitmq:
+    image: rabbitmq:4.4.2-management-alpine
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
   redis:
     image: redis:8.12.2-alpine
     healthcheck:

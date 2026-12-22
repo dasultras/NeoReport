@@ -23,7 +23,7 @@ Bun monorepo, early development: breaking changes allowed. Architecture and stac
 
 ## Commands
 
-- `bun run dev`: PostgreSQL (`5432`), Dev-OIDC (`9090`) and Paperless-ngx (`8000`) via Docker, API (`3000`), web (`5173`, proxies `/api`). `bun run dev:apps`: apps only.
+- `bun run dev`: PostgreSQL (`5432`), Dev-OIDC (`9090`), Paperless-ngx (`8000`) and RabbitMQ (`5672`, UI `15672`) via Docker, API (`3000`), web (`5173`, proxies `/api`). `bun run dev:apps`: apps only.
 - Schema changes: `bun run db:generate`; the API applies migrations on start, `bun run db:migrate` without it.
 - Iterate with `bun test <path>`. Run `bun run verify` and `bun run test` before pushing. The root verify runs `bun check` across workspaces and E2E, `bun lint`, and `bun fmt --check`. The standalone Xential tooling runs `bun check` from `scripts/xential`.
 - The API clones the repositories from `TEMPLATE_REPOSITORIES` and the admin UI on start and renders with the Typst CLI, so git, Typst 0.14.2 and `pdftotext` (poppler-utils, page text in MCP previews) must be on `PATH`. `apps/api/src/templates.test.ts` also needs Docker for veraPDF, `apps/api/src/dvelop.test.ts` PostgreSQL from `compose.dev.yml` to create a throwaway database.
