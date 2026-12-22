@@ -26,8 +26,8 @@
     "init-env": "bun dev/init-env.ts"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0",
-    "@types/bun": "^1.4.5",
+    "@playwright/test": "^1.66.1",
+    "@types/bun": "^1.5.0",
     "oxlint": "1.94.0"
   },
   "engines": {

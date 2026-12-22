@@ -13,22 +13,22 @@
     "test": "bun test --isolate"
   },
   "dependencies": {
-    "@better-auth/api-key": "1.7.30",
-    "@better-auth/cimd": "1.7.30",
-    "@better-auth/mcp": "1.7.30",
-    "@hono/bun": "1.0.1",
+    "@better-auth/api-key": "1.7.31",
+    "@better-auth/cimd": "1.7.31",
+    "@better-auth/mcp": "1.7.31",
+    "@hono/bun": "1.0.2",
     "@hono/zod-openapi": "^1.6.4",
-    "@modelcontextprotocol/server": "2.5.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "@neoreport/adapter-alfresco": "workspace:*",
     "@neoreport/adapter-dvelop": "workspace:*",
     "@neoreport/adapter-paperless": "workspace:*",
     "@neoreport/shared": "workspace:*",
     "@rjsf/utils": "^6.11.1",
     "@rjsf/validator-ajv8": "^6.11.1",
-    "@scalar/hono-api-reference": "^0.12.31",
-    "better-auth": "^1.7.30",
+    "@scalar/hono-api-reference": "^0.12.34",
+    "better-auth": "^1.7.31",
     "drizzle-orm": "^0.45.4",
-    "hono": "^5.0.1",
-    "pg-boss": "^12.41.0"
+    "hono": "^5.0.3",
+    "pg-boss": "^12.43.0"
   }
 }
