@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit",
+    "check": "bun check --no-script",
     "studio": "remotion studio src/index.tsx"
   },
   "dependencies": {
@@ -18,7 +18,6 @@
   "devDependencies": {
     "@types/node": "26.6.12",
     "@types/react": "19.3.3",
-    "@types/react-dom": "19.3.0",
-    "typescript": "7.0.2"
+    "@types/react-dom": "19.3.0"
   }
 }
