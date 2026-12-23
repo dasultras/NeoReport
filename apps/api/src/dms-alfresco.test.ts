@@ -1,7 +1,14 @@
 import { afterAll, beforeEach, expect, spyOn, test } from "bun:test";
 import * as alfresco from "@neoreport/adapter-alfresco";
 import { auditEvent, render as renders } from "@neoreport/shared/db/schema";
-import { DmsConflictError, DmsNotFoundError, DmsSessionExpiredError, DmsValidationError } from "@neoreport/shared/dms";
+import {
+  DmsConflictError,
+  DmsPermissionError,
+  DmsPartialWriteError,
+  DmsNotFoundError,
+  DmsSessionExpiredError,
+  DmsValidationError,
+} from "@neoreport/shared/dms";
 import { eq } from "drizzle-orm";
 import { setupDms } from "./test-dms";
 
@@ -32,10 +39,9 @@ beforeEach(() => {
       ...file,
       locked: false,
       managed: true,
+      template,
       href: baseUrl,
       properties: {
-        "nr:templateRepoId": "demo",
-        "nr:templateId": "rechnung",
         Kundennummer: "K-2",
         Kostenstelle: "9000",
       },
@@ -78,6 +84,25 @@ test("launch and prefill distinguish folders from managed documents and restore 
   });
 });
 
+test("a file without a matching template cannot supply prefill data", async () => {
+  adapter.getContext = async () => ({
+    ...file,
+    locked: false,
+    managed: false,
+    properties: { Kundennummer: "private" },
+  });
+  expect((await get(launch)).status).toBe(404);
+  expect((await get(prefill(objectId))).status).toBe(404);
+  adapter.getContext = async () => ({
+    ...file,
+    locked: false,
+    managed: true,
+    template: { ...template, templateId: "other" },
+    properties: {},
+  });
+  expect((await get(prefill(objectId))).status).toBe(404);
+});
+
 test("launch, prefill and envelope hide documents without template access", async () => {
   const missing = crypto.randomUUID();
   await Promise.all(
@@ -96,7 +121,7 @@ test("launch, prefill and envelope hide documents without template access", asyn
 test("create returns the receipt and audits the render", async () => {
   const renderId = crypto.randomUUID();
   adapter.store = async (_, request) => {
-    expect(request).toMatchObject({ target: "create", parentId, renderId, fileName });
+    expect(request).toMatchObject({ ...template, target: "create", parentId, renderId, fileName });
     return receipt;
   };
   const saved = await store(renderId);
@@ -119,6 +144,12 @@ test("create recovers by tag before success and replays the original version aft
   const failed = await store(renderId);
   expect(failed.status).toBe(502);
   expect(await failed.json()).toEqual({ error: "Lost response", renderId });
+  adapter.findByUniqueTag = async () => {
+    throw new DmsNotFoundError("search unavailable");
+  };
+  const lookup = await store(renderId);
+  expect(lookup.status).toBe(502);
+  expect(await lookup.json()).toEqual({ error: "search unavailable", renderId });
   adapter.findByUniqueTag = async (_, id) => (id === renderId ? receipt : undefined);
   const recovered = await store(renderId);
   expect(recovered.status).toBe(200);
@@ -133,7 +164,12 @@ test("create recovers by tag before success and replays the original version aft
 test("a partial version keeps both IDs and can finish with the same render ID", async () => {
   const renderId = crypto.randomUUID();
   adapter.store = async () => {
-    throw new alfresco.AlfrescoPartialWriteError(receipt, new Error("metadata"));
+    throw new DmsPartialWriteError(
+      receipt,
+      "Alfresco saved the PDF but did not complete the update",
+      "partial",
+      new Error("metadata"),
+    );
   };
   const partial = await store(renderId, version);
   expect(partial.status).toBe(502);
@@ -160,7 +196,7 @@ test("a partial version keeps both IDs and can finish with the same render ID", 
 });
 
 test.each([
-  [new alfresco.AlfrescoPermissionError(), 403],
+  [new DmsPermissionError(), 403],
   [new DmsSessionExpiredError(baseUrl), 401],
   [new DmsNotFoundError("missing"), 404],
 ] as const)("maps %s across all routes", async (error, status) => {
@@ -175,7 +211,14 @@ test.each([
     await store(crypto.randomUUID()),
   ];
   for (const response of responses) expect(response.status).toBe(status);
-  if (status !== 404) expect(await Promise.all(responses.map((response) => response.text()))).toEqual(["", "", "", ""]);
+  const bodies = await Promise.all(responses.map((response) => response.text()));
+  if (status !== 404) return expect(bodies).toEqual(["", "", "", ""]);
+  expect(bodies).toEqual([
+    "",
+    '{"error":"missing"}',
+    '{"error":"Unknown DMS object"}',
+    '{"error":"Unknown DMS object"}',
+  ]);
 });
 
 test("store reports conflicts with render ID and validation failures with field details", async () => {
@@ -193,4 +236,21 @@ test("store reports conflicts with render ID and validation failures with field 
   const invalid = await store(crypto.randomUUID());
   expect(invalid.status).toBe(422);
   expect(await invalid.json()).toEqual({ error: "Invalid DMS properties", details });
+});
+
+test("replaying a deleted document returns 404 without recreating it", async () => {
+  const renderId = crypto.randomUUID();
+  let writes = 0;
+  adapter.store = async () => {
+    writes++;
+    return receipt;
+  };
+  expect((await store(renderId)).status).toBe(201);
+  adapter.getContext = async () => {
+    throw new DmsNotFoundError("missing");
+  };
+  const replay = await store(renderId);
+  expect(replay.status).toBe(404);
+  expect(await replay.json()).toEqual({ error: "missing", renderId });
+  expect(writes).toBe(1);
 });

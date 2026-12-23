@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
-import { PaperlessTaskFailedError, PaperlessUploadUnknownError } from "@neoreport/adapter-paperless";
 import { render as renders } from "@neoreport/shared/db/schema";
-import { DmsNotFoundError } from "@neoreport/shared/dms";
+import { DmsNotFoundError, DmsTaskFailedError, DmsUploadUnknownError } from "@neoreport/shared/dms";
 import { eq, sql } from "drizzle-orm";
 import { setupDms } from "./test-dms";
 
@@ -68,7 +67,7 @@ test("a lost Paperless response can be retried during and after upload without d
     await Promise.race([started.promise, first]);
     const retry = await store(renderId);
     expect(retry.status).toBe(409);
-    expect(await retry.json()).toMatchObject({ renderId, reason: "in-progress" });
+    expect(await retry.json()).toEqual({ renderId, reason: "in-progress", error: "Paperless upload in progress" });
   } finally {
     release.resolve();
   }
@@ -109,7 +108,7 @@ test("an upload with an unknown outcome is not repeated while Paperless may stil
   adapter.findByUniqueTag = async () => undefined;
   adapter.store = async () => {
     uploads++;
-    throw new PaperlessUploadUnknownError("Gateway Timeout");
+    throw new DmsUploadUnknownError("Gateway Timeout");
   };
   const responses = [await store(renderId), await store(renderId)];
   expect(responses.map(({ status }) => status)).toEqual([409, 409]);
@@ -123,7 +122,7 @@ test("a late failure keeps the task of the request that took over", async () => 
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   adapter.findByUniqueTag = async () => undefined;
-  adapter.taskResult = async () => undefined;
+  adapter.tasks.result = async () => undefined;
   adapter.store = async () => {
     started.resolve();
     await release.promise;
@@ -162,9 +161,9 @@ test("a polling interruption resumes the accepted Paperless task even after the 
     .update(renders)
     .set({ updatedAt: sql`now() - interval '1 hour'` })
     .where(eq(renders.id, renderId));
-  adapter.taskResult = async () => undefined;
+  adapter.tasks.result = async () => undefined;
   expect((await store(renderId)).status).toBe(409);
-  adapter.taskResult = async (id) => (id === "task-1" ? { objectId: "46" } : undefined);
+  adapter.tasks.result = async (id) => (id === "task-1" ? { objectId: "46" } : undefined);
   const replay = await store(renderId);
   expect(replay.status).toBe(200);
   expect(await replay.json()).toMatchObject({ renderId, objectId: "46" });
@@ -176,12 +175,17 @@ test("an abandoned render without a Paperless task or tag can be claimed only on
   adapter.findByUniqueTag = async () => undefined;
   adapter.store = async (_, _request, accepted) => {
     await accepted?.("failed-task");
-    throw new PaperlessTaskFailedError("Rejected");
+    throw new DmsTaskFailedError("Rejected");
   };
   expect((await store(renderId)).status).toBe(502);
   await database
     .update(renders)
-    .set({ status: "pending", updatedAt: sql`now() - interval '1 hour'` })
+    .set({ status: "pending", updatedAt: sql`now() - interval '110 seconds'` })
+    .where(eq(renders.id, renderId));
+  expect((await store(renderId)).status).toBe(409);
+  await database
+    .update(renders)
+    .set({ updatedAt: sql`now() - interval '121 seconds'` })
     .where(eq(renders.id, renderId));
   let uploads = 0;
   adapter.store = async () => {
@@ -191,4 +195,24 @@ test("an abandoned render without a Paperless task or tag can be claimed only on
   const responses = await Promise.all([store(renderId), store(renderId)]);
   expect(responses.map(({ status }) => status)).toContain(201);
   expect(uploads).toBe(1);
+});
+
+test("a deleted Paperless document cannot be replayed or uploaded again", async () => {
+  const renderId = crypto.randomUUID();
+  let writes = 0;
+  adapter.store = async () => {
+    writes++;
+    return { objectId: "52" };
+  };
+  expect((await store(renderId)).status).toBe(201);
+  const original = adapter.getContext;
+  try {
+    adapter.getContext = async () => {
+      throw new DmsNotFoundError("missing");
+    };
+    expect((await store(renderId)).status).toBe(404);
+    expect(writes).toBe(1);
+  } finally {
+    adapter.getContext = original;
+  }
 });

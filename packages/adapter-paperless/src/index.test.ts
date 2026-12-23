@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { DmsNotFoundError, type DmsStoreRequest } from "@neoreport/shared/dms";
-import { createPaperlessAdapter, PaperlessUploadUnknownError } from "./index";
+import { DmsNotFoundError, DmsUploadUnknownError, type DmsStoreRequest } from "@neoreport/shared/dms";
+import { createPaperlessAdapter } from "./index";
 
 type Handler = (request: Request) => Response | Promise<Response>;
 
@@ -30,6 +30,9 @@ function fakePaperless(routes: Record<string, Handler | Handler[]>) {
 }
 
 const storeRequest: DmsStoreRequest = {
+  templateRepoId: "demo",
+  templateId: "rechnung",
+  schema: {},
   renderId,
   target: "create",
   fileName: "rechnung.pdf",
@@ -62,7 +65,7 @@ describe("Paperless-ngx adapter", () => {
     });
     const error = await adapter.store(headers, { ...storeRequest, properties: {} }).catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(Error);
-    expect(error instanceof PaperlessUploadUnknownError).toBe(unknown);
+    expect(error instanceof DmsUploadUnknownError).toBe(unknown);
   });
 
   test("uploads the PDF with uniqueTag and mapped fields and waits for the consumption task", async () => {
