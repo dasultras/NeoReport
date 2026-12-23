@@ -118,46 +118,18 @@ async function promptLine(prompt: string): Promise<string> {
 
 async function promptHidden(name: string): Promise<string> {
   const { stdin, stderr } = process;
-  while (true) {
-    stderr.write(`${name}: `);
-    // oxlint-disable-next-line no-await-in-loop -- WHY: re-prompt until a non-empty value is entered
-    const value = await new Promise<string>((resolveInput, rejectInput) => {
-      let buffer = "";
-      const wasRaw = stdin.isRaw;
-      stdin.setRawMode(true);
-      stdin.resume();
-
-      const cleanup = () => {
-        stdin.off("data", onData);
-        stdin.setRawMode(Boolean(wasRaw));
-        stdin.pause();
-      };
-
-      const onData = (chunk: Buffer) => {
-        for (const char of chunk.toString("utf8")) {
-          if (char === "\u0003") {
-            cleanup();
-            stderr.write("\n");
-            rejectInput(new Error(`aborted while reading ${name}`));
-            return;
-          }
-          if (char === "\r" || char === "\n") {
-            cleanup();
-            stderr.write("\n");
-            resolveInput(buffer);
-            return;
-          }
-          if (char === "\u007f" || char === "\b") {
-            buffer = buffer.slice(0, -1);
-            continue;
-          }
-          buffer += char;
-        }
-      };
-
-      stdin.on("data", onData);
-    });
-    if (value) return value;
+  const rl = createInterface({ input: stdin, terminal: true, historySize: 0 });
+  const prompt = `${name}: `;
+  try {
+    stderr.write(prompt);
+    for await (const value of rl) {
+      if (value) return value;
+      stderr.write(`\n${prompt}`);
+    }
+    throw new Error(`aborted while reading ${name}`);
+  } finally {
+    rl.close();
+    stderr.write("\n");
   }
 }
 

@@ -129,7 +129,7 @@ services:
       OAUTH_CLIENT_ID: aca
 
   provision:
-    image: oven/bun:1.4.4-alpine
+    image: oven/bun:1.5.0-alpine
     command: bun /demo/provision.ts http://alfresco:8080/alfresco/api/-default-/public/alfresco/versions/1 admin:admin
     volumes:
       - ./provision.ts:/demo/provision.ts:ro
