@@ -137,15 +137,12 @@ const invalidPayloadSchema = errorSchema.extend({
   details: z.array(z.object({ property: z.string().optional(), message: z.string().optional() })),
 });
 const dmsFailureSchema = errorSchema.extend({ renderId: z.uuid(), partial: z.boolean().optional() });
-const dmsScalar = z.union([z.string(), z.number(), z.boolean()]);
 const dmsContextSchema = z.object({
   objectId: z.string(),
   versionId: z.string().optional(),
-  href: z.string().optional(),
   name: z.string().optional(),
   canWrite: z.boolean().optional(),
   isFolder: z.boolean().optional(),
-  properties: z.record(z.string(), z.union([dmsScalar, z.array(dmsScalar)])),
 });
 const dmsStoredSchema = z.object({
   fileName: z.string().optional(),
@@ -403,7 +400,7 @@ const dmsPrefillRoute = createRoute({
   },
   responses: {
     200: {
-      description: "DMS properties of the object and the form payload mapped from them via x-dms-property",
+      description: "Form payload and object details needed to display and update the document",
       content: {
         "application/json": {
           schema: z.object({ context: dmsContextSchema, payload: z.record(z.string(), z.unknown()) }),
@@ -932,16 +929,20 @@ const routes = app
       const headers = c.req.raw.headers;
       const { objectId } = c.req.valid("param");
       if (alfresco) {
-        const context = await alfresco.getContext(headers, objectId);
-        if (!context.isFolder) {
+        const { properties, managed, versionId, isFolder, name, canWrite } = await alfresco.getContext(
+          headers,
+          objectId,
+        );
+        const context = { objectId, versionId, isFolder, name, canWrite };
+        if (!isFolder) {
           if (
-            !context.managed ||
-            !context.versionId ||
-            context.properties["nr:templateRepoId"] !== templateRepoId ||
-            context.properties["nr:templateId"] !== templateId
+            !managed ||
+            !versionId ||
+            properties["nr:templateRepoId"] !== templateRepoId ||
+            properties["nr:templateId"] !== templateId
           )
             return c.json({ error: "Not a matching NeoReport document" }, 404);
-          const pdf = await alfresco.getDocumentPdf(headers, objectId, { versionId: context.versionId });
+          const pdf = await alfresco.getDocumentPdf(headers, objectId, { versionId });
           const envelope = await extractEnvelope(pdf);
           if (
             !isRecord(envelope?.manifest) ||
@@ -952,14 +953,14 @@ const routes = app
             return c.json({ error: "Invalid NeoReport document" }, 404);
           const payload = versionPayload(repo, template, envelope.payload);
           return c.json(
-            { context, payload: prefillFromDms(template.schema, context.properties, { payload, internalOnly: true }) },
+            { context, payload: prefillFromDms(template.schema, properties, { payload, internalOnly: true }) },
             200,
           );
         }
-        return c.json({ context, payload: prefillFromDms(template.schema, context.properties) }, 200);
+        return c.json({ context, payload: prefillFromDms(template.schema, properties) }, 200);
       }
-      const context = await adapter.getContext(headers, objectId, repositoryId);
-      return c.json({ context, payload: prefillFromDms(template.schema, context.properties) }, 200);
+      const { objectId: id, properties } = await adapter.getContext(headers, objectId, repositoryId);
+      return c.json({ context: { objectId: id }, payload: prefillFromDms(template.schema, properties) }, 200);
     } catch (error) {
       if (error instanceof AlfrescoPermissionError) return c.body(null, 403);
       if (error instanceof DmsSessionExpiredError) return c.body(null, 401);
@@ -975,7 +976,8 @@ const routes = app
     } catch (error) {
       if (error instanceof AlfrescoPermissionError) return c.body(null, 403);
       if (error instanceof DmsSessionExpiredError) return c.body(null, 401);
-      return c.json({ error: errorMessage(error) }, error instanceof DmsNotFoundError ? 404 : 502);
+      if (error instanceof DmsNotFoundError) return c.json({ error: "Unknown DMS object" }, 404);
+      return c.json({ error: errorMessage(error) }, 502);
     }
     const envelope = await extractEnvelope(pdf).catch(() => undefined);
     const manifest = envelope?.manifest;
@@ -987,6 +989,9 @@ const routes = app
       typeof manifest.templateId !== "string"
     ) {
       return c.json({ error: "The PDF has no NeoReport envelope" }, 422);
+    }
+    if (!usableTemplate(templateRepos.get(manifest.templateRepoId), manifest.templateId, c.get("templateGroups"))) {
+      return c.json({ error: "Unknown DMS object" }, 404);
     }
     const { payload, schema } = envelope;
     return c.json(
