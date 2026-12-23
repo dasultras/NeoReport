@@ -9,7 +9,7 @@ Object.assign(process.env, {
   PAPERLESS_URL: "https://paperless.invalid",
   PAPERLESS_TOKEN: "test",
 });
-const { database, app, batchDms, cookie, denied, payload, pdf } = await setupDms();
+const { database, app, batchDms, cookie, colleague, denied, payload, pdf } = await setupDms();
 const adapter = batchDms!;
 adapter.getDocumentPdf = async (_, id) => {
   if (id !== "42") throw new DmsNotFoundError("missing");
@@ -42,10 +42,10 @@ test("Paperless prefill exposes only the object ID and mapped fields", async () 
   expect(await result.json()).toEqual({ context: { objectId: "42" }, payload: { kunde: { kundennummer: "K-1" } } });
 });
 
-function store(renderId: string, fileName?: string) {
+function store(renderId: string, fileName?: string, session = cookie) {
   return app.request("/api/v1/dms/store", {
     method: "POST",
-    headers: { cookie, "Content-Type": "application/json" },
+    headers: { cookie: session, "Content-Type": "application/json" },
     body: JSON.stringify({ templateRepoId: "demo", templateId: "rechnung", payload, renderId, fileName }),
   });
 }
@@ -67,7 +67,7 @@ test("a lost Paperless response can be retried during and after upload without d
     await Promise.race([started.promise, first]);
     const retry = await store(renderId);
     expect(retry.status).toBe(409);
-    expect(await retry.json()).toEqual({ renderId, reason: "in-progress", error: "Paperless upload in progress" });
+    expect(await retry.json()).toEqual({ renderId, reason: "in-progress", error: "DMS upload in progress" });
   } finally {
     release.resolve();
   }
@@ -122,7 +122,7 @@ test("a late failure keeps the task of the request that took over", async () => 
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   adapter.findByUniqueTag = async () => undefined;
-  adapter.tasks.result = async () => undefined;
+  adapter.taskResult = async () => undefined;
   adapter.store = async () => {
     started.resolve();
     await release.promise;
@@ -161,9 +161,9 @@ test("a polling interruption resumes the accepted Paperless task even after the 
     .update(renders)
     .set({ updatedAt: sql`now() - interval '1 hour'` })
     .where(eq(renders.id, renderId));
-  adapter.tasks.result = async () => undefined;
+  adapter.taskResult = async () => undefined;
   expect((await store(renderId)).status).toBe(409);
-  adapter.tasks.result = async (id) => (id === "task-1" ? { objectId: "46" } : undefined);
+  adapter.taskResult = async (id) => (id === "task-1" ? { objectId: "46" } : undefined);
   const replay = await store(renderId);
   expect(replay.status).toBe(200);
   expect(await replay.json()).toMatchObject({ renderId, objectId: "46" });
@@ -197,22 +197,40 @@ test("an abandoned render without a Paperless task or tag can be claimed only on
   expect(uploads).toBe(1);
 });
 
-test("a deleted Paperless document cannot be replayed or uploaded again", async () => {
+test("a stored Paperless document is replayed while Paperless is unreachable, but only for its owner", async () => {
   const renderId = crypto.randomUUID();
-  let writes = 0;
-  adapter.store = async () => {
-    writes++;
-    return { objectId: "52" };
-  };
+  adapter.store = async () => ({ objectId: "52" });
   expect((await store(renderId)).status).toBe(201);
   const original = adapter.getContext;
+  adapter.getContext = adapter.findByUniqueTag = async () => {
+    throw new Error("Paperless is unreachable");
+  };
   try {
-    adapter.getContext = async () => {
-      throw new DmsNotFoundError("missing");
-    };
-    expect((await store(renderId)).status).toBe(404);
-    expect(writes).toBe(1);
+    const replay = await store(renderId);
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual({
+      renderId,
+      objectId: "52",
+      href: "https://paperless.invalid/documents/52/details",
+    });
+    expect((await store(renderId, undefined, colleague)).status).toBe(404);
   } finally {
     adapter.getContext = original;
   }
+});
+
+test("a retry records a failed Paperless task, so the next one uploads again", async () => {
+  const renderId = crypto.randomUUID();
+  adapter.findByUniqueTag = async () => undefined;
+  adapter.store = async (_, _request, accepted) => {
+    await accepted?.("task-2");
+    throw new Error("Polling interrupted");
+  };
+  expect((await store(renderId)).status).toBe(409);
+  adapter.taskResult = async () => {
+    throw new DmsTaskFailedError("Rejected");
+  };
+  expect((await store(renderId)).status).toBe(502);
+  adapter.store = async () => ({ objectId: "53" });
+  expect((await store(renderId)).status).toBe(201);
 });

@@ -41,14 +41,15 @@ export async function setupDms() {
   await migrateDatabase(database);
   const writer = await signIn("writer");
 
+  const colleague = await signIn("colleague");
   const denied = (await signIn("other")).cookie;
   const [group] = await database.insert(localGroup).values({ key: "hr", name: "Personal" }).returning();
-  await database.insert(groupMember).values({ groupId: group!.id, userId: writer.userId });
+  await database.insert(groupMember).values([writer, colleague].map(({ userId }) => ({ groupId: group!.id, userId })));
 
   const repo = await loadTemplateRepo(demoSource, workDir);
   repo.access.clear();
   repo.access.set("templates/rechnung/access.json", { hr: ["use"] });
   const payload: Record<string, unknown> = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();
   const pdf = await render(repo, repo.templates.get("rechnung")!, payload);
-  return { database, app, batchDms, cookie: writer.cookie, denied, payload, pdf };
+  return { database, app, batchDms, cookie: writer.cookie, colleague: colleague.cookie, denied, payload, pdf };
 }

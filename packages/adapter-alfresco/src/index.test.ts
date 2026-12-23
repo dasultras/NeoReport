@@ -107,6 +107,12 @@ test("reads QName properties, permissions and locks as the current user", async 
     template: { templateRepoId: "demo", templateId: "invoice" },
     canWrite: false,
   });
+  expect(await adapter.getReceipt(headers, objectId)).toEqual({
+    objectId,
+    fileName: file.name,
+    versionId: "1.0",
+    href: `${server.url}#/repository/${parentId}/(viewer:view/${objectId})`,
+  });
 });
 
 test("a file without the managed aspect cannot claim a template through tags", async () => {
@@ -140,7 +146,8 @@ test("creates a managed versioned PDF with its metadata and render tag in one up
     form = await request.formData();
     return Response.json({ entry: file }, { status: 201 });
   };
-  expect(await adapter.store(headers, create)).toMatchObject({
+  const mapped = { ...create.properties, "nr:templateId": "other" };
+  expect(await adapter.store(headers, { ...create, properties: mapped })).toMatchObject({
     objectId,
     versionId: "1.0",
     fileName: file.name,

@@ -693,7 +693,7 @@ const routes = app
     if (!row || !pdf) return c.json({ error: "Unknown render or PDF not available" }, 404);
     return c.body(pdf, 200, pdfHeaders(row.fileName));
   })
-  .route("/", dmsRoutes({ database, adapter, launch: alfresco, configured: env.DMS_ADAPTER }))
+  .route("/", dmsRoutes({ database, adapter, configured: env.DMS_ADAPTER }))
   .route("/", batchRoutes({ boss, database, dms: batchDms, pdfs }))
   .route("/", templateReviewRoutes(database))
   .route("/", adminOidcRoutes)

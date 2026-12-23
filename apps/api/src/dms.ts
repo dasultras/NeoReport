@@ -222,8 +222,7 @@ function dmsError(
   if (missing) return c.json({ error: "Unknown DMS object" }, 404);
   if (operation === "envelope") return c.json({ error: message }, 502);
   const { renderId } = operation;
-  if (error instanceof DmsPartialWriteError)
-    return c.json({ error: error.publicMessage, renderId, partial: true }, 502);
+  if (error instanceof DmsPartialWriteError) return c.json({ error: message, renderId, partial: true }, 502);
   if (error instanceof DmsValidationError)
     return c.json({ error: "Invalid DMS properties", details: error.fields }, 422);
   return c.json({ error: message, renderId }, error instanceof DmsConflictError ? 409 : 502);
@@ -232,19 +231,18 @@ function dmsError(
 type DmsDeps = {
   database: AppDatabase;
   adapter?: DmsAdapter;
-  launch?: Pick<DmsAdapter, "getContext">;
   configured?: string;
 };
 
-export function dmsRoutes({ database, adapter, launch, configured }: DmsDeps) {
+export function dmsRoutes({ database, adapter, configured }: DmsDeps) {
   return new OpenAPIHono<AppEnv>()
     .openapi(dmsStatusRoute, (c) =>
       c.json(configured ? { enabled: true, adapter: configured } : { enabled: false }, 200),
     )
     .openapi(alfrescoRoute, async (c) => {
-      if (!launch) return c.body(null, 404);
+      if (!adapter) return c.body(null, 404);
       try {
-        const { name, isFolder, template } = await launch.getContext(c.req.raw.headers, c.req.valid("param").objectId);
+        const { name, isFolder, template } = await adapter.getContext(c.req.raw.headers, c.req.valid("param").objectId);
         if (name === undefined || isFolder === undefined) return c.body(null, 404);
         if (
           !isFolder &&
@@ -352,7 +350,7 @@ export function dmsRoutes({ database, adapter, launch, configured }: DmsDeps) {
       const userId = c.get("user").id;
       const headers = c.req.raw.headers;
 
-      const { tasks } = adapter;
+      const { taskResult } = adapter;
       const receipt = {
         id: renders.id,
         status: renders.status,
@@ -375,7 +373,7 @@ export function dmsRoutes({ database, adapter, launch, configured }: DmsDeps) {
           bindingId,
           dmsRepositoryId: repositoryId,
           dmsParentId: parentId,
-          dmsObjectId: tasks ? undefined : objectId,
+          dmsObjectId: taskResult ? undefined : objectId,
         })
         .onConflictDoNothing({ target: renders.id })
         .returning(receipt);
@@ -397,7 +395,8 @@ export function dmsRoutes({ database, adapter, launch, configured }: DmsDeps) {
               )
           : [created];
       if (!row) return c.json({ error: "Unknown render" }, 404);
-      let taskId = tasks && row.status === "pending" ? row.objectId : null;
+      // INVARIANT: with taskResult, a pending render holds the task ID in dmsObjectId until the document exists.
+      let taskId = taskResult && row.status === "pending" ? row.objectId : null;
       const finish = (values: Partial<typeof renders.$inferInsert>) => {
         const ownTask = taskId ? eq(renders.dmsObjectId, taskId) : isNull(renders.dmsObjectId);
         return database
@@ -407,7 +406,7 @@ export function dmsRoutes({ database, adapter, launch, configured }: DmsDeps) {
             and(
               eq(renders.id, row.id),
               ne(renders.status, "succeeded"),
-              tasks && values.status === "failed" ? ownTask : undefined,
+              taskResult && values.status === "failed" ? ownTask : undefined,
             ),
           );
       };
@@ -424,7 +423,7 @@ export function dmsRoutes({ database, adapter, launch, configured }: DmsDeps) {
       const pending = () =>
         c.json(
           {
-            error: tasks?.pendingMessage ?? "DMS upload in progress",
+            error: "DMS upload in progress",
             reason: "in-progress" as const,
             renderId: row.id,
           },
@@ -433,15 +432,12 @@ export function dmsRoutes({ database, adapter, launch, configured }: DmsDeps) {
       if (!created && renderId) {
         try {
           if (row.status === "succeeded" && row.objectId) {
-            const { href, name } = await adapter.getContext(headers, row.objectId, repositoryId);
-            return c.json(
-              { renderId, fileName: name, objectId: row.objectId, versionId: row.versionId ?? undefined, href },
-              200,
-            );
+            const stored = await adapter.getReceipt(headers, row.objectId);
+            return c.json({ renderId, ...stored, versionId: row.versionId ?? undefined }, 200);
           }
           const stored =
             (await adapter.findByUniqueTag(headers, row.id, repositoryId)) ??
-            (taskId ? await tasks?.result(taskId) : undefined);
+            (taskId ? await taskResult?.(taskId) : undefined);
           if (stored) return await complete(stored, 200);
           if (taskId) return pending();
         } catch (error) {
@@ -450,7 +446,7 @@ export function dmsRoutes({ database, adapter, launch, configured }: DmsDeps) {
           }
           return dmsError(c, error, { phase: row.status === "succeeded" ? "replay" : "lookup", renderId: row.id });
         }
-        if (tasks) {
+        if (taskResult) {
           // WHY: allow a crash before task acceptance to expire beyond the render and upload window.
           const [claimed] = await database
             .update(renders)
@@ -495,7 +491,7 @@ export function dmsRoutes({ database, adapter, launch, configured }: DmsDeps) {
         await finish({
           status: "failed",
           error: errorMessage(error),
-          dmsObjectId: partial?.objectId ?? (tasks ? null : undefined),
+          dmsObjectId: partial?.objectId ?? (taskResult ? null : undefined),
           dmsVersionId: partial?.versionId,
         });
         return dmsError(c, error, { phase: "store", renderId: row.id });

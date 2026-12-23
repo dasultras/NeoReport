@@ -59,9 +59,7 @@ function json(method: "POST" | "PUT", body: unknown): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
-type AlfrescoReceipt = DmsStoreResult & { fileName: string };
-
-function receipt({ objectId, name, versionId, href }: AlfrescoContext): AlfrescoReceipt {
+function receipt({ objectId, name, versionId, href }: AlfrescoContext): DmsStoreResult {
   return { objectId, fileName: name, versionId, href };
 }
 
@@ -133,7 +131,7 @@ export function createAlfrescoAdapter({
     return readNode(await request(headers, `${nodePath(objectId)}?include=allowableOperations,isLocked`));
   }
 
-  async function store(headers: Headers, input: DmsStoreRequest): Promise<AlfrescoReceipt> {
+  async function store(headers: Headers, input: DmsStoreRequest): Promise<DmsStoreResult> {
     const { renderId, parentId, objectId, expectedVersion, fileName, pdf, target } = input;
     const properties: Record<string, string> = {
       [renderTag]: renderId,
@@ -166,7 +164,7 @@ export function createAlfrescoAdapter({
       const path = nodePath(parentId);
       // WHY: Alfresco search can lag behind writes, so a retry must collide on the same name.
       const alternative = `${fileName.replace(/\.pdf$/i, "")}-${renderId.slice(0, 8)}.pdf`;
-      async function upload(name: string): Promise<AlfrescoReceipt | undefined> {
+      async function upload(name: string): Promise<DmsStoreResult | undefined> {
         form.set("name", name);
         try {
           const created = await request(headers, `${path}/children`, { method: "POST", body: form });
@@ -230,12 +228,7 @@ export function createAlfrescoAdapter({
       }
     } catch (error) {
       if (stored)
-        throw new DmsPartialWriteError(
-          stored,
-          "Alfresco saved the PDF but did not complete the update",
-          "Alfresco stored the PDF but could not complete the update",
-          error,
-        );
+        throw new DmsPartialWriteError(stored, "Alfresco saved the PDF but did not complete the update", error);
       throw error;
     } finally {
       activeUpdates.delete(path);
@@ -245,6 +238,7 @@ export function createAlfrescoAdapter({
   return {
     name: "alfresco",
     getContext,
+    getReceipt: async (headers, objectId) => receipt(await getContext(headers, objectId)),
     store,
     async getDocumentPdf(headers, objectId, { versionId }) {
       const path = `${nodePath(objectId)}${versionId === undefined ? "" : versionPath(versionId)}/content`;

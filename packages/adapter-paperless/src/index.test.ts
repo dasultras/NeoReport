@@ -217,6 +217,16 @@ describe("Paperless-ngx adapter", () => {
     expect(new URL(requests[0]!.url).search).toBe("?original=true&version=43");
   });
 
+  test("rebuilds a receipt without asking Paperless", async () => {
+    const { requests, adapter } = fakePaperless({});
+
+    expect(await adapter.getReceipt(headers, "42")).toEqual({
+      objectId: "42",
+      href: "http://paperless:8000/documents/42/details",
+    });
+    expect(requests).toHaveLength(0);
+  });
+
   test("throws DmsNotFoundError on 404 responses and non-numeric Paperless document ids", async () => {
     const { requests, adapter } = fakePaperless({});
 

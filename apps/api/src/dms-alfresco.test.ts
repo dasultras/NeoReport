@@ -51,6 +51,7 @@ beforeEach(() => {
     if (id !== objectId || versionId !== "1.0") throw new DmsNotFoundError("missing");
     return pdf;
   };
+  adapter.getReceipt = async () => ({ ...receipt, versionId: "3.0" });
   adapter.findByUniqueTag = async () => undefined;
 });
 
@@ -167,7 +168,6 @@ test("a partial version keeps both IDs and can finish with the same render ID", 
     throw new DmsPartialWriteError(
       receipt,
       "Alfresco saved the PDF but did not complete the update",
-      "partial",
       new Error("metadata"),
     );
   };
@@ -184,7 +184,7 @@ test("a partial version keeps both IDs and can finish with the same render ID", 
     dmsVersionId: "2.0",
   });
   adapter.store = async (_, request) => {
-    expect(request).toMatchObject({ ...version, renderId });
+    expect(request).toMatchObject({ ...version, renderId, schema: { properties: { kunde: {} } } });
     return receipt;
   };
   const saved = await store(renderId, version);
@@ -246,7 +246,7 @@ test("replaying a deleted document returns 404 without recreating it", async () 
     return receipt;
   };
   expect((await store(renderId)).status).toBe(201);
-  adapter.getContext = async () => {
+  adapter.getReceipt = async () => {
     throw new DmsNotFoundError("missing");
   };
   const replay = await store(renderId);

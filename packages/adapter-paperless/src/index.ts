@@ -176,7 +176,8 @@ export function createPaperlessAdapter({
 
   return {
     name: "paperless",
-    tasks: { pendingMessage: "Paperless upload in progress", result: taskResult },
+    taskResult,
+    getReceipt: async (_headers, objectId) => ({ objectId, href: href(objectId) }),
     findByUniqueTag,
     store,
     async getContext(_headers, objectId) {

@@ -32,6 +32,7 @@ export type DmsStoreRequest = DmsTemplate & {
 
 export type DmsStoreResult = {
   objectId: string;
+  fileName?: string;
   versionId?: string;
   href?: string;
   linked?: boolean;
@@ -45,7 +46,6 @@ export class DmsTaskFailedError extends Error {}
 export class DmsPartialWriteError extends Error {
   constructor(
     readonly stored: DmsStoreResult,
-    readonly publicMessage: string,
     message: string,
     cause: unknown,
   ) {
@@ -81,10 +81,8 @@ export interface DmsAdapter {
     request: DmsStoreRequest,
     accepted?: (taskId: string) => Promise<void>,
   ): Promise<DmsStoreResult>;
-  readonly tasks?: {
-    pendingMessage: string;
-    result(taskId: string): Promise<DmsStoreResult | undefined>;
-  };
+  getReceipt(headers: Headers, objectId: string): Promise<DmsStoreResult>;
+  taskResult?(taskId: string): Promise<DmsStoreResult | undefined>;
   findByUniqueTag(headers: Headers, renderId: string, repositoryId?: string): Promise<DmsStoreResult | undefined>;
 }
 
