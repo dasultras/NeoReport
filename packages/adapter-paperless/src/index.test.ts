@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { DmsNotFoundError, type DmsStoreRequest } from "@neoreport/shared/dms";
-import { createPaperlessAdapter, PaperlessUploadUnknownError } from "./index";
+import { DmsNotFoundError, DmsUploadUnknownError, type DmsStoreRequest } from "@neoreport/shared/dms";
+import { createPaperlessAdapter } from "./index";
 
 type Handler = (request: Request) => Response | Promise<Response>;
 
@@ -30,6 +30,9 @@ function fakePaperless(routes: Record<string, Handler | Handler[]>) {
 }
 
 const storeRequest: DmsStoreRequest = {
+  templateRepoId: "demo",
+  templateId: "rechnung",
+  schema: {},
   renderId,
   target: "create",
   fileName: "rechnung.pdf",
@@ -62,7 +65,7 @@ describe("Paperless-ngx adapter", () => {
     });
     const error = await adapter.store(headers, { ...storeRequest, properties: {} }).catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(Error);
-    expect(error instanceof PaperlessUploadUnknownError).toBe(unknown);
+    expect(error instanceof DmsUploadUnknownError).toBe(unknown);
   });
 
   test("uploads the PDF with uniqueTag and mapped fields and waits for the consumption task", async () => {
@@ -212,6 +215,16 @@ describe("Paperless-ngx adapter", () => {
 
     expect(new TextDecoder().decode(await adapter.getDocumentPdf(headers, "42", { versionId: "43" }))).toBe("%PDF-1.7");
     expect(new URL(requests[0]!.url).search).toBe("?original=true&version=43");
+  });
+
+  test("rebuilds a receipt without asking Paperless", async () => {
+    const { requests, adapter } = fakePaperless({});
+
+    expect(await adapter.getReceipt(headers, "42")).toEqual({
+      objectId: "42",
+      href: "http://paperless:8000/documents/42/details",
+    });
+    expect(requests).toHaveLength(0);
   });
 
   test("throws DmsNotFoundError on 404 responses and non-numeric Paperless document ids", async () => {

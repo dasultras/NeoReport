@@ -3,9 +3,21 @@ export type DmsValue = Scalar | Scalar[];
 export type DmsProperties = Record<string, DmsValue>;
 export type DmsPropertySpec = string | { read?: string; write?: string };
 
-export type DmsContext = { objectId: string; versionId?: string; href?: string; properties: DmsProperties };
+type DmsTemplate = { templateRepoId: string; templateId: string };
 
-export type DmsStoreRequest = {
+export type DmsContext = {
+  objectId: string;
+  versionId?: string;
+  href?: string;
+  properties: DmsProperties;
+  template?: DmsTemplate;
+  name?: string;
+  isFolder?: boolean;
+  canWrite?: boolean;
+};
+
+export type DmsStoreRequest = DmsTemplate & {
+  schema: object;
   // INVARIANT: the render row id, which the adapter stores as DMS duplicate tag (uniqueTag)
   renderId: string;
   target: "create" | "version";
@@ -20,11 +32,26 @@ export type DmsStoreRequest = {
 
 export type DmsStoreResult = {
   objectId: string;
+  fileName?: string;
   versionId?: string;
   href?: string;
   linked?: boolean;
   linkError?: string;
 };
+
+export class DmsPermissionError extends Error {}
+export class DmsUploadUnknownError extends Error {}
+export class DmsTaskFailedError extends Error {}
+
+export class DmsPartialWriteError extends Error {
+  constructor(
+    readonly stored: DmsStoreResult,
+    message: string,
+    cause: unknown,
+  ) {
+    super(message, { cause });
+  }
+}
 
 export class DmsConflictError extends Error {}
 export class DmsNotFoundError extends Error {}
@@ -49,7 +76,13 @@ export interface DmsAdapter {
     objectId: string,
     options: { repositoryId?: string; versionId?: string },
   ): Promise<ArrayBuffer>;
-  store(headers: Headers, request: DmsStoreRequest): Promise<DmsStoreResult>;
+  store(
+    headers: Headers,
+    request: DmsStoreRequest,
+    accepted?: (taskId: string) => Promise<void>,
+  ): Promise<DmsStoreResult>;
+  getReceipt(headers: Headers, objectId: string): Promise<DmsStoreResult>;
+  taskResult?(taskId: string): Promise<DmsStoreResult | undefined>;
   findByUniqueTag(headers: Headers, renderId: string, repositoryId?: string): Promise<DmsStoreResult | undefined>;
 }
 

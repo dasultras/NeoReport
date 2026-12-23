@@ -1,12 +1,14 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import {
   DmsConflictError,
+  DmsPermissionError,
+  DmsPartialWriteError,
   DmsNotFoundError,
   DmsSessionExpiredError,
   DmsValidationError,
   type DmsStoreRequest,
 } from "@neoreport/shared/dms";
-import { AlfrescoPartialWriteError, AlfrescoPermissionError, createAlfrescoAdapter } from "./index";
+import { createAlfrescoAdapter } from "./index";
 
 const parentId = "bd8f1283-3e84-4585-aafc-12da26db760f";
 const objectId = "8c37b5b7-b96f-49ef-817e-9808bf2309f9";
@@ -21,12 +23,20 @@ const properties = {
   "nr:invoiceNumber": "1234",
 };
 const create: DmsStoreRequest = {
+  templateRepoId: "demo",
+  templateId: "invoice",
+  schema: {
+    properties: {
+      costCenter: { "x-dms-property": "nr:costCenter" },
+      customerNumber: { "x-dms-property": { write: "nr:customerNumber" } },
+    },
+  },
   renderId,
   parentId,
   target: "create",
   fileName: "invoice.pdf",
   pdf: await new Blob(["%PDF-1.7"]).arrayBuffer(),
-  properties,
+  properties: { "nr:customer": "Example GmbH", "nr:invoiceNumber": "1234" },
 };
 const version: DmsStoreRequest = { ...create, target: "version", objectId, expectedVersion: "1.0" };
 const folder = {
@@ -94,8 +104,20 @@ test("reads QName properties, permissions and locks as the current user", async 
   expect(await adapter.getContext(headers, objectId)).toMatchObject({
     versionId: "1.0",
     managed: true,
+    template: { templateRepoId: "demo", templateId: "invoice" },
     canWrite: false,
   });
+  expect(await adapter.getReceipt(headers, objectId)).toEqual({
+    objectId,
+    fileName: file.name,
+    versionId: "1.0",
+    href: `${server.url}#/repository/${parentId}/(viewer:view/${objectId})`,
+  });
+});
+
+test("a file without the managed aspect cannot claim a template through tags", async () => {
+  routes[`GET ${path}`] = () => Response.json({ entry: { ...file, aspectNames: [] } });
+  expect((await adapter.getContext(headers, objectId)).template).toBeUndefined();
 });
 
 test("downloads the requested PDF version and rejects invalid path segments", async () => {
@@ -109,7 +131,7 @@ test("downloads the requested PDF version and rejects invalid path segments", as
 
 test.each([
   [401, DmsSessionExpiredError],
-  [403, AlfrescoPermissionError],
+  [403, DmsPermissionError],
   [404, DmsNotFoundError],
   [409, DmsConflictError],
 ] as const)("maps Alfresco status %i", async (status, error) => {
@@ -124,7 +146,8 @@ test("creates a managed versioned PDF with its metadata and render tag in one up
     form = await request.formData();
     return Response.json({ entry: file }, { status: 201 });
   };
-  expect(await adapter.store(headers, create)).toMatchObject({
+  const mapped = { ...create.properties, "nr:templateId": "other" };
+  expect(await adapter.store(headers, { ...create, properties: mapped })).toMatchObject({
     objectId,
     versionId: "1.0",
     fileName: file.name,
@@ -175,7 +198,7 @@ test("prevents templates from overwriting the render tag or system properties", 
 
 test.each([
   [{ isLocked: true }, DmsConflictError],
-  [{ allowableOperations: [] }, AlfrescoPermissionError],
+  [{ allowableOperations: [] }, DmsPermissionError],
   [{ aspectNames: ["cm:versionable"] }, DmsConflictError],
   [{ properties: { ...file.properties, "nr:templateRepoId": "other" } }, DmsConflictError],
   [{ properties: { ...file.properties, "nr:templateId": "other" } }, DmsConflictError],
@@ -209,7 +232,7 @@ test("retries only metadata after a partial version write and preserves unrelate
   };
   routes[`GET ${path}/versions/2.0`] = () => Response.json({ entry: { versionComment: comment } });
   routes[`PUT ${path}`] = () => new Response(null, { status: 500 });
-  await expect(adapter.store(headers, version)).rejects.toThrow(AlfrescoPartialWriteError);
+  await expect(adapter.store(headers, version)).rejects.toThrow(DmsPartialWriteError);
   expect(requests.at(-1)?.url).toContain("/unlock");
   let metadata: unknown;
   routes[`PUT ${path}`] = async (request) => {
@@ -218,7 +241,7 @@ test("retries only metadata after a partial version write and preserves unrelate
     return Response.json({ entry: current });
   };
   expect(await adapter.store(headers, version)).toMatchObject({ objectId, versionId: "2.0" });
-  expect(metadata).toEqual({ properties: { ...properties, "nr:renderId": renderId } });
+  expect(metadata).toEqual({ properties: { ...properties, "nr:renderId": renderId, "nr:costCenter": null } });
   expect(requests.filter(({ url }) => url.includes("/content"))).toHaveLength(1);
 });
 
@@ -267,6 +290,6 @@ test("reports the completed PDF write when the response body is unreadable", asy
   routes[`POST ${path}/lock`] = () => Response.json({ entry: file });
   routes[`PUT ${path}/content`] = () => new Response("broken");
   routes[`POST ${path}/unlock`] = () => Response.json({ entry: file });
-  await expect(adapter.store(headers, version)).rejects.toThrow(AlfrescoPartialWriteError);
+  await expect(adapter.store(headers, version)).rejects.toThrow(DmsPartialWriteError);
   expect(requests.at(-1)?.url).toContain("/unlock");
 });

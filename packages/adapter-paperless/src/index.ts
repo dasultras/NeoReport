@@ -1,9 +1,10 @@
 import {
   DmsNotFoundError,
+  DmsTaskFailedError,
+  DmsUploadUnknownError,
   isDmsValue,
   type DmsAdapter,
   type DmsProperties,
-  type DmsStoreRequest,
   type DmsStoreResult,
   type DmsValue,
 } from "@neoreport/shared/dms";
@@ -46,19 +47,7 @@ function documentPath(objectId: string): string {
   return `/api/documents/${objectId}/`;
 }
 
-export class PaperlessTaskFailedError extends Error {}
-export class PaperlessUploadUnknownError extends Error {}
 class PaperlessRejectedError extends Error {}
-
-type PaperlessAdapter = Omit<DmsAdapter, "store"> & {
-  href(id: string): string;
-  taskResult(taskId: string): Promise<DmsStoreResult | undefined>;
-  store(
-    headers: Headers,
-    request: DmsStoreRequest,
-    accepted?: (taskId: string) => Promise<void>,
-  ): Promise<DmsStoreResult>;
-};
 
 export function createPaperlessAdapter({
   baseUrl,
@@ -68,7 +57,7 @@ export function createPaperlessAdapter({
   baseUrl: string;
   token: string;
   fetchImpl?: Fetch;
-}): PaperlessAdapter {
+}) {
   const origin = baseUrl.replace(/\/+$/, "");
   const href = (id: number | string) => `${origin}/documents/${id}/details`;
 
@@ -123,7 +112,7 @@ export function createPaperlessAdapter({
       return { objectId: String(documentId), href: href(documentId) };
     if (state && ["success", "failure", "revoked"].includes(state.status)) {
       const reason = state.result_data?.error_message ?? state.result_data?.reason ?? state.status;
-      throw new PaperlessTaskFailedError(`Paperless-ngx could not consume the document: ${reason}`);
+      throw new DmsTaskFailedError(`Paperless-ngx could not consume the document: ${reason}`);
     }
     return undefined;
   }
@@ -155,11 +144,7 @@ export function createPaperlessAdapter({
       : fields.flat();
   }
 
-  const store: PaperlessAdapter["store"] = async (
-    headers,
-    { renderId, target, fileName, pdf, properties },
-    accepted,
-  ) => {
+  const store: DmsAdapter["store"] = async (headers, { renderId, target, fileName, pdf, properties }, accepted) => {
     const existing = await findByUniqueTag(headers, renderId);
     if (existing) return existing;
     if (target !== "create") throw new Error("The Paperless-ngx adapter only creates new documents");
@@ -183,7 +168,7 @@ export function createPaperlessAdapter({
       .catch((error: unknown) => {
         // INVARIANT: only a 4xx proves that Paperless did not queue the document.
         if (error instanceof PaperlessRejectedError || error instanceof DmsNotFoundError) throw error;
-        throw new PaperlessUploadUnknownError("Paperless-ngx did not confirm the upload", { cause: error });
+        throw new DmsUploadUnknownError("Paperless-ngx did not confirm the upload", { cause: error });
       });
     await accepted?.(taskId);
     return waitForDocument(taskId);
@@ -191,8 +176,8 @@ export function createPaperlessAdapter({
 
   return {
     name: "paperless",
-    href,
     taskResult,
+    getReceipt: async (_headers, objectId) => ({ objectId, href: href(objectId) }),
     findByUniqueTag,
     store,
     async getContext(_headers, objectId) {
@@ -223,5 +208,5 @@ export function createPaperlessAdapter({
       const query = versionId ? `?original=true&version=${encodeURIComponent(versionId)}` : "?original=true";
       return (await request(`${documentPath(objectId)}download/${query}`)).arrayBuffer();
     },
-  };
+  } satisfies DmsAdapter;
 }

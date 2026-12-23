@@ -123,9 +123,13 @@ Ein Wrapper des Servers bindet `main.typ` aus dem ermittelten Vorlagenordner per
 
 ## 4. DMS-Integration
 
-Der Core bleibt DMS-agnostisch; Zielsysteme (d.velop, Alfresco, SharePoint, ELO, DocuWare, Paperless-ngx) werden über dünne Adapter angebunden.
+Die [DMS-Routen](../apps/api/src/dms.ts) nutzen für Alfresco und Paperless-ngx den gemeinsamen Vertrag [`DmsAdapter`](../packages/shared/src/dms.ts). d.velop hat eigene Routen. Batch prüft die `renderId` weiterhin selbst.
 
-- Strategie & Adapter-Vertrag: [DMS-Integrationen](integration/README.md)
+`DmsContext` enthält die Objekt-ID und die Properties. Optional liefert der Adapter Name, Ordnertyp, Schreibrecht, Version, Link und die Vorlage des Dokuments. Bei einer Datei (`isFolder: false`) prüft die API die Vorlage und liest das Payload aus der passenden PDF-Version. Nur interne Felder übernimmt sie aus den Properties. Bei Ordnern und einfachem Prefill ohne Dateikontext liest sie die zugeordneten Felder direkt aus den Properties.
+
+`DmsStoreRequest` enthält neben dem PDF und den zugeordneten Properties auch `templateRepoId`, `templateId` und das Schema. Bei einem Retry nach Erfolg legt die API nichts neu an und antwortet mit der ursprünglich gespeicherten Version. Link und Dateiname liefert der Adapter über `getReceipt`. Alfresco fragt dafür das Dokument ab. Fehlt es, antwortet die API mit HTTP 404. Paperless braucht keine Abfrage, deshalb gelingt der Retry auch bei einem Ausfall.
+
+- Strategie und Zielsysteme siehe [DMS-Integrationen](integration/README.md)
 - Konkrete Adapter: [d.velop documents](integration/dvelop.md), [Alfresco Community](integration/alfresco.md) und [Paperless-ngx](integration/paperless.md)
 
 ## 5. Tech-Stack

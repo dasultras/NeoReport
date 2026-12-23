@@ -1,9 +1,12 @@
 import {
   DmsConflictError,
   DmsNotFoundError,
+  DmsPartialWriteError,
+  DmsPermissionError,
   DmsSessionExpiredError,
   DmsValidationError,
   isDmsValue,
+  schemaMappings,
   type DmsAdapter,
   type DmsContext,
   type DmsProperties,
@@ -11,17 +14,6 @@ import {
   type DmsStoreResult,
 } from "@neoreport/shared/dms";
 import { z } from "zod";
-
-export class AlfrescoPermissionError extends Error {}
-
-export class AlfrescoPartialWriteError extends Error {
-  constructor(
-    readonly stored: DmsStoreResult,
-    cause: unknown,
-  ) {
-    super("Alfresco stored the PDF but could not complete the update", { cause });
-  }
-}
 
 export type AlfrescoContext = DmsContext & {
   name: string;
@@ -51,15 +43,7 @@ const managedAspect = "nr:managed";
 const renderTag = "nr:renderId";
 const repoTag = "nr:templateRepoId";
 const templateTag = "nr:templateId";
-const writable = new Set([
-  "nr:customer",
-  "nr:customerNumber",
-  "nr:invoiceNumber",
-  "nr:invoiceDate",
-  "nr:costCenter",
-  templateTag,
-  repoTag,
-]);
+const writable = new Set(["nr:customer", "nr:customerNumber", "nr:invoiceNumber", "nr:invoiceDate", "nr:costCenter"]);
 
 function nodePath(id: string): string {
   if (!z.guid().safeParse(id).success) throw new DmsNotFoundError("Invalid Alfresco node ID");
@@ -75,20 +59,12 @@ function json(method: "POST" | "PUT", body: unknown): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
-type AlfrescoReceipt = DmsStoreResult & { fileName: string };
-
-function receipt({ objectId, name, versionId, href }: AlfrescoContext): AlfrescoReceipt {
+function receipt({ objectId, name, versionId, href }: AlfrescoContext): DmsStoreResult {
   return { objectId, fileName: name, versionId, href };
 }
 
-function requireTemplate(context: AlfrescoContext, properties: Record<string, string>): void {
-  if (
-    !context.managed ||
-    !properties[repoTag] ||
-    context.properties[repoTag] !== properties[repoTag] ||
-    !properties[templateTag] ||
-    context.properties[templateTag] !== properties[templateTag]
-  ) {
+function requireTemplate({ template }: AlfrescoContext, input: DmsStoreRequest): void {
+  if (!template || template.templateRepoId !== input.templateRepoId || template.templateId !== input.templateId) {
     throw new DmsConflictError("The Alfresco document does not belong to this template");
   }
 }
@@ -115,7 +91,7 @@ export function createAlfrescoAdapter({
       headers: { ...init.headers, Authorization: `Bearer ${await accessToken(headers)}` },
     });
     if (response.status === 401) throw new DmsSessionExpiredError(app);
-    if (response.status === 403) throw new AlfrescoPermissionError("Alfresco denied access");
+    if (response.status === 403) throw new DmsPermissionError("Alfresco denied access");
     if (response.status === 404) throw new DmsNotFoundError("Alfresco node or version not found");
     if ([409, 412, 423].includes(response.status)) throw new DmsConflictError("Alfresco node conflict");
     if (!response.ok) throw new Error(`Alfresco ${init.method ?? "GET"} failed with ${response.status}`);
@@ -131,13 +107,20 @@ export function createAlfrescoAdapter({
     }
     const label = properties["cm:versionLabel"];
     const locked = entry.isLocked === true;
+    const managed = isFile && aspectNames.includes(managedAspect);
+    const templateRepoId = properties[repoTag];
+    const templateId = properties[templateTag];
     return {
       objectId: id,
       name,
       isFolder,
       properties,
       locked,
-      managed: isFile && aspectNames.includes(managedAspect),
+      managed,
+      template:
+        managed && typeof templateRepoId === "string" && typeof templateId === "string"
+          ? { templateRepoId, templateId }
+          : undefined,
       canWrite: !locked && (isFolder || isFile) && allowableOperations.includes(isFolder ? "create" : "update"),
       versionId: isFile && typeof label === "string" ? label : undefined,
       href: isFolder ? `${repository}/${id}` : parentId ? `${repository}/${parentId}/(viewer:view/${id})` : undefined,
@@ -148,10 +131,21 @@ export function createAlfrescoAdapter({
     return readNode(await request(headers, `${nodePath(objectId)}?include=allowableOperations,isLocked`));
   }
 
-  async function store(headers: Headers, input: DmsStoreRequest): Promise<AlfrescoReceipt> {
+  async function store(headers: Headers, input: DmsStoreRequest): Promise<DmsStoreResult> {
     const { renderId, parentId, objectId, expectedVersion, fileName, pdf, target } = input;
-    const properties: Record<string, string> = { [renderTag]: renderId };
-    for (const [property, value] of Object.entries(input.properties)) {
+    const properties: Record<string, string> = {
+      [renderTag]: renderId,
+      [repoTag]: input.templateRepoId,
+      [templateTag]: input.templateId,
+    };
+    const mapped = { ...input.properties };
+    if (target === "version") {
+      for (const { read, write } of schemaMappings(input.schema)) {
+        if (write && read === write) mapped[write] ??= "";
+      }
+    }
+    for (const [property, value] of Object.entries(mapped)) {
+      if (property === repoTag || property === templateTag) continue;
       if (!writable.has(property) || Array.isArray(value)) {
         throw new DmsValidationError([{ property, message: "Expected a single writable Alfresco property" }]);
       }
@@ -162,7 +156,7 @@ export function createAlfrescoAdapter({
       if (!parentId) throw new DmsConflictError("Alfresco requires a parent folder");
       const parent = await getContext(headers, parentId);
       if (!parent.isFolder) throw new DmsConflictError("The target is not an Alfresco folder");
-      if (!parent.canWrite) throw new AlfrescoPermissionError("Cannot create files in the Alfresco folder");
+      if (!parent.canWrite) throw new DmsPermissionError("Cannot create files in the Alfresco folder");
       const form = new FormData();
       form.set("filedata", new Blob([pdf], { type: "application/pdf" }), fileName);
       form.set("aspectNames", managedAspect);
@@ -170,7 +164,7 @@ export function createAlfrescoAdapter({
       const path = nodePath(parentId);
       // WHY: Alfresco search can lag behind writes, so a retry must collide on the same name.
       const alternative = `${fileName.replace(/\.pdf$/i, "")}-${renderId.slice(0, 8)}.pdf`;
-      async function upload(name: string): Promise<AlfrescoReceipt | undefined> {
+      async function upload(name: string): Promise<DmsStoreResult | undefined> {
         form.set("name", name);
         try {
           const created = await request(headers, `${path}/children`, { method: "POST", body: form });
@@ -193,16 +187,16 @@ export function createAlfrescoAdapter({
     let stored: DmsStoreResult | undefined;
     try {
       const current = await getContext(headers, objectId);
-      requireTemplate(current, properties);
+      requireTemplate(current, input);
       if (current.properties[renderTag] === renderId) return receipt(current);
       if (current.locked) throw new DmsConflictError("The Alfresco document is locked");
-      if (!current.canWrite) throw new AlfrescoPermissionError("Cannot update the Alfresco document");
+      if (!current.canWrite) throw new DmsPermissionError("Cannot update the Alfresco document");
 
       const lock = json("POST", { type: "ALLOW_OWNER_CHANGES", timeToExpire: 120 });
       const acquired = await request(headers, `${path}/lock`, lock);
       try {
         const locked = await readNode(acquired);
-        requireTemplate(locked, properties);
+        requireTemplate(locked, input);
         const comment = `NeoReport ${renderId}`;
         if (locked.versionId === expectedVersion) {
           const content = await request(
@@ -233,7 +227,8 @@ export function createAlfrescoAdapter({
         await request(headers, `${path}/unlock`, json("POST", {}));
       }
     } catch (error) {
-      if (stored) throw new AlfrescoPartialWriteError(stored, error);
+      if (stored)
+        throw new DmsPartialWriteError(stored, "Alfresco saved the PDF but did not complete the update", error);
       throw error;
     } finally {
       activeUpdates.delete(path);
@@ -243,6 +238,7 @@ export function createAlfrescoAdapter({
   return {
     name: "alfresco",
     getContext,
+    getReceipt: async (headers, objectId) => receipt(await getContext(headers, objectId)),
     store,
     async getDocumentPdf(headers, objectId, { versionId }) {
       const path = `${nodePath(objectId)}${versionId === undefined ? "" : versionPath(versionId)}/content`;

@@ -93,6 +93,9 @@ export async function runBatchItem(
       return;
     }
     const created = await dms.store(headers, {
+      templateRepoId,
+      templateId,
+      schema: template.schema,
       renderId: row.id,
       target: "create",
       fileName: row.fileName,
