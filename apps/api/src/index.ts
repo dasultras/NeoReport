@@ -36,7 +36,7 @@ await pdfs.prune();
 setInterval(() => pdfs.prune().catch(console.error), 60 * 60 * 1000);
 const publishEvent = env.RABBITMQ_URL ? await startRenderEvents(boss, env.RABBITMQ_URL) : undefined;
 await startBatchWorker({ boss, database, dms: batchDms, pdfs, publishEvent });
-const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : undefined;
+const appPath = env.APP_PATH;
 const server = Bun.serve({
   hostname: env.HOST,
   port: env.PORT,

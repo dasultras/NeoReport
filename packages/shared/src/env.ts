@@ -101,6 +101,7 @@ const envSchema = z
   .transform(
     ({ OIDC_NEXT_ISSUER: issuer, OIDC_NEXT_CLIENT_ID: clientId, OIDC_NEXT_DISCOVERY_URL: discoveryUrl, ...env }) => ({
       ...env,
+      APP_PATH: env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : "",
       OIDC_DISCOVERY_URL: env.OIDC_DISCOVERY_URL ?? oidcDiscoveryUrl(env.OIDC_ISSUER),
       OIDC_NEXT:
         issuer && clientId ? { issuer, clientId, discoveryUrl: discoveryUrl ?? oidcDiscoveryUrl(issuer) } : undefined,

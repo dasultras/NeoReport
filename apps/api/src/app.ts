@@ -37,7 +37,7 @@ const appOrigin = new URL(env.BETTER_AUTH_URL).origin;
 const mcp = mcpRoute();
 const webDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
 const webIndex = Bun.file(join(webDist, "index.html"));
-const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : "";
+const appPath = env.APP_PATH;
 
 const healthRoute = createRoute({
   method: "get",

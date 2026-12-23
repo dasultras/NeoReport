@@ -12,7 +12,6 @@ const { values } = parseArgs({ options: { "user-id": { type: "string" } } });
 const userId = values["user-id"];
 if (!userId || userId.includes("\0")) throw new Error("Usage: bun run admin:recover --user-id ID");
 const env = parseEnv(process.env);
-const path = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : "";
 const token = randomBytes(32).toString("hex");
 try {
   const issued = await database.transaction(async (tx) => {
@@ -40,7 +39,7 @@ try {
     return true;
   });
   if (!issued) throw new Error("Recovery requires an existing system administrator");
-  console.log(new URL(path + "/anmelden#recovery=" + token, env.BETTER_AUTH_URL).href);
+  console.log(new URL(env.APP_PATH + "/anmelden#recovery=" + token, env.BETTER_AUTH_URL).href);
 } finally {
   await database.$client.end();
 }

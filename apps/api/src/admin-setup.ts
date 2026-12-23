@@ -101,8 +101,7 @@ if (import.meta.main) {
         .values({ id: setupId, ...ticket })
         .onConflictDoUpdate({ target: verification.id, set: ticket });
     });
-    const path = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : "";
-    console.log(new URL(path + "/anmelden#setup=" + token, env.BETTER_AUTH_URL).href);
+    console.log(new URL(env.APP_PATH + "/anmelden#setup=" + token, env.BETTER_AUTH_URL).href);
   } finally {
     await database.$client.end();
   }
