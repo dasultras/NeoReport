@@ -31,6 +31,7 @@ const document = z.object({
 const taxonomies = { correspondent: "correspondents", document_type: "document_types" } as const;
 const pollIntervalMs = 250;
 const pollAttempts = 240;
+const uploadTimeoutMs = 60_000;
 
 function customFieldType(value: DmsValue): string {
   if (typeof value === "boolean") return "boolean";
@@ -45,6 +46,20 @@ function documentPath(objectId: string): string {
   return `/api/documents/${objectId}/`;
 }
 
+export class PaperlessTaskFailedError extends Error {}
+export class PaperlessUploadUnknownError extends Error {}
+class PaperlessRejectedError extends Error {}
+
+type PaperlessAdapter = Omit<DmsAdapter, "store"> & {
+  href(id: string): string;
+  taskResult(taskId: string): Promise<DmsStoreResult | undefined>;
+  store(
+    headers: Headers,
+    request: DmsStoreRequest,
+    accepted?: (taskId: string) => Promise<void>,
+  ): Promise<DmsStoreResult>;
+};
+
 export function createPaperlessAdapter({
   baseUrl,
   token,
@@ -53,9 +68,9 @@ export function createPaperlessAdapter({
   baseUrl: string;
   token: string;
   fetchImpl?: Fetch;
-}): DmsAdapter {
+}): PaperlessAdapter {
   const origin = baseUrl.replace(/\/+$/, "");
-  const href = (id: number) => `${origin}/documents/${id}/details`;
+  const href = (id: number | string) => `${origin}/documents/${id}/details`;
 
   async function request(path: string, init: RequestInit = {}): Promise<Response> {
     const response = await fetchImpl(`${origin}${path}`, {
@@ -66,7 +81,8 @@ export function createPaperlessAdapter({
       throw new DmsNotFoundError(`Paperless-ngx ${init.method ?? "GET"} ${path} returned 404`);
     }
     if (!response.ok) {
-      throw new Error(
+      const Failure = response.status < 500 ? PaperlessRejectedError : Error;
+      throw new Failure(
         `Paperless-ngx ${init.method ?? "GET"} ${path} failed with ${response.status}: ${await response.text()}`,
       );
     }
@@ -100,14 +116,21 @@ export function createPaperlessAdapter({
     return found && { objectId: String(found.id), href: href(found.id) };
   }
 
-  async function waitForDocument(taskId: string, attempt = 0): Promise<number> {
+  async function taskResult(taskId: string): Promise<DmsStoreResult | undefined> {
     const [state] = (await get(`/api/tasks/?task_id=${encodeURIComponent(taskId)}`, pageOf(task))).results;
     const documentId = state?.result_data?.document_id;
-    if (state?.status === "success" && documentId !== undefined) return documentId;
+    if (state?.status === "success" && documentId !== undefined)
+      return { objectId: String(documentId), href: href(documentId) };
     if (state && ["success", "failure", "revoked"].includes(state.status)) {
       const reason = state.result_data?.error_message ?? state.result_data?.reason ?? state.status;
-      throw new Error(`Paperless-ngx could not consume the document: ${reason}`);
+      throw new PaperlessTaskFailedError(`Paperless-ngx could not consume the document: ${reason}`);
     }
+    return undefined;
+  }
+
+  async function waitForDocument(taskId: string, attempt = 0): Promise<DmsStoreResult> {
+    const stored = await taskResult(taskId);
+    if (stored) return stored;
     if (attempt >= pollAttempts) throw new Error(`Paperless-ngx did not finish task ${taskId} in time`);
     await Bun.sleep(pollIntervalMs);
     return waitForDocument(taskId, attempt + 1);
@@ -132,7 +155,11 @@ export function createPaperlessAdapter({
       : fields.flat();
   }
 
-  async function store(headers: Headers, { renderId, target, fileName, pdf, properties }: DmsStoreRequest) {
+  const store: PaperlessAdapter["store"] = async (
+    headers,
+    { renderId, target, fileName, pdf, properties },
+    accepted,
+  ) => {
     const existing = await findByUniqueTag(headers, renderId);
     if (existing) return existing;
     if (target !== "create") throw new Error("The Paperless-ngx adapter only creates new documents");
@@ -145,13 +172,27 @@ export function createPaperlessAdapter({
     form.append("document", new Blob([pdf], { type: "application/pdf" }), fileName);
     form.append("tags", String(tagId));
     for (const [name, value] of fields) form.append(name, value);
-    const response = await request("/api/documents/post_document/", { method: "POST", body: form });
-    const documentId = await waitForDocument(z.string().parse(await response.json()));
-    return { objectId: String(documentId), href: href(documentId) };
-  }
+    const signal = AbortSignal.timeout(uploadTimeoutMs);
+    const taskId = await request("/api/documents/post_document/", { method: "POST", body: form, signal })
+      .then(async (response) =>
+        z
+          .string()
+          .min(1)
+          .parse(await response.json()),
+      )
+      .catch((error: unknown) => {
+        // INVARIANT: only a 4xx proves that Paperless did not queue the document.
+        if (error instanceof PaperlessRejectedError || error instanceof DmsNotFoundError) throw error;
+        throw new PaperlessUploadUnknownError("Paperless-ngx did not confirm the upload", { cause: error });
+      });
+    await accepted?.(taskId);
+    return waitForDocument(taskId);
+  };
 
   return {
     name: "paperless",
+    href,
+    taskResult,
     findByUniqueTag,
     store,
     async getContext(_headers, objectId) {

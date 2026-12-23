@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DmsNotFoundError, type DmsStoreRequest } from "@neoreport/shared/dms";
-import { createPaperlessAdapter } from "./index";
+import { createPaperlessAdapter, PaperlessUploadUnknownError } from "./index";
 
 type Handler = (request: Request) => Response | Promise<Response>;
 
@@ -49,6 +49,22 @@ const tagQuery = `GET /api/tags/?name__iexact=neoreport%3A${renderId}`;
 const documentByTag = `GET /api/documents/?tags__name__iexact=neoreport%3A${renderId}&fields=id`;
 
 describe("Paperless-ngx adapter", () => {
+  test.each<[string, boolean, Handler]>([
+    ["a gateway timeout", true, () => new Response("Gateway Timeout", { status: 504 })],
+    ["a dropped connection", true, () => Promise.reject(new Error("socket closed"))],
+    ["an unreadable success response", true, () => new Response("<html>")],
+    ["a rejected upload", false, () => json({ document: ["Unsupported file type"] }, 400)],
+  ])("reports %s as unknown upload outcome: %p", async (_, unknown, upload) => {
+    const { adapter } = fakePaperless({
+      [documentByTag]: () => page([]),
+      [tagQuery]: () => page([{ id: 7, name: `neoreport:${renderId}` }]),
+      "POST /api/documents/post_document/": upload,
+    });
+    const error = await adapter.store(headers, { ...storeRequest, properties: {} }).catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(Error);
+    expect(error instanceof PaperlessUploadUnknownError).toBe(unknown);
+  });
+
   test("uploads the PDF with uniqueTag and mapped fields and waits for the consumption task", async () => {
     const { requests, adapter } = fakePaperless({
       [documentByTag]: () => page([]),
@@ -73,11 +89,17 @@ describe("Paperless-ngx adapter", () => {
       ],
     });
 
-    expect(await adapter.store(headers, storeRequest)).toEqual({
+    const tasks: string[] = [];
+    expect(
+      await adapter.store(headers, storeRequest, async (id) => {
+        tasks.push(id);
+      }),
+    ).toEqual({
       objectId: "42",
       href: "http://paperless:8000/documents/42/details",
     });
 
+    expect(tasks).toEqual(["task-1"]);
     expect(requests.every((request) => request.headers.get("authorization") === "Token secret")).toBe(true);
     expect(requests[0]?.headers.get("accept")).toBe("application/json; version=10");
     const created = await Promise.all(

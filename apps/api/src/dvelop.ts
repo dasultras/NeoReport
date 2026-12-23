@@ -1,10 +1,8 @@
-import { join } from "node:path";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import {
   type Binding,
   type DvelopCategory,
   type DvelopObject,
-  bindingsSchema,
   contextProperties,
   createDvelopAdapter,
   findCategory,
@@ -173,41 +171,19 @@ export async function dvelopUser(c: Context<AppEnv>, platform?: AppEnv["Variable
 }
 
 type RepoBinding = Binding & { repo: TemplateRepo };
-const bindingCache = new WeakMap<TemplateRepo, Promise<RepoBinding[]>>();
 
-async function readBindings(repo: TemplateRepo): Promise<RepoBinding[]> {
-  const files = [
-    { path: "dms-bindings.json", id: undefined },
-    ...[...repo.templates.values()].map(({ path, id }) => ({ path: `${path}/dms-bindings.json`, id })),
-  ].filter(({ path }) => repo.files.has(path));
-  const lists = await Promise.all(
-    files.map(async ({ path, id }) => {
-      return bindingsSchema.parse(await Bun.file(join(repo.dir, path)).json()).map((binding) => {
-        const templateId = id ?? binding.templateId;
-        if (!templateId || (id && binding.templateId && binding.templateId !== id)) {
-          throw new Error(`${path}: binding ${binding.bindingId} needs the template ID`);
-        }
-        return { ...binding, templateId, repo };
-      });
-    }),
+function allBindings(): RepoBinding[] {
+  return [...templateRepos.values()].flatMap((repo) =>
+    [...repo.bindings.values()].map((binding) => ({ ...binding, repo })),
   );
-  const all = lists.flat();
-  const duplicate = all.find(
-    ({ bindingId }, index) => all.findIndex((other) => other.bindingId === bindingId) !== index,
-  );
-  if (duplicate) throw new Error(`Duplicate d.velop bindingId ${duplicate.bindingId}`);
-  return all;
 }
 
-async function bindings(): Promise<RepoBinding[]> {
-  const lists = await Promise.all(
-    [...templateRepos.values()].map((repo) => {
-      const cached = bindingCache.get(repo) ?? readBindings(repo);
-      bindingCache.set(repo, cached);
-      return cached;
-    }),
-  );
-  return lists.flat();
+function boundTemplate(c: Context<AppEnv>, templateRepoId: string, bindingId: string) {
+  const repo = templateRepos.get(templateRepoId);
+  const binding = repo?.bindings.get(bindingId);
+  if (!repo || !binding) return;
+  const template = usableTemplate(repo, binding.templateId, c.get("templateGroups"));
+  if (template) return { repo, template, binding };
 }
 
 function contextOf(repoId: string, object: DvelopObject, categories: DvelopCategory[]) {
@@ -539,16 +515,11 @@ const extensionsRoute = createRoute({
 
 async function loadContext(c: Context<AppEnv>, repoId: string, docId: string) {
   const { adapter } = configured();
-  const [object, categories, all] = await Promise.all([
+  const [object, categories] = await Promise.all([
     adapter.getObject(c.get("dvelopHeaders"), repoId, docId),
     adapter.objectDefinitions(c.get("dvelopHeaders"), repoId),
-    bindings(),
   ]);
-  return {
-    object,
-    categories,
-    all: all.filter((binding) => usableTemplate(binding.repo, binding.templateId, c.get("templateGroups"))),
-  };
+  return { object, categories };
 }
 
 const linkResponses = {
@@ -618,8 +589,12 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
   .openapi(templatesRoute, async (c) => {
     const { repoId, docId } = c.req.valid("param");
     try {
-      const { object, categories, all } = await loadContext(c, repoId, docId);
-      const matching = all.filter((binding) => matchesCreate(binding, object, categories));
+      const { object, categories } = await loadContext(c, repoId, docId);
+      const matching = allBindings().filter(
+        (binding) =>
+          usableTemplate(binding.repo, binding.templateId, c.get("templateGroups")) &&
+          matchesCreate(binding, object, categories),
+      );
       return c.json(
         { context: contextOf(repoId, object, categories), templates: choicesOf(matching, categories) },
         200,
@@ -634,15 +609,14 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
     const { templateRepoId, bindingId, version } = c.req.valid("query");
     const headers = c.get("dvelopHeaders");
     try {
-      const { object, categories, all } = await loadContext(c, repoId, docId);
-      const binding = all.find((entry) => entry.repo.source.id === templateRepoId && entry.bindingId === bindingId);
-      const repo = binding?.repo;
-      const template = binding && usableTemplate(binding.repo, binding.templateId, c.get("templateGroups"));
-      const target = binding && findCategory(categories, binding.targetCategory);
-      const [choice] = binding ? choicesOf([binding], categories) : [];
-      if (!binding || !repo || !template || !target || !choice) {
+      const { object, categories } = await loadContext(c, repoId, docId);
+      const match = boundTemplate(c, templateRepoId, bindingId);
+      const target = match && findCategory(categories, match.binding.targetCategory);
+      const [choice] = match ? choicesOf([{ ...match.binding, repo: match.repo }], categories) : [];
+      if (!match || !target || !choice) {
         return c.json({ error: "The binding does not match the DMS object" }, 404);
       }
+      const { repo, template, binding } = match;
       const fields = fieldsOf(template, target, binding);
       const context = contextOf(repoId, object, categories);
       const source = findCategory(categories, object.category);
@@ -690,7 +664,7 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
     const { repoId, docId } = c.req.valid("param");
     const headers = c.get("dvelopHeaders");
     try {
-      const [{ object, categories, all }, versions] = await Promise.all([
+      const [{ object, categories }, versions] = await Promise.all([
         loadContext(c, repoId, docId),
         adapter.versions(headers, repoId, docId),
       ]);
@@ -698,9 +672,10 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
       if (!current?.mainblobHref) return c.json({ error: "The DMS object has no PDF main file" }, 422);
       const envelope = await versionEnvelope(adapter, headers, current);
       if (!envelope) return c.json({ error: "The PDF has no NeoReport envelope" }, 422);
-      const editable = all.filter(
+      const editable = allBindings().filter(
         (binding) =>
           binding.repo.source.id === envelope.templateRepoId &&
+          usableTemplate(binding.repo, binding.templateId, c.get("templateGroups")) &&
           matchesEdit(binding, envelope.templateId, object, categories),
       );
       return c.json(
@@ -720,20 +695,12 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
     const { adapter } = configured();
     const { repoId, propertyRef } = c.req.valid("param");
     try {
-      const [categories, all] = await Promise.all([
-        adapter.objectDefinitions(c.get("dvelopHeaders"), repoId),
-        bindings(),
-      ]);
-      const binding = all.find(
-        ({ repo, bindingId }) =>
-          repo.source.id === c.req.valid("json").templateRepoId && bindingId === c.req.valid("json").bindingId,
-      );
-      const template = binding && usableTemplate(binding.repo, binding.templateId, c.get("templateGroups"));
-      const target = binding && findCategory(categories, binding.targetCategory);
+      const { templateRepoId, bindingId } = c.req.valid("json");
+      const match = boundTemplate(c, templateRepoId, bindingId);
+      const categories = await adapter.objectDefinitions(c.get("dvelopHeaders"), repoId);
+      const target = match && findCategory(categories, match.binding.targetCategory);
       const field =
-        binding && template && target
-          ? fieldsOf(template, target, binding).find(({ name }) => name === propertyRef)
-          : undefined;
+        match && target && fieldsOf(match.template, target, match.binding).find(({ name }) => name === propertyRef);
       if (!field || !target) return c.json({ error: "The property is not mapped for this binding" }, 404);
       const values = await adapter.validValues(c.get("dvelopHeaders"), repoId, field.propertyId, target.id);
       return c.json({ values: values ?? null }, 200);
@@ -745,12 +712,9 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
     const { adapter } = configured();
     const request = { ...c.req.valid("param"), ...c.req.valid("json") };
     c.set("auditDmsVersion", request.mode === "version");
-    const binding = (await bindings()).find(
-      (entry) => entry.repo.source.id === request.templateRepoId && entry.bindingId === request.bindingId,
-    );
-    const template = binding && usableTemplate(binding.repo, binding.templateId, c.get("templateGroups"));
-    if (!binding || !template) return c.json({ error: "Unknown binding" }, 404);
-    return writeDocument(c, { adapter, repo: binding.repo, template, binding }, request);
+    const match = boundTemplate(c, request.templateRepoId, request.bindingId);
+    if (!match) return c.json({ error: "Unknown binding" }, 404);
+    return writeDocument(c, { adapter, ...match }, request);
   })
   .openapi(linkRoute, async (c) => {
     const { adapter } = configured();
@@ -782,14 +746,13 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
     const { repoId } = c.req.valid("param");
     const headers = c.get("dvelopHeaders");
     try {
-      const [repository, source, categories, extensions, all] = await Promise.all([
+      const [repository, source, categories, extensions] = await Promise.all([
         adapter.repository(headers, repoId),
         adapter.source(headers, repoId),
         adapter.objectDefinitions(headers, repoId),
         adapter.extensions(headers),
-        bindings(),
       ]);
-      const report = all.map((binding) => {
+      const report = allBindings().map((binding) => {
         const template = binding.repo.templates.get(binding.templateId);
         const target = findCategory(categories, binding.targetCategory);
         const problems = [
@@ -837,7 +800,8 @@ export const dvelopRoutes = new OpenAPIHono<AppEnv>()
     const { repoId } = c.req.valid("param");
     const headers = c.get("dvelopHeaders");
     try {
-      const [categories, all] = await Promise.all([adapter.objectDefinitions(headers, repoId), bindings()]);
+      const categories = await adapter.objectDefinitions(headers, repoId);
+      const all = allBindings();
       const ids = (refs: string[]) => [...new Set(refs.flatMap((ref) => findCategory(categories, ref)?.id ?? []))];
       const entry = `${appPath}${clientPath}?repoId={repository.id}&docId={dmsobject.property_document_id}`;
       const repository = { propertyId: "repository.id", operator: "or", values: [repoId] };

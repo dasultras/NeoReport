@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { RJSFSchema } from "@rjsf/utils";
-import { fieldPath, transformErrors, validator } from "./rjsf";
+import { fieldPath, parseAmount, transformErrors, validator } from "./rjsf";
 
 const vatId = (examples?: string[]): RJSFSchema => ({
   type: "object",
@@ -34,4 +34,18 @@ test("uses the same field paths for missing top-level and nested values", () => 
   };
   const { errors } = validator.validateFormData({ job: {} }, schema, undefined, (raw) => transformErrors(raw, schema));
   expect(errors.map(fieldPath)).toEqual(["name", "job.title"]);
+});
+
+test("distinguishes decimal dots from German thousands separators", () => {
+  expect(parseAmount("12.34")).toBe(12.34);
+  expect(parseAmount("12.3")).toBe(12.3);
+  expect(parseAmount("1.234")).toBe(1234);
+  expect(parseAmount("1.234.567,89")).toBe(1234567.89);
+  expect(parseAmount(" 1234,56 ")).toBe(1234.56);
+});
+
+test("leaves malformed amounts to form validation", () => {
+  for (const text of ["12.", "12.34,56", "1234.567", "1.234.56", "1..234", "1,234", ".12"]) {
+    expect(parseAmount(text)).toBeUndefined();
+  }
 });

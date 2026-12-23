@@ -80,6 +80,7 @@ test("stores an invoice in Paperless-ngx, retries without duplicate and prefills
 
   const envelope = await (await page.request.get(`/api/v1/dms/objects/${objectId}/envelope`)).json();
   const stored = response.request().postDataJSON();
+  expect(stored.renderId).toBe(renderId);
   const { kostenstelle, ...embeddedInvoice } = stored.payload.rechnung;
   expect(kostenstelle).toBe("4711");
   expect(envelope).toMatchObject({

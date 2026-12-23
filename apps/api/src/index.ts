@@ -43,6 +43,7 @@ const server = Bun.serve({
     const mounted = appPath && (url.pathname === appPath || url.pathname.startsWith(`${appPath}/`));
     if (mounted) url.pathname = url.pathname.slice(appPath.length) || "/";
     if (
+      url.pathname === "/api/v1/dms/store" ||
       url.pathname.startsWith("/api/v1/dms/dvelop/") ||
       url.pathname.startsWith("/api/v1/admin/dvelop/") ||
       url.pathname.startsWith("/api/v1/admin/templates")
