@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PaperlessTaskFailedError } from "@neoreport/adapter-paperless";
+import { PaperlessTaskFailedError, PaperlessUploadUnknownError } from "@neoreport/adapter-paperless";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
 import { groupMember, localGroup, render as renders } from "@neoreport/shared/db/schema";
 import { DmsNotFoundError } from "@neoreport/shared/dms";
@@ -153,6 +153,51 @@ test("Paperless retries a failed upload and recovers a stale pending render by t
   const recovered = await store(renderId);
   expect(recovered.status).toBe(200);
   expect(await recovered.json()).toMatchObject({ renderId, objectId: "45" });
+});
+
+test("an upload with an unknown outcome is not repeated while Paperless may still process it", async () => {
+  const renderId = crypto.randomUUID();
+  let uploads = 0;
+  adapter.findByUniqueTag = async () => undefined;
+  adapter.store = async () => {
+    uploads++;
+    throw new PaperlessUploadUnknownError("Gateway Timeout");
+  };
+  const responses = [await store(renderId), await store(renderId)];
+  expect(responses.map(({ status }) => status)).toEqual([409, 409]);
+  expect(uploads).toBe(1);
+  adapter.findByUniqueTag = async () => ({ objectId: "48" });
+  expect((await store(renderId)).status).toBe(200);
+});
+
+test("a late failure keeps the task of the request that took over", async () => {
+  const renderId = crypto.randomUUID();
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  adapter.findByUniqueTag = async () => undefined;
+  adapter.taskResult = async () => undefined;
+  adapter.store = async () => {
+    started.resolve();
+    await release.promise;
+    throw new Error("Upload rejected");
+  };
+  const first = store(renderId);
+  await Promise.race([started.promise, first]);
+  await database
+    .update(renders)
+    .set({ updatedAt: sql`now() - interval '1 hour'` })
+    .where(eq(renders.id, renderId));
+  let uploads = 0;
+  adapter.store = async (_, _request, accepted) => {
+    uploads++;
+    await accepted?.("task-2");
+    throw new Error("Polling interrupted");
+  };
+  expect((await store(renderId)).status).toBe(409);
+  release.resolve();
+  expect((await first).status).toBe(502);
+  expect((await store(renderId)).status).toBe(409);
+  expect(uploads).toBe(1);
 });
 
 test("a polling interruption resumes the accepted Paperless task even after the render lease expires", async () => {

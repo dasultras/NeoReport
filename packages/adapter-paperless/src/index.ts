@@ -31,6 +31,7 @@ const document = z.object({
 const taxonomies = { correspondent: "correspondents", document_type: "document_types" } as const;
 const pollIntervalMs = 250;
 const pollAttempts = 240;
+const uploadTimeoutMs = 60_000;
 
 function customFieldType(value: DmsValue): string {
   if (typeof value === "boolean") return "boolean";
@@ -46,6 +47,8 @@ function documentPath(objectId: string): string {
 }
 
 export class PaperlessTaskFailedError extends Error {}
+export class PaperlessUploadUnknownError extends Error {}
+class PaperlessRejectedError extends Error {}
 
 type PaperlessAdapter = Omit<DmsAdapter, "store"> & {
   href(id: string): string;
@@ -78,7 +81,8 @@ export function createPaperlessAdapter({
       throw new DmsNotFoundError(`Paperless-ngx ${init.method ?? "GET"} ${path} returned 404`);
     }
     if (!response.ok) {
-      throw new Error(
+      const Failure = response.status < 500 ? PaperlessRejectedError : Error;
+      throw new Failure(
         `Paperless-ngx ${init.method ?? "GET"} ${path} failed with ${response.status}: ${await response.text()}`,
       );
     }
@@ -168,11 +172,19 @@ export function createPaperlessAdapter({
     form.append("document", new Blob([pdf], { type: "application/pdf" }), fileName);
     form.append("tags", String(tagId));
     for (const [name, value] of fields) form.append(name, value);
-    const response = await request("/api/documents/post_document/", { method: "POST", body: form });
-    const taskId = z
-      .string()
-      .min(1)
-      .parse(await response.json());
+    const signal = AbortSignal.timeout(uploadTimeoutMs);
+    const taskId = await request("/api/documents/post_document/", { method: "POST", body: form, signal })
+      .then(async (response) =>
+        z
+          .string()
+          .min(1)
+          .parse(await response.json()),
+      )
+      .catch((error: unknown) => {
+        // INVARIANT: only a 4xx proves that Paperless did not queue the document.
+        if (error instanceof PaperlessRejectedError || error instanceof DmsNotFoundError) throw error;
+        throw new PaperlessUploadUnknownError("Paperless-ngx did not confirm the upload", { cause: error });
+      });
     await accepted?.(taskId);
     return waitForDocument(taskId);
   };

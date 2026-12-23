@@ -3,7 +3,11 @@ import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/bun";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { AlfrescoPermissionError, AlfrescoPartialWriteError, createAlfrescoAdapter } from "@neoreport/adapter-alfresco";
-import { createPaperlessAdapter, PaperlessTaskFailedError } from "@neoreport/adapter-paperless";
+import {
+  createPaperlessAdapter,
+  PaperlessTaskFailedError,
+  PaperlessUploadUnknownError,
+} from "@neoreport/adapter-paperless";
 import {
   templateRepository,
   render as renders,
@@ -1072,17 +1076,19 @@ const routes = app
         : [created];
     if (!row) return c.json({ error: "Unknown render" }, 404);
     let taskId = batchDms && row.status === "pending" ? row.objectId : null;
-    const finish = (values: Partial<typeof renders.$inferInsert>) =>
-      database
+    const finish = (values: Partial<typeof renders.$inferInsert>) => {
+      const ownTask = taskId ? eq(renders.dmsObjectId, taskId) : isNull(renders.dmsObjectId);
+      return database
         .update(renders)
         .set(values)
         .where(
           and(
             eq(renders.id, row.id),
             ne(renders.status, "succeeded"),
-            taskId && values.status === "failed" ? eq(renders.dmsObjectId, taskId) : undefined,
+            batchDms && values.status === "failed" ? ownTask : undefined,
           ),
         );
+    };
 
     const pending = () =>
       c.json({ error: "Paperless upload in progress", reason: "in-progress" as const, renderId: row.id }, 409);
@@ -1174,7 +1180,8 @@ const routes = app
           502,
         );
       }
-      if (taskId && !(error instanceof PaperlessTaskFailedError)) return pending();
+      if (error instanceof PaperlessUploadUnknownError || (taskId && !(error instanceof PaperlessTaskFailedError)))
+        return pending();
       await finish({ status: "failed", error: errorMessage(error), dmsObjectId: batchDms ? null : undefined });
       if (error instanceof DmsValidationError)
         return c.json({ error: "Invalid DMS properties", details: error.fields }, 422);

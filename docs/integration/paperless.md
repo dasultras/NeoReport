@@ -6,7 +6,7 @@ NeoReport verwendet für alle Konten denselben `PAPERLESS_TOKEN`. Paperless prü
 
 Gib dem Servicekonto nur Zugriff auf Dokumente, die alle beteiligten Benutzer lesen dürfen. Für getrennte Leserechte pro Dokument eignet sich dieser Adapter nicht.
 
-Erzeuge vor dem ersten `POST /api/v1/dms/store` eine UUID als `renderId`. Bleibt die Antwort aus, sende dieselben Daten mit derselben ID erneut. HTTP 409 mit `reason: "in-progress"` bedeutet, dass die Ablage noch läuft. Sobald Paperless das Dokument gespeichert hat, liefert ein weiterer Versuch HTTP 200 mit der Dokument-ID.
+Erzeuge vor dem ersten `POST /api/v1/dms/store` eine UUID als `renderId`. Bleibt die Antwort aus, sende dieselben Daten mit derselben ID erneut. HTTP 409 mit `reason: "in-progress"` bedeutet, dass die Ablage noch läuft oder Paperless den Upload nicht bestätigt hat. Sobald Paperless das Dokument gespeichert hat, liefert ein weiterer Versuch HTTP 200 mit der Dokument-ID. Fehlt eine Task-ID, lädt NeoReport das PDF frühestens nach zwei Minuten erneut hoch. Verarbeitet Paperless den ersten Upload dann noch, entsteht ein zweites Dokument.
 
 ## Architektur-Analyse
 
