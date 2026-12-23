@@ -411,9 +411,11 @@ function CheckboxesWidget({ id, value, disabled, readonly, onBlur, onFocus, onCh
 
 const amount = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-function parseAmount(text: string): number | undefined {
-  const normalized = text.trim().replaceAll(".", "").replace(",", ".");
-  return /^\d+(\.\d{1,2})?$/.test(normalized) ? Number(normalized) : undefined;
+export function parseAmount(text: string): number | undefined {
+  const value = text.trim();
+  if (/^\d+\.\d{1,2}$/.test(value)) return Number(value);
+  if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(value)) return undefined;
+  return Number(value.replaceAll(".", "").replace(",", "."));
 }
 
 function CurrencyWidget({
