@@ -9,6 +9,10 @@ Die Installation besteht aus zwei Laufzeitkomponenten.
 - **App-Service (Bun + Hono + Typst-CLI):** hält lokale Git-Klone (Sync per Deploy Key & Push-Webhook `POST /api/webhooks/git/{templateRepoId}`, signiert per HMAC oder GitLab-Token, ohne S3), liefert Templates/Fonts aus und bündelt Rendering, Formular-UI, MCP-Server und DMS-Adapter.
 - **PostgreSQL:** persistiert Better Auth (SSO, RBAC, MCP-OAuth), Audit-Logs und `pg-boss` (transaktionale Job-Queue für Massen-Renders & DMS-Webhooks; keine Template-Duplikate in der DB).
 
+Optional meldet NeoReport jedes fertige oder fehlgeschlagene PDF eines Auftrags an RabbitMQ (`RABBITMQ_URL`). Der Topic Exchange `neoreport.events` verteilt `render.succeeded` und `render.failed` mit IDs, Status und Dateiname. Das PDF holt der Empfänger über die API ab. Dafür braucht er den API-Schlüssel, mit dem der Auftrag erstellt wurde. Ein Event kann mehrfach ankommen, die `message_id` bleibt dabei gleich ([ADR 0017](decisions/0017-render-events-ueber-rabbitmq.md)).
+
+Rechnungen aus CSV, JSON und XRechnung importiert ein optionaler Apache-Camel-Prozess über die Batch-API ([Start](../README.md#rechnungsimport-mit-apache-camel), [ADR 0016](decisions/0016-rechnungsimport-mit-camel.md)).
+
 Zum Herunterladen erzeugte PDFs aus Formular und Serienbrief legt der App-Service im Volume `pdf-data` ab (`PDF_STORAGE_DIR`). Abrufen kann sie nur das erzeugende Konto über die API, standardmäßig 7 Tage lang (`PDF_RETENTION_DAYS`) und bis zusammen 1 GiB (`PDF_MAX_MIB`). Passt ein neues PDF nicht mehr hinein, fallen die ältesten zuerst weg. Ins DMS abgelegte PDFs bleiben nur im DMS ([ADR 0009](decisions/0009-pdf-ablage-im-volume.md)).
 
 ### Erster Admin
@@ -140,6 +144,7 @@ Der Core bleibt DMS-agnostisch; Zielsysteme (d.velop, Alfresco, SharePoint, ELO,
 | ORM                | **Drizzle ORM** (`drizzle-team/drizzle-orm`, `drizzle-zod`, Apache-2.0)                                                   | Typsicherer SQL-Layer inkl. Better-Auth-Adapter                                                           |
 | Datenbank          | **PostgreSQL** (PostgreSQL)                                                                                               | Auth, Audit-Logs, Job-Queue                                                                               |
 | Job-Queue          | **pg-boss** (`timgit/pg-boss`, MIT)                                                                                       | Retries, Backoff, Dead-Letter für Massen-Renders & DMS-Webhooks                                           |
+| Events (optional)  | **RabbitMQ** (`rabbitmq/rabbitmq-server`, MPL-2.0) + `rabbitmq-client` (`cody-greene/node-rabbitmq-client`, MIT)          | Publish-Subscribe für externe Systeme über AMQP 0-9-1                                                     |
 | Nutzungs-UI        | **Vite** + **React** + **RJSF** (`rjsf-team/react-jsonschema-form`) + **Tailwind CSS** + **shadcn/ui** (MIT / Apache-2.0) | Auto-Formulare aus `schema.json` + PDF/A-3-Dropzone                                                       |
 | Markdown           | **cmarker** (`SabrinaJewson/cmarker.typ`, MIT)                                                                            | Markdown-Textbausteine & Freitext-Felder in Typst                                                         |
 | Rendering (Server) | **Typst-CLI** (`typst/typst`, Apache-2.0)                                                                                 | PDF/A-3b-Erzeugung, Version fixiert                                                                       |

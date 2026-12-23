@@ -1,0 +1,20 @@
+{
+  "orderId": "WEB-4711",
+  "invoice": { "number": "WEB-2026-0815", "date": "2026-12-12" },
+  "customer": {
+    "id": "P-5521",
+    "company": "Praxis Dr. Weber",
+    "address": { "street": "Lindenallee 3", "postalCode": "10115", "city": "Berlin" }
+  },
+  "lines": [
+    {
+      "title": "Online-Schulung Datenschutz",
+      "description": "Teilnahme für **3 Personen**",
+      "quantity": 3,
+      "unit": "hour",
+      "unitPrice": 95,
+      "vatRate": 19
+    },
+    { "title": "Schulungsunterlagen", "quantity": 3, "unit": "piece", "unitPrice": 12.5, "vatRate": 7 }
+  ]
+}

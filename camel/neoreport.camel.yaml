@@ -1,0 +1,324 @@
+# Optional import in front of NeoReport: run `camel run neoreport.camel.yaml` in this directory
+- beans:
+    - name: acceptedMessages
+      type: org.apache.camel.support.processor.idempotent.FileIdempotentRepository
+      properties:
+        fileStore: "#class:java.io.File('{{import.dir}}/accepted-messages.txt')"
+- routeConfiguration:
+    id: hotfolder
+    onException:
+      - onException:
+          exception:
+            - org.apache.camel.http.base.HttpOperationFailedException
+          redeliveryPolicy:
+            logExhausted: false
+          steps:
+            - log:
+                message: "source=${exchangeProperty.source} file=${file:name} result=failed status=${exception.statusCode}"
+                loggingLevel: WARN
+            - setBody:
+                expression:
+                  simple:
+                    expression: |
+                      ${exception.message}
+                      ${exception.responseBody}
+            - to:
+                uri: file
+                parameters:
+                  directoryName: "{{import.dir}}/inbox/failed"
+                  fileName: "${file:name}.error.txt"
+      - onException:
+          exception:
+            - java.lang.Exception
+          # Only failures before the request was sent, any other retry could create a second batch
+          retryWhile:
+            expression:
+              simple:
+                expression: "${exception.class.simpleName} in 'HttpHostConnectException,NoRouteToHostException,UnknownHostException' && ${header.CamelRedeliveryCounter} <= 6"
+          redeliveryPolicy:
+            logExhausted: false
+            redeliveryDelay: 5000
+          steps:
+            - log:
+                message: "source=${exchangeProperty.source} file=${file:name} result=failed error=${exception.class.simpleName}"
+                loggingLevel: WARN
+            - setBody:
+                expression:
+                  simple:
+                    expression: |
+                      ${exception.message}
+            - to:
+                uri: file
+                parameters:
+                  directoryName: "{{import.dir}}/inbox/failed"
+                  fileName: "${file:name}.error.txt"
+- routeConfiguration:
+    id: webhook
+    onException:
+      - onException:
+          exception:
+            - org.apache.camel.http.base.HttpOperationFailedException
+          handled:
+            constant:
+              expression: "true"
+          steps:
+            - log:
+                message: "source=${exchangeProperty.source} result=failed status=${exception.statusCode}"
+                loggingLevel: WARN
+            - removeHeaders:
+                pattern: "*"
+            - setHeader:
+                name: CamelHttpResponseCode
+                expression:
+                  simple:
+                    expression: "${exception.statusCode}"
+            - setHeader:
+                name: Content-Type
+                expression:
+                  constant:
+                    expression: application/json
+            - setBody:
+                expression:
+                  simple:
+                    expression: "${exception.responseBody}"
+      - onException:
+          exception:
+            - java.lang.Exception
+          handled:
+            constant:
+              expression: "true"
+          steps:
+            - log:
+                message: "source=${exchangeProperty.source} result=failed error=${exception.class.simpleName}"
+                loggingLevel: WARN
+            - removeHeaders:
+                pattern: "*"
+            - setHeader:
+                name: CamelHttpResponseCode
+                expression:
+                  constant:
+                    expression: "500"
+            - setHeader:
+                name: Content-Type
+                expression:
+                  constant:
+                    expression: application/json
+            - setBody:
+                expression:
+                  constant:
+                    expression: '{"error":"Import failed"}'
+# Errors of the shared route reach the error handling of the calling route
+- routeConfiguration:
+    id: shared
+    errorHandler:
+      noErrorHandler: {}
+- route:
+    id: erp-csv
+    routeConfigurationId: hotfolder
+    from:
+      uri: file
+      parameters:
+        directoryName: "{{import.dir}}/inbox"
+        include: .*\.csv
+        readLock: changed
+        move: done
+        moveFailed: failed
+      steps:
+        - setProperty:
+            name: source
+            expression:
+              constant:
+                expression: erp-csv
+        - convertBodyTo:
+            type: String
+            charset: UTF-8
+        # Excel and other exports start UTF-8 files with a byte order mark
+        - setBody:
+            expression:
+              simple:
+                expression: "${replace('\uFEFF','')}"
+        - setProperty:
+            name: messageId
+            expression:
+              simple:
+                expression: "${exchangeProperty.source}:${hash(${body})}"
+        - unmarshal:
+            csv:
+              delimiter: ;
+              useMaps: true
+        - marshal:
+            json: {}
+        - to:
+            uri: jsonata
+            parameters:
+              resourceUri: file:mappings/erp-csv.jsonata
+        - to:
+            uri: direct
+            parameters:
+              name: neoreport
+- route:
+    id: portal-json
+    routeConfigurationId: webhook
+    from:
+      uri: platform-http
+      parameters:
+        path: /rechnungen
+        httpMethodRestrict: POST
+        consumes: application/json
+      steps:
+        - setProperty:
+            name: source
+            expression:
+              constant:
+                expression: portal-json
+        - convertBodyTo:
+            type: String
+            charset: UTF-8
+        - setProperty:
+            name: messageId
+            expression:
+              simple:
+                expression: "${exchangeProperty.source}:${hash(${body})}"
+        - to:
+            uri: jsonata
+            parameters:
+              resourceUri: file:mappings/portal-json.jsonata
+        - to:
+            uri: direct
+            parameters:
+              name: neoreport
+- route:
+    id: xrechnung
+    routeConfigurationId: hotfolder
+    from:
+      uri: file
+      parameters:
+        directoryName: "{{import.dir}}/inbox"
+        include: .*\.xml
+        readLock: changed
+        move: done
+        moveFailed: failed
+      steps:
+        - setProperty:
+            name: source
+            expression:
+              constant:
+                expression: xrechnung
+        - convertBodyTo:
+            type: String
+            charset: UTF-8
+        - setBody:
+            expression:
+              simple:
+                expression: "${replace('\uFEFF','')}"
+        - setProperty:
+            name: messageId
+            expression:
+              simple:
+                expression: "${exchangeProperty.source}:${hash(${body})}"
+        - choice:
+            when:
+              - expression:
+                  xpath:
+                    expression: /*[local-name() = 'Invoice' and namespace-uri() = 'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2']
+                steps:
+                  - to:
+                      uri: validator
+                      parameters:
+                        resourceUri: file:xsd/ubl/maindoc/UBL-Invoice-2.1.xsd
+                  - to:
+                      uri: xslt-saxon
+                      parameters:
+                        resourceUri: file:mappings/ubl.xsl
+              - expression:
+                  xpath:
+                    expression: /*[local-name() = 'CrossIndustryInvoice' and namespace-uri() = 'urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100']
+                steps:
+                  - to:
+                      uri: validator
+                      parameters:
+                        resourceUri: file:xsd/cii/CrossIndustryInvoice_100pD16B.xsd
+                  - to:
+                      uri: xslt-saxon
+                      parameters:
+                        resourceUri: file:mappings/cii.xsl
+            otherwise:
+              steps:
+                - throwException:
+                    message: Unknown XML format, expected a UBL or UN/CEFACT CII invoice
+                    exceptionType: java.lang.IllegalArgumentException
+        - to:
+            uri: direct
+            parameters:
+              name: neoreport
+- route:
+    id: neoreport
+    routeConfigurationId: shared
+    from:
+      uri: direct
+      parameters:
+        name: neoreport
+      steps:
+        - idempotentConsumer:
+            idempotentRepository: acceptedMessages
+            eager: false
+            completionEager: true
+            removeOnFailure: false
+            expression:
+              simple:
+                expression: "${exchangeProperty.messageId}"
+            steps:
+              - setBody:
+                  expression:
+                    simple:
+                      expression: '{"templateRepoId":"${properties:neoreport.template-repo}","templateId":"rechnung","target":"download","items":[{"payload":${body}}]}'
+              - removeHeaders:
+                  pattern: "*"
+                  excludePattern: CamelFile*
+              - setHeader:
+                  name: X-API-Key
+                  expression:
+                    constant:
+                      expression: "{{neoreport.api-key}}"
+              - setHeader:
+                  name: Content-Type
+                  expression:
+                    constant:
+                      expression: application/json
+              - to:
+                  uri: "{{neoreport.url}}/api/v1/batches"
+                  parameters:
+                    httpMethod: POST
+              - removeHeader:
+                  name: X-API-Key
+              - setProperty:
+                  name: batchId
+                  expression:
+                    jsonpath:
+                      expression: "$.batchId"
+              - log:
+                  message: "source=${exchangeProperty.source} file=${file:name} result=accepted batchId=${exchangeProperty.batchId}"
+        - filter:
+            expression:
+              simple:
+                expression: "${exchangeProperty.CamelDuplicateMessage}"
+            steps:
+              - log:
+                  message: "source=${exchangeProperty.source} file=${file:name} result=duplicate"
+              - removeHeaders:
+                  pattern: "*"
+                  excludePattern: CamelFile*
+              - setHeader:
+                  name: CamelHttpResponseCode
+                  expression:
+                    constant:
+                      expression: "200"
+              - setHeader:
+                  name: Content-Type
+                  expression:
+                    constant:
+                      expression: application/json
+              - setBody:
+                  expression:
+                    constant:
+                      expression: '{"duplicate":true}'

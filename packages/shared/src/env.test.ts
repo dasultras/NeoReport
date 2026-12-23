@@ -16,6 +16,7 @@ describe("environment", () => {
     expect(env.PDF_RETENTION_DAYS).toBe(7);
     expect(env.PDF_MAX_MIB).toBe(1024);
     expect(env.AUDIT_RETENTION_DAYS).toBe(0);
+    expect(env.RABBITMQ_URL).toBeUndefined();
   });
 
   test("binds automatic setup to an explicitly configured issuer", () => {

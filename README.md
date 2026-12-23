@@ -32,8 +32,31 @@ Add HTTPS repositories in **Verwaltung → Vorlagen & Repositories** or provisio
 | `bun run verify`   | `bun check`, `bun lint` ohne Warnungen, `bun fmt --check` |
 | `bun run fix`      | Lint- und Format-Fixes                                    |
 | `bun run test`     | Unit-Tests; der Render-Test prüft mit veraPDF in Docker   |
-| `bun run test:e2e` | Playwright-E2E; braucht die Dienste aus `compose.dev.yml` |
+| `bun run test:e2e` | Playwright-E2E; `compose.dev.yml` mit Profil `events`     |
 | `bun run build`    | Produktions-Build der Web-App                             |
+
+## Rechnungsimport mit Apache Camel
+
+An optional [Apache Camel](https://camel.apache.org/) process in `camel/` turns CSV, JSON and XRechnung files into batches of the `rechnung` template. A second one stores the finished PDFs that NeoReport announces through RabbitMQ. Camel brings the adapters for files, HTTP and AMQP and keeps the routes in YAML, which the visual editor [Kaoto](https://kaoto.io/) opens. It runs next to NeoReport instead of a central ESB ([ADR 0016](docs/decisions/0016-rechnungsimport-mit-camel.md)).
+
+1. Install Java 21, [JBang](https://www.jbang.dev/) and the Camel CLI with `jbang app install camel@apache/camel` (tested with Camel 4.24.0). Kaoto is an optional VS Code extension.
+2. Start NeoReport with RabbitMQ. Without the events, `bun run dev` is enough.
+
+   ```sh
+   COMPOSE_PROFILES=events RABBITMQ_URL=amqp://guest:guest@127.0.0.1:5672 bun run dev
+   ```
+
+3. Create an API key in **Verwaltung → Zugänge** that may **Dokumente erzeugen und Download-Aufträge starten** (scope `batch`). Both processes need the same key, because only the key that ordered a PDF can download it.
+4. Start each process in `camel/` in its own terminal. Start the events before the first import, because RabbitMQ drops them until the queues exist. [`application.properties`](camel/application.properties) lists the other settings.
+
+   ```sh
+   NEOREPORT_API_KEY=<key> camel run events.camel.yaml
+   NEOREPORT_API_KEY=<key> camel run neoreport.camel.yaml --port=18080
+   ```
+
+Drop CSV and XML files into `camel/data/inbox/`, for example from `camel/samples/`, and send JSON with `POST http://127.0.0.1:18080/rechnungen`. Accepted files move to `inbox/done/`, rejected ones to `inbox/failed/` next to an `.error.txt` with the reason. The webhook answers with the status of NeoReport. If NeoReport is unreachable, the file import retries for 30 seconds. Finished PDFs arrive in `camel/data/outbox/`.
+
+The import only accepts XRechnung invoices of type 380 in EUR without allowances, charges, prepayments or rounding amounts, because the template cannot show them.
 
 ## Betrieb
 

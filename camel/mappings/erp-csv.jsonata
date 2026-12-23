@@ -1,0 +1,34 @@
+/* One ERP export per invoice, one row per item; the header columns repeat on every row */
+(
+  /* Dots only group thousands: 1.480 is 1480, while 1.5 or 1480.00 could mean either and fail */
+  $amount := function($value) {
+    $exists($value)
+      ? $contains($value, /^-?(\d+|[1-9]\d{0,2}(\.\d{3})+)(,\d+)?$/)
+        ? $number($replace($replace($value, ".", ""), ",", "."))
+        : $error("Cannot read '" & $value & "' as a number, expected a format like 1480,50 or 1.480,50")
+  };
+  $head := $[0];
+  $count($distinct($.Rechnungsnummer)) = 1
+    ? {
+        "kunde": {
+          "name": $head.Kunde,
+          "strasse": $head.Strasse,
+          "plz": $head.PLZ,
+          "ort": $head.Ort,
+          "kundennummer": $head.Kundennummer
+        },
+        "rechnung": {
+          "nummer": $head.Rechnungsnummer,
+          "datum": $replace($head.Rechnungsdatum, /^(\d{2})\.(\d{2})\.(\d{4})$/, "$3-$2-$1"),
+          "bestellung": $head.Bestellung
+        },
+        "positionen": [$.{
+          "beschreibung": Artikel,
+          "menge": $amount(Menge),
+          "einheit": Einheit,
+          "einzelpreis": $amount(Einzelpreis),
+          "ust": $amount(USt)
+        }]
+      }
+    : $error("The CSV file must contain exactly one invoice")
+)

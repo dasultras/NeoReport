@@ -66,6 +66,7 @@ export default defineConfig({
         DVELOP_BASE_URL: fakeDvelopUrl,
         DVELOP_APP_PATH: dvelopAppPath,
         PDF_STORAGE_DIR: join(dvelopTmp, "pdfs"),
+        RABBITMQ_URL: "amqp://guest:guest@127.0.0.1:5672",
       },
     },
   ],
