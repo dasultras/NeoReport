@@ -31,7 +31,8 @@ import { dmsMappings, dmsOrigin, loginPolicy, dmsAccountId, linkRequest, linkDms
 import { failure, fieldErrors, fieldsOf, versionEnvelope, writeDocument } from "./dvelop-documents";
 import { versionPayload } from "./dms-documents";
 import { errorSchema } from "./errors";
-import { type AppEnv, provisionMembership, requireAdmin, requireAction, requireWriter } from "./rbac";
+import { type AppEnv, requireAdmin, requireAction, requireWriter } from "./rbac";
+import { provisionMembership } from "./membership";
 import { usableTemplate } from "./template-access";
 import { type TemplateRepo, payloadMaxBytes, templateRepos } from "./templates";
 

@@ -4,9 +4,9 @@ import { oidcChallenge, organization } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
 import { and, eq, ne } from "drizzle-orm";
 import { database } from "./db";
-import { writeAudit } from "./admin-audit";
+import { writeAudit } from "./audit";
 import { challengeDigest } from "./oidc-provider";
-import { defaultOrganization, membership } from "./rbac";
+import { defaultOrganization, membership } from "./membership";
 
 const { values } = parseArgs({ options: { "user-id": { type: "string" } } });
 const userId = values["user-id"];

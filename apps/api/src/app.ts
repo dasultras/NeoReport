@@ -37,7 +37,8 @@ import { pendingLink } from "./dms-access";
 import { dvelopRoutes, dvelopUser } from "./dvelop";
 import { mcpRoute } from "./mcp";
 import { PdfTooLargeError, createPdfStore, pdfHeaders } from "./pdf-store";
-import { type AppEnv, actions, canWrite, membership, renderOwner, requireAction } from "./rbac";
+import { type AppEnv, renderOwner, requireAction } from "./rbac";
+import { actions, canWrite, membership } from "./membership";
 import {
   type TemplateRepo,
   loadTemplateRepo,
@@ -47,7 +48,7 @@ import {
   templatesDir,
   validatePayload,
 } from "./templates";
-import { auditAccess } from "./admin-audit";
+import { auditAccess } from "./audit";
 import { activeGroups, hasGrant, localGroupKeys, permitted, usableTemplate, canReadResource } from "./template-access";
 import { verifyWebhook } from "./webhook";
 
@@ -424,7 +425,7 @@ app.use("/api/v1/*", async (c, next) => {
     if (key.configId !== machineKeyConfigIds.batch && !(renderAllowed && key.configId === machineKeyConfigIds.render)) {
       return c.json({ error: "Forbidden" }, 403);
     }
-    const access = await membership(key.referenceId);
+    const access = await membership(key.referenceId, database);
     if (!access || !canWrite(access.role)) return c.json({ error: "Forbidden" }, 403);
     const [issuer] = await database.select().from(users).where(eq(users.id, key.referenceId));
     if (!issuer) return c.json({ error: "Forbidden" }, 403);
@@ -452,7 +453,7 @@ app.use("/api/v1/*", async (c, next) => {
   const user = dvelop?.user ?? session?.user;
   if (!user) return c.json({ error: "Unauthorized" }, 401);
   if (!session && path.startsWith("/api/v1/template-reviews")) return c.json({ error: "OIDC sign-in required" }, 403);
-  const access = await membership(user.id);
+  const access = await membership(user.id, database);
   if (!access) return c.json({ error: "Forbidden" }, 403);
   c.set("user", user);
   c.set(

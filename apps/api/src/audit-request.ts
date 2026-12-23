@@ -1,5 +1,5 @@
 import { createMiddleware } from "hono/factory";
-import { type AuditAction, writeAudit } from "./admin-audit";
+import { type AuditAction, writeAudit } from "./audit";
 import { database } from "./db";
 import type { AppEnv } from "./rbac";
 

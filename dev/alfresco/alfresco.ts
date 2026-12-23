@@ -6,7 +6,7 @@ import { $ } from "bun";
 import { createDatabase, migrateDatabase } from "../../packages/shared/src/db";
 import { account, groupMember, localGroup, user } from "../../packages/shared/src/db/schema";
 import { oidcIdentity } from "../../apps/api/src/oidc-groups";
-import { provisionMembership } from "../../apps/api/src/rbac";
+import { provisionMembership } from "../../apps/api/src/membership";
 import { demoSource } from "../../apps/api/src/test-source";
 import realm from "./neoreport-realm.json";
 

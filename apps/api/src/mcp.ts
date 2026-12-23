@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { auditAccess } from "./admin-audit";
+import { auditAccess } from "./audit";
 import { AccessGroups, activeGroups, hasGrant, permitted } from "./template-access";
 import { database } from "./db";
 import { requireMcpAuth } from "@better-auth/mcp";
@@ -8,7 +8,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { DPOP_SIGNING_ALGORITHMS, parseAccessTokenAuthorization } from "better-auth/oauth2";
 import { auth, hasMcpConsent, mcpConsentClaim, mcpEditScope, mcpResource } from "./auth";
 import { recordAudit } from "./audit-request";
-import { membership } from "./rbac";
+import { membership } from "./membership";
 import {
   commitProjectBranch,
   createProjectBranch,
@@ -466,7 +466,7 @@ export function mcpRoute() {
         );
       }
       const { internalAdapter } = await auth.$context;
-      const [user, access] = await Promise.all([internalAdapter.findUserById(sub), membership(sub)]);
+      const [user, access] = await Promise.all([internalAdapter.findUserById(sub), membership(sub, database)]);
       if (!user || !access) return Response.json({ error: "Forbidden" }, { status: 403 });
       const groups = await activeGroups(database, user.id);
       try {

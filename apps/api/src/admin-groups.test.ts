@@ -13,7 +13,8 @@ import { activeGroups, localGroupKeys, permitted } from "./template-access";
 import { oidcIdentity, confirmGroups, pruneGroupProofs } from "./oidc-groups";
 import { reconcilePublished } from "./reviews";
 import { adminGroupRoutes } from "./admin-groups";
-import { provisionMembership, type AppEnv } from "./rbac";
+import { provisionMembership } from "./membership";
+import type { AppEnv } from "./rbac";
 
 const url = new URL(parseEnv(process.env).DATABASE_URL);
 const name = `neoreport_test_${crypto.randomUUID().replaceAll("-", "")}`;

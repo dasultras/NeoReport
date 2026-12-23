@@ -1,5 +1,5 @@
 import { oidcIdentity } from "../apps/api/src/oidc-groups";
-import { provisionMembership } from "../apps/api/src/rbac";
+import { provisionMembership } from "../apps/api/src/membership";
 import { user, account } from "../packages/shared/src/db/schema";
 import { createDatabase, migrateDatabase } from "../packages/shared/src/db";
 import { parseEnv } from "../packages/shared/src/env";

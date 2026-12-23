@@ -3,10 +3,10 @@ import type { AppDatabase } from "@neoreport/shared/db";
 import { account, member, organization, verification } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
 import { and, eq, gt, sql } from "drizzle-orm";
-import { writeAudit } from "./admin-audit";
+import { writeAudit } from "./audit";
 import { oidcIdentity, oidcMembers } from "./oidc-groups";
 import { challengeDigest, oidcProvider } from "./oidc-provider";
-import { defaultOrganization } from "./rbac";
+import { defaultOrganization } from "./membership";
 
 const setupId = "neoreport-admin-setup";
 

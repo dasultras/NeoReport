@@ -5,7 +5,8 @@ import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
 import { auditEvent } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
 import { AccessGroups } from "./template-access";
-import { auditAccess, adminAuditRoutes, pruneAudit, writeAudit } from "./admin-audit";
+import { auditAccess, pruneAudit, writeAudit } from "./audit";
+import { adminAuditRoutes } from "./admin-audit";
 import type { AppEnv } from "./rbac";
 
 const databaseUrl = new URL(parseEnv(process.env).DATABASE_URL);

@@ -14,7 +14,8 @@ import { type Db, type Job, PgBoss, fromDrizzle } from "pg-boss";
 import { batchRoutes, runBatchItem, startBatchWorker } from "./batch";
 import type { PublishRenderEvent, RenderEvent } from "./events";
 import { PdfTooLargeError, type PdfStore, createPdfStore } from "./pdf-store";
-import { provisionMembership, type AppEnv, type Role } from "./rbac";
+import { provisionMembership, type Role } from "./membership";
+import type { AppEnv } from "./rbac";
 import { type TemplateRepo, loadTemplateRepo } from "./templates";
 
 type Row = typeof renders.$inferSelect;

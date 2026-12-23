@@ -20,11 +20,11 @@ import { genericOAuth, jwt, organization } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { and, arrayContains, eq, notExists, gt, isNull, sql } from "drizzle-orm";
 import { claimAdmin } from "./admin-setup";
-import { writeAudit } from "./admin-audit";
+import { writeAudit } from "./audit";
 import { database } from "./db";
 import { authProvider, challengeDigest, oidcProvider, pendingProvider } from "./oidc-provider";
 import { confirmGroups, oidcIdentity } from "./oidc-groups";
-import { actions, defaultOrganization, membership, provisionMembership, systemRoles } from "./rbac";
+import { actions, defaultOrganization, membership, provisionMembership, systemRoles } from "./membership";
 
 const env = parseEnv(process.env);
 const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : "";
@@ -319,7 +319,7 @@ async function beginProof(request: Request) {
         ),
       )
       .returning();
-    if (!ticket || (await membership(ticket.userId))?.role !== "admin") return forbidden;
+    if (!ticket || (await membership(ticket.userId, database))?.role !== "admin") return forbidden;
     userId = ticket.userId;
     expiresAt = ticket.expiresAt;
   } else {

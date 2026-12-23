@@ -18,7 +18,7 @@ import {
 } from "@neoreport/shared/db/schema";
 import { templateSourceSchema } from "@neoreport/shared/env";
 import { and, eq, sql } from "drizzle-orm";
-import { writeAudit, type AuditAction } from "./admin-audit";
+import { writeAudit, type AuditAction } from "./audit";
 import { type AppEnv, requireAdmin, requireAction } from "./rbac";
 import { actions, oidcMembersKey, rulePath } from "@neoreport/shared/access";
 import { accessFolders, gitEnv, reviewRef, reviewSha as hash, sourceHash, templateRepos } from "./templates";

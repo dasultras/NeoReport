@@ -8,7 +8,7 @@ import { rulePath } from "@neoreport/shared/access";
 import type { AppDatabase } from "@neoreport/shared/db";
 import { accessReview, templateReview } from "@neoreport/shared/db/schema";
 import { and, eq } from "drizzle-orm";
-import { auditAccess, writeAudit } from "./admin-audit";
+import { auditAccess, writeAudit } from "./audit";
 import { allowedPaths } from "./mcp-branch";
 import type { AppEnv } from "./rbac";
 import { activeGroups, localGroupKeys, validRule } from "./template-access";
