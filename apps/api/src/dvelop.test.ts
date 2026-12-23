@@ -539,6 +539,31 @@ describe("roles", () => {
     expect(fake.state.extensions.get(otherCreate)).toBe(otherAction);
     expect(fake.state.extensions.size).toBe(4);
   });
+
+  test("invalid bindings suspend only their own template source at sync", async () => {
+    const dir = join(workDir, "other");
+    const source = { ...demoSource, id: "other", url: dir };
+    await $`git init --quiet -b main ${dir}`;
+    const binding = { bindingId: "letter", templateId: "missing", sourceCategories: ["A"], targetCategory: "B" };
+    const path = join(dir, "dms-bindings.json");
+    await Bun.write(path, JSON.stringify([binding]));
+    await $`git -C ${dir} add .`;
+    await $`git -C ${dir} -c user.name=Test -c user.email=test@neoreport.local commit --quiet -m initial`;
+    await loadTemplateRepo(source, join(workDir, "repo"));
+    const report = await call(fakeSessions.admin, `/api/v1/admin/dvelop/${fakeRepoId}/installation-test`, {
+      session: adminSession,
+    });
+    expect((await read<{ bindings: { problems: string[] }[] }>(report)).bindings.at(-1)?.problems).toContain(
+      "Vorlage missing fehlt im Repository",
+    );
+
+    await Bun.write(path, JSON.stringify([binding, binding]));
+    await $`git -C ${dir} -c user.name=Test -c user.email=test@neoreport.local commit --quiet -am duplicate`;
+    await expect(loadTemplateRepo(source, join(workDir, "repo"))).rejects.toThrow("Duplicate d.velop bindingId");
+    expect(templateRepos.has(source.id)).toBe(false);
+    const response = await call(fakeSessions.writer, `${objects}/${fakeObjects.folder}/templates`);
+    expect((await read<{ templates: unknown[] }>(response)).templates).toHaveLength(2);
+  });
 });
 
 describe("create from a folder or a document", () => {

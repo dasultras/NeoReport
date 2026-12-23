@@ -1,6 +1,7 @@
 import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
+import { type Binding, bindingsSchema } from "@neoreport/adapter-dvelop";
 import type { TemplateSource } from "@neoreport/shared/env";
 import { findSchemaDefinition, type RJSFSchema } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
@@ -18,6 +19,7 @@ export type TemplateRepo = {
   loadedAt: string;
   templates: Map<string, Template>;
   files: Set<string>;
+  bindings: Map<string, Binding>;
   access: AccessRules;
   validator: ReturnType<typeof customizeValidator>;
 };
@@ -163,6 +165,31 @@ export async function scanTemplateRepo(dir: string, source: TemplateSource): Pro
     if (templates.has(id)) throw new Error(`Duplicate template ID ${id} in ${path}/schema.json`);
     templates.set(id, { id, path, title: schema.title ?? id, description: schema.description, schema });
   }
+  const bindings = new Map<string, Binding>();
+  const bindingFiles = [
+    { path: "dms-bindings.json", id: undefined },
+    ...[...templates.values()].map(({ path, id }) => ({ path: `${path}/dms-bindings.json`, id })),
+  ];
+  const lists = await Promise.all(
+    bindingFiles
+      .filter(({ path }) => files.has(path))
+      .map(async ({ path, id }) => ({
+        path,
+        id,
+        entries: bindingsSchema.parse(await Bun.file(join(dir, path)).json()),
+      })),
+  );
+  for (const { path, id, entries } of lists) {
+    for (const binding of entries) {
+      const templateId = id ?? binding.templateId;
+      if (!templateId || (id && binding.templateId && binding.templateId !== id)) {
+        throw new Error(`${path}: binding ${binding.bindingId} needs the template ID`);
+      }
+      if (bindings.has(binding.bindingId)) throw new Error(`Duplicate d.velop bindingId ${binding.bindingId}`);
+      for (const { pattern } of binding.propertyFilters) RegExp(pattern);
+      bindings.set(binding.bindingId, { ...binding, templateId });
+    }
+  }
   const access: AccessRules = new Map(
     await Promise.all(policies.map(async (path) => [path, await readRule(dir, path)] as const)),
   );
@@ -172,6 +199,7 @@ export async function scanTemplateRepo(dir: string, source: TemplateSource): Pro
     commitSha: (await $`git -C ${dir} rev-parse HEAD`.text()).trim(),
     typstVersion: (await $`typst --version`.text()).split(" ")[1]!,
     templates,
+    bindings,
     files,
     access,
     loadedAt: new Date().toISOString(),
