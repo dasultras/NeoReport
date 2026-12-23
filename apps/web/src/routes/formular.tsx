@@ -266,7 +266,7 @@ function TemplateForm({
 
   async function store(dmsAdapter: string) {
     setStoring(true);
-    if (alfresco) retryRenderId.current ??= crypto.randomUUID();
+    retryRenderId.current ??= crypto.randomUUID();
     const response = await api.api.v1.dms.store
       .$post({
         json: {
@@ -288,8 +288,15 @@ function TemplateForm({
     }
     if (!response?.ok) {
       const failure: unknown = await response?.json().catch(() => undefined);
-      if (isRecord(failure) && typeof failure.renderId === "string") retryRenderId.current = failure.renderId;
       setStoring(false);
+      if (isRecord(failure) && failure.reason === "in-progress") {
+        toast.add({
+          type: "info",
+          title: "Paperless verarbeitet das PDF noch.",
+          description: "Versuch es gleich noch einmal, um den Stand der Ablage abzurufen.",
+        });
+        return;
+      }
       if (alfresco && isRecord(failure) && failure.partial === true) {
         setWriteIssue(
           "Das PDF ist gespeichert. Prüfe die Metadaten und die Sperre in Alfresco, bevor du weiterarbeitest.",

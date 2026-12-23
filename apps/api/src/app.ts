@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/bun";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { AlfrescoPermissionError, AlfrescoPartialWriteError, createAlfrescoAdapter } from "@neoreport/adapter-alfresco";
-import { createPaperlessAdapter } from "@neoreport/adapter-paperless";
+import { createPaperlessAdapter, PaperlessTaskFailedError } from "@neoreport/adapter-paperless";
 import {
   templateRepository,
   render as renders,
@@ -23,7 +23,7 @@ import {
 import { parseEnv, templateSourceSchema, type TemplateSource } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
 import { Scalar } from "@scalar/hono-api-reference";
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
 import type { Handler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { PgBoss } from "pg-boss";
@@ -475,8 +475,7 @@ const dmsStoreRoute = createRoute({
             expectedVersion: z.string().optional(),
             bindingId: z.string().optional(),
             renderId: z.uuid().optional().openapi({
-              description:
-                "Reuse the same ID for retries. Alfresco also accepts a client-generated ID on the first request.",
+              description: "Generate an ID before the first request and reuse it for retries of the same operation.",
             }),
           }),
         },
@@ -496,8 +495,10 @@ const dmsStoreRoute = createRoute({
       content: { "application/json": { schema: errorSchema } },
     },
     409: {
-      description: "DMS version changed since expectedVersion; retry with renderId",
-      content: { "application/json": { schema: dmsFailureSchema } },
+      description: "DMS version changed or Paperless upload still in progress. Retry with the same renderId.",
+      content: {
+        "application/json": { schema: dmsFailureSchema.extend({ reason: z.literal("in-progress").optional() }) },
+      },
     },
     413: { description: "Request body larger than 100 KiB" },
     422: {
@@ -858,6 +859,7 @@ const routes = app
       .from(renders)
       .where(and(eq(renders.id, c.req.valid("param").renderId), renderOwner(c)));
     if (!row) return c.json({ error: "Unknown render" }, 404);
+    if (row.dms === "paperless" && row.status === "pending") row.dmsObjectId = null;
     return c.json({ ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() }, 200);
   })
   .openapi(renderPdfRoute, async (c) => {
@@ -929,11 +931,9 @@ const routes = app
       const headers = c.req.raw.headers;
       const { objectId } = c.req.valid("param");
       if (alfresco) {
-        const { properties, managed, versionId, isFolder, name, canWrite } = await alfresco.getContext(
-          headers,
-          objectId,
-        );
-        const context = { objectId, versionId, isFolder, name, canWrite };
+        const node = await alfresco.getContext(headers, objectId);
+        const { properties, managed, versionId, isFolder, name } = node;
+        const context = { objectId: node.objectId, versionId, isFolder, name, canWrite: node.canWrite };
         if (!isFolder) {
           if (
             !managed ||
@@ -1033,31 +1033,26 @@ const routes = app
       objectId: renders.dmsObjectId,
       versionId: renders.dmsVersionId,
     };
-    const operationHash = alfresco
-      ? hashOperation({ templateRepoId, templateId, payload, fileName, ...request })
-      : undefined;
-    const [created] =
-      !renderId || alfresco
-        ? await database
-            .insert(renders)
-            .values({
-              id: renderId,
-              userId,
-              templateRepoId,
-              templateId,
-              commitSha: repo.commitSha,
-              fileName,
-              target,
-              dms: adapter.name,
-              dmsOperationHash: operationHash,
-              bindingId,
-              dmsRepositoryId: repositoryId,
-              dmsParentId: parentId,
-              dmsObjectId: objectId,
-            })
-            .onConflictDoNothing({ target: renders.id })
-            .returning(receipt)
-        : [];
+    const operationHash = hashOperation({ templateRepoId, templateId, payload, fileName, ...request });
+    const [created] = await database
+      .insert(renders)
+      .values({
+        id: renderId,
+        userId,
+        templateRepoId,
+        templateId,
+        commitSha: repo.commitSha,
+        fileName,
+        target,
+        dms: adapter.name,
+        dmsOperationHash: operationHash,
+        bindingId,
+        dmsRepositoryId: repositoryId,
+        dmsParentId: parentId,
+        dmsObjectId: alfresco ? objectId : undefined,
+      })
+      .onConflictDoNothing({ target: renders.id })
+      .returning(receipt);
     const [row] =
       !created && renderId
         ? await database
@@ -1070,20 +1065,32 @@ const routes = app
                 eq(renders.templateRepoId, templateRepoId),
                 eq(renders.templateId, templateId),
                 eq(renders.dms, adapter.name),
-                operationHash ? eq(renders.dmsOperationHash, operationHash) : undefined,
+                eq(renders.dmsOperationHash, operationHash),
                 isNull(renders.batchId),
               ),
             )
         : [created];
     if (!row) return c.json({ error: "Unknown render" }, 404);
+    let taskId = batchDms && row.status === "pending" ? row.objectId : null;
     const finish = (values: Partial<typeof renders.$inferInsert>) =>
       database
         .update(renders)
         .set(values)
-        .where(and(eq(renders.id, row.id), ne(renders.status, "succeeded")));
+        .where(
+          and(
+            eq(renders.id, row.id),
+            ne(renders.status, "succeeded"),
+            taskId && values.status === "failed" ? eq(renders.dmsObjectId, taskId) : undefined,
+          ),
+        );
 
+    const pending = () =>
+      c.json({ error: "Paperless upload in progress", reason: "in-progress" as const, renderId: row.id }, 409);
     if (!created && renderId) {
       try {
+        if (batchDms && row.status === "succeeded" && row.objectId) {
+          return c.json({ renderId, objectId: row.objectId, href: batchDms.href(row.objectId) }, 200);
+        }
         if (alfresco && row.status === "succeeded" && row.objectId) {
           const { href, name } = await alfresco.getContext(headers, row.objectId);
           return c.json(
@@ -1091,7 +1098,9 @@ const routes = app
             200,
           );
         }
-        const stored = await adapter.findByUniqueTag(headers, row.id, repositoryId);
+        const stored =
+          (await adapter.findByUniqueTag(headers, row.id, repositoryId)) ??
+          (taskId && batchDms ? await batchDms.taskResult(taskId) : undefined);
         if (stored) {
           await finish({
             status: "succeeded",
@@ -1101,10 +1110,32 @@ const routes = app
           });
           return c.json({ renderId: row.id, ...stored }, 200);
         }
+        if (taskId) return pending();
       } catch (error) {
         if (error instanceof AlfrescoPermissionError) return c.body(null, 403);
         if (error instanceof DmsSessionExpiredError) return c.body(null, 401);
+        if (error instanceof PaperlessTaskFailedError) {
+          await finish({ status: "failed", error: errorMessage(error), dmsObjectId: null });
+        }
         return c.json({ error: errorMessage(error), renderId: row.id }, 502);
+      }
+      if (batchDms) {
+        // WHY: allow a crash before task acceptance to expire beyond the render and upload window.
+        const [claimed] = await database
+          .update(renders)
+          .set({ status: "pending", error: null })
+          .where(
+            and(
+              eq(renders.id, row.id),
+              isNull(renders.dmsObjectId),
+              or(
+                eq(renders.status, "failed"),
+                and(eq(renders.status, "pending"), sql`${renders.updatedAt} < now() - interval '2 minutes'`),
+              ),
+            ),
+          )
+          .returning({ id: renders.id });
+        if (!claimed) return pending();
       }
     }
 
@@ -1120,7 +1151,14 @@ const routes = app
           }
         }
       }
-      const stored = await adapter.store(headers, { ...request, renderId: row.id, fileName, pdf, properties });
+      const upload = { ...request, renderId: row.id, fileName, pdf, properties };
+      const stored = batchDms
+        ? await batchDms.store(headers, upload, async (id) => {
+            // INVARIANT: the pending Paperless object is the consumption task until it yields a document.
+            taskId = id;
+            await finish({ dmsObjectId: id });
+          })
+        : await adapter.store(headers, upload);
       await finish({ status: "succeeded", error: null, dmsObjectId: stored.objectId, dmsVersionId: stored.versionId });
       return c.json({ renderId: row.id, ...stored }, 201);
     } catch (error) {
@@ -1136,7 +1174,8 @@ const routes = app
           502,
         );
       }
-      await finish({ status: "failed", error: errorMessage(error) });
+      if (taskId && !(error instanceof PaperlessTaskFailedError)) return pending();
+      await finish({ status: "failed", error: errorMessage(error), dmsObjectId: batchDms ? null : undefined });
       if (error instanceof DmsValidationError)
         return c.json({ error: "Invalid DMS properties", details: error.fields }, 422);
       if (error instanceof AlfrescoPermissionError) return c.body(null, 403);

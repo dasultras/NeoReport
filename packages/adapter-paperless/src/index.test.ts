@@ -73,11 +73,17 @@ describe("Paperless-ngx adapter", () => {
       ],
     });
 
-    expect(await adapter.store(headers, storeRequest)).toEqual({
+    const tasks: string[] = [];
+    expect(
+      await adapter.store(headers, storeRequest, async (id) => {
+        tasks.push(id);
+      }),
+    ).toEqual({
       objectId: "42",
       href: "http://paperless:8000/documents/42/details",
     });
 
+    expect(tasks).toEqual(["task-1"]);
     expect(requests.every((request) => request.headers.get("authorization") === "Token secret")).toBe(true);
     expect(requests[0]?.headers.get("accept")).toBe("application/json; version=10");
     const created = await Promise.all(

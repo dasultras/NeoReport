@@ -1,11 +1,14 @@
 # Paperless-ngx Integration und Architektur-Analyse (`packages/adapter-paperless`)
 
-## Zugriffsgrenze des NeoReport-Adapters
+## Zugriffsrechte und erneute Ablage in NeoReport
 
 NeoReport verwendet für alle Konten denselben `PAPERLESS_TOKEN`. Paperless prüft daher nur die Dokumentrechte des Servicekontos. Wer die Vorlage aus dem PDF nutzen darf, kann über die Dokument-ID den gesamten Envelope abrufen. Für die Vorbelegung genügt eine freigegebene Vorlage mit passenden Feldzuordnungen. Damit lassen sich auch Werte aus fremden Dokumenten lesen.
 
 Gib dem Servicekonto nur Zugriff auf Dokumente, die alle beteiligten Benutzer lesen dürfen. Für getrennte Leserechte pro Dokument eignet sich dieser Adapter nicht.
 
+Erzeuge vor dem ersten `POST /api/v1/dms/store` eine UUID als `renderId`. Bleibt die Antwort aus, sende dieselben Daten mit derselben ID erneut. HTTP 409 mit `reason: "in-progress"` bedeutet, dass die Ablage noch läuft. Sobald Paperless das Dokument gespeichert hat, liefert ein weiterer Versuch HTTP 200 mit der Dokument-ID.
+
+## Architektur-Analyse
 
 Paperless-ngx (`paperless-ngx/paperless-ngx`, aktuell Release-Serie v3.5.x, REST API v10) dient in unserem Git-basierten Typst-Template-Management als leichtgewichtiges Referenz-DMS für die lokale Entwicklung und automatisierte CI-Integrationstests (`docs/integration/README.md`, [api-docs], [changelog]). Die Analyse der Codebasis, der REST-API und der Archivierungs-Pipeline liefert drei verbindliche Architektur-Befunde für unsere DMS-neutrale Datenstruktur (`schema.json`, `payload.json`) und den Adapter-Vertrag (`packages/adapter-paperless`): Erstens verarbeitet Paperless-ngx Dokument-Uploads (und Dateiversionen) **asynchron über Celery-Tasks**, weshalb der Adapter ein kontrolliertes Task-Polling kapseln muss, um das synchrone Speicherverhalten des Cores zu wahren ([api-docs], [consumer-py]). Zweitens birgt die standardmäßige OCRmyPDF-/Ghostscript-Archivierung (`PDF/A-2b`) ein hohes Risiko, die in unseren Typst-PDF/A-3b-Dokumenten eingebetteten Dateien (`payload.json`, `schema.json`, `manifest.json`) in der Archivkopie zu entfernen; ein verlustfreier Round-Trip erfordert zwingend Downloads über `?original=true` sowie eine bewusste Konfiguration von `PAPERLESS_ARCHIVE_FILE_GENERATION` (`APP.md`, [consumer-py], [issue-4724], [disc-3063], [pdfa-wiki]). Drittens fehlen Paperless-ngx im Vergleich zu Alfresco Community sowohl native OIDC-Bearer-Authentifizierung an den REST-Endpunkten als auch ein Frontend-Plugin-System, während Custom Fields harte Typ-, Längen- (128 Zeichen bei `string`) und Kardinalitätsgrenzen (kein Multi-Value) erzwingen ([alfresco-aca-schema], [models-py], [disc-12677], [disc-8354]).
 

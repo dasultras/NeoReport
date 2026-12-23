@@ -2,11 +2,13 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PaperlessTaskFailedError } from "@neoreport/adapter-paperless";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
-import { groupMember, localGroup } from "@neoreport/shared/db/schema";
+import { groupMember, localGroup, render as renders } from "@neoreport/shared/db/schema";
 import { DmsNotFoundError } from "@neoreport/shared/dms";
 import { parseEnv } from "@neoreport/shared/env";
 import { makeSignature } from "better-auth/crypto";
+import { eq, sql } from "drizzle-orm";
 import { demoSource } from "./test-source";
 import { loadTemplateRepo, render } from "./templates";
 
@@ -91,4 +93,109 @@ test("Paperless prefill exposes only the object ID and mapped fields", async () 
   expect((await app.request(path, { headers: { cookie: denied } })).status).toBe(404);
   const result = await app.request(path, { headers: { cookie } });
   expect(await result.json()).toEqual({ context: { objectId: "42" }, payload: { kunde: { kundennummer: "K-1" } } });
+});
+
+function store(renderId: string, fileName?: string) {
+  return app.request("/api/v1/dms/store", {
+    method: "POST",
+    headers: { cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ templateRepoId: "demo", templateId: "rechnung", payload, renderId, fileName }),
+  });
+}
+
+test("a lost Paperless response can be retried during and after upload without duplicating it", async () => {
+  const renderId = crypto.randomUUID();
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let uploads = 0;
+  adapter.findByUniqueTag = async () => undefined;
+  adapter.store = async () => {
+    uploads++;
+    started.resolve();
+    if (uploads === 1) await release.promise;
+    return { objectId: "42" };
+  };
+  const first = store(renderId);
+  try {
+    await Promise.race([started.promise, first]);
+    const retry = await store(renderId);
+    expect(retry.status).toBe(409);
+    expect(await retry.json()).toMatchObject({ renderId, reason: "in-progress" });
+  } finally {
+    release.resolve();
+  }
+  expect((await first).status).toBe(201);
+  expect((await store(renderId, "different.pdf")).status).toBe(404);
+  const replay = await store(renderId);
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toMatchObject({ renderId, objectId: "42" });
+  expect(uploads).toBe(1);
+});
+
+test("Paperless retries a failed upload and recovers a stale pending render by tag", async () => {
+  const renderId = crypto.randomUUID();
+  adapter.findByUniqueTag = async () => undefined;
+  adapter.store = async () => {
+    throw new Error("Upload rejected");
+  };
+  expect((await store(renderId)).status).toBe(502);
+  adapter.store = async () => ({ objectId: "45" });
+  expect((await store(renderId)).status).toBe(201);
+  await database
+    .update(renders)
+    .set({
+      status: "pending",
+      dmsObjectId: null,
+      updatedAt: sql`now() - interval '1 hour'`,
+    })
+    .where(eq(renders.id, renderId));
+  adapter.findByUniqueTag = async () => ({ objectId: "45" });
+  const recovered = await store(renderId);
+  expect(recovered.status).toBe(200);
+  expect(await recovered.json()).toMatchObject({ renderId, objectId: "45" });
+});
+
+test("a polling interruption resumes the accepted Paperless task even after the render lease expires", async () => {
+  const renderId = crypto.randomUUID();
+  let uploads = 0;
+  adapter.findByUniqueTag = async () => undefined;
+  adapter.store = async (_, _request, accepted) => {
+    uploads++;
+    await accepted?.("task-1");
+    throw new Error("Polling interrupted");
+  };
+  expect((await store(renderId)).status).toBe(409);
+  await database
+    .update(renders)
+    .set({ updatedAt: sql`now() - interval '1 hour'` })
+    .where(eq(renders.id, renderId));
+  adapter.taskResult = async () => undefined;
+  expect((await store(renderId)).status).toBe(409);
+  adapter.taskResult = async (id) => (id === "task-1" ? { objectId: "46" } : undefined);
+  const replay = await store(renderId);
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toMatchObject({ renderId, objectId: "46" });
+  expect(uploads).toBe(1);
+});
+
+test("an abandoned render without a Paperless task or tag can be claimed only once", async () => {
+  const renderId = crypto.randomUUID();
+  adapter.findByUniqueTag = async () => undefined;
+  adapter.store = async (_, _request, accepted) => {
+    await accepted?.("failed-task");
+    throw new PaperlessTaskFailedError("Rejected");
+  };
+  expect((await store(renderId)).status).toBe(502);
+  await database
+    .update(renders)
+    .set({ status: "pending", updatedAt: sql`now() - interval '1 hour'` })
+    .where(eq(renders.id, renderId));
+  let uploads = 0;
+  adapter.store = async () => {
+    uploads++;
+    return { objectId: "47" };
+  };
+  const responses = await Promise.all([store(renderId), store(renderId)]);
+  expect(responses.map(({ status }) => status)).toContain(201);
+  expect(uploads).toBe(1);
 });
