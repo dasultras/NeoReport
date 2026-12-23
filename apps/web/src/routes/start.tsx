@@ -1,5 +1,6 @@
 import { Link, useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
 import { cn } from "cn";
+import type { InferResponseType } from "hono/client";
 import { FileUp, Search } from "lucide-react";
 import { useRef, useState } from "react";
 import { handOverPdf, PdfDropzone, PdfInput } from "@/components/pdf-input";
@@ -8,15 +9,10 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import type { api } from "@/lib/api";
 import { useDocumentTitle } from "@/lib/document-title";
 
-type TemplateSummary = {
-  templateRepoId: string;
-  repositoryName: string;
-  id: string;
-  title: string;
-  description?: string;
-};
+type TemplateSummary = InferResponseType<typeof api.api.v1.templates.$get, 200>[number];
 
 function TemplateCard({ template, folder }: { template: TemplateSummary; folder?: string }) {
   return (

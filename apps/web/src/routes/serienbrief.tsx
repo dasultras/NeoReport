@@ -1,6 +1,7 @@
 import { isRecord } from "@neoreport/shared/migrate";
 import { createColumnHelper } from "@tanstack/react-table";
 import { Link, useLoaderData, useNavigate, useRouter } from "@tanstack/react-router";
+import type { InferResponseType } from "hono/client";
 import { ChevronLeft, CircleAlert, ClipboardPaste, Download, FileText, FileUp, RotateCcw, Send } from "lucide-react";
 import { type FormEvent, use, useEffect, useMemo, useRef, useState } from "react";
 import { DataTable, type DataTableFeatures } from "@/components/data-table";
@@ -34,27 +35,10 @@ import { useDocumentTitle } from "@/lib/document-title";
 import { actionErrors, errorToast } from "@/lib/error-texts";
 import { formatDateTime, formatNumber, formatRelative } from "@/lib/format";
 
-type Batch = {
-  batchId: string;
-  templateId: string;
-  target: "download" | "create";
-  total: number;
-  pending: number;
-  succeeded: number;
-  failed: number;
-  cancelled: number;
-  createdAt: string;
-};
+type Batch = InferResponseType<typeof api.api.v1.batches.$get, 200>[number];
 type Target = Batch["target"];
-type Detail = { index: number; property?: string; message?: string };
-type Item = {
-  id: string;
-  fileName: string;
-  status: "pending" | "succeeded" | "failed" | "cancelled";
-  error: string | null;
-  dmsObjectId: string | null;
-  pdfAvailable: boolean;
-};
+type Detail = InferResponseType<typeof api.api.v1.batches.$post, 422>["details"][number];
+type Item = InferResponseType<(typeof api.api.v1.batches)[":batchId"]["$get"], 200>["items"][number];
 
 function BatchStatusBadge({ batch }: { batch: Pick<Batch, "pending" | "failed" | "cancelled"> }) {
   const { label, variant } = batchStatuses[batchStatus(batch)];
