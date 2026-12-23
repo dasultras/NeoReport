@@ -3,6 +3,7 @@ import { parseEnv } from "@neoreport/shared/env";
 import { pruneAudit } from "./admin-audit";
 import { app, configuredSources, syncSource, boss, batchDms, pdfs } from "./app";
 import { startBatchWorker } from "./batch";
+import { startRenderEvents } from "./events";
 import { syncOidcEnvironment } from "./oidc-provider";
 import { pruneGroupProofs } from "./oidc-groups";
 import { database } from "./db";
@@ -31,7 +32,8 @@ await Promise.all(
 );
 await pdfs.prune();
 setInterval(() => pdfs.prune().catch(console.error), 60 * 60 * 1000);
-await startBatchWorker({ boss, database, dms: batchDms, pdfs });
+const publishEvent = env.RABBITMQ_URL ? await startRenderEvents(boss, env.RABBITMQ_URL) : undefined;
+await startBatchWorker({ boss, database, dms: batchDms, pdfs, publishEvent });
 const appPath = env.DMS_ADAPTER === "dvelop" ? env.DVELOP_APP_PATH : undefined;
 const server = Bun.serve({
   hostname: env.HOST,

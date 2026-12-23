@@ -9,9 +9,10 @@ import { localGroup, groupMember, render as renders, user } from "@neoreport/sha
 import type { DmsAdapter, DmsStoreRequest } from "@neoreport/shared/dms";
 import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
-import { eq } from "drizzle-orm";
-import { type Job, PgBoss } from "pg-boss";
+import { eq, sql } from "drizzle-orm";
+import { type Db, type Job, PgBoss, fromDrizzle } from "pg-boss";
 import { batchRoutes, runBatchItem, startBatchWorker } from "./batch";
+import type { PublishRenderEvent, RenderEvent } from "./events";
 import { PdfTooLargeError, type PdfStore, createPdfStore } from "./pdf-store";
 import { provisionMembership, type AppEnv, type Role } from "./rbac";
 import { type TemplateRepo, loadTemplateRepo } from "./templates";
@@ -50,13 +51,17 @@ function fakeDatabase(row: Row | undefined) {
     insert: () => ({ values: (rows: unknown[]) => decisions.push(...rows) }),
     update: () => ({
       set: (values: Partial<Row>) => ({
-        where: async () => {
-          updates.push(values);
-        },
+        where: () => ({
+          returning: async () => {
+            updates.push(values);
+            return [{}];
+          },
+        }),
       }),
     }),
-  } as unknown as AppDatabase;
-  return { database, updates, decisions };
+    transaction: (run: (tx: unknown) => unknown) => run(database),
+  };
+  return { database: database as unknown as AppDatabase, updates, decisions };
 }
 
 function queryResult(rows: unknown[]) {
@@ -547,5 +552,52 @@ describe("admin batches", () => {
         [failed.id, { status: "pending", error: null }],
       ]),
     );
+  }, 30_000);
+
+  test("commits the final status together with its event", async () => {
+    const outbox = "render-events";
+    await boss.createQueue(outbox);
+    const events = async () => (await boss.findJobs<RenderEvent>(outbox)).map(({ data }) => data);
+    const status = async (id: string) =>
+      (await database.select({ status: renders.status }).from(renders).where(eq(renders.id, id)))[0]?.status;
+    const publishEvent: PublishRenderEvent = (event, db) => boss.send(outbox, event, { db });
+    const batchId = crypto.randomUUID();
+    const printed = renderRow({ batchId });
+    const broken = renderRow({ batchId, fileName: "rechnung-2.pdf" });
+    await database.insert(renders).values([printed, broken]);
+    const crash: PublishRenderEvent = async (event, db) => {
+      await publishEvent(event, db);
+      throw new Error("crash before commit");
+    };
+
+    const job = { renderId: printed.id, payload: example };
+    await expect(runBatchItem({ database, pdfs, publishEvent: crash }, job)).rejects.toThrow("crash before commit");
+    expect(await status(printed.id)).toBe("pending");
+    expect(await events()).toEqual([]);
+
+    await runBatchItem({ database, pdfs, publishEvent }, job);
+    const event = { batchId, templateRepoId: "demo", templateId: "rechnung" };
+    const succeeded = { ...event, renderId: printed.id, status: "succeeded" as const, fileName: "rechnung-1.pdf" };
+    expect(await status(printed.id)).toBe("succeeded");
+    expect(await events()).toEqual([succeeded]);
+
+    const workers: ((jobs: unknown[], tx: Db) => Promise<void>)[] = [];
+    const recorder = {
+      createQueue: async () => undefined,
+      work: async (_queue: string, _options: unknown, run: (typeof workers)[number]) => workers.push(run),
+    } as unknown as PgBoss;
+    await startBatchWorker({ boss: recorder, database, pdfs, publishEvent });
+    const bury = () =>
+      database.transaction((tx) => workers[1]!([{ data: { renderId: broken.id } }], fromDrizzle(tx, sql)));
+    await bury();
+    await bury();
+    expect(await status(broken.id)).toBe("failed");
+    expect(await events()).toHaveLength(2);
+    expect(await events()).toContainEqual({
+      ...event,
+      renderId: broken.id,
+      status: "failed",
+      fileName: "rechnung-2.pdf",
+    });
   }, 30_000);
 });

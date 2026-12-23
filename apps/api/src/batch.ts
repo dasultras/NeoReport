@@ -6,6 +6,7 @@ import { type SQL, and, asc, count, desc, eq, inArray, isNotNull, max, min, sql 
 import { bodyLimit } from "hono/body-limit";
 import { fromDrizzle, type Job, type PgBoss } from "pg-boss";
 import { errorMessage, errorSchema } from "./errors";
+import type { PublishRenderEvent, RenderEvent } from "./events";
 import { type PdfStore, PdfTooLargeError, pdfHeaders } from "./pdf-store";
 import { machineKeyConfigIds } from "./auth";
 import { type AppEnv, membership, canWrite, renderOwner, requireAction, requireWriter } from "./rbac";
@@ -18,7 +19,13 @@ const deadLetterQueue = "batch-render-failed";
 const retryLimit = 3;
 
 type BatchJob = { renderId: string; payload: Record<string, unknown> };
-type BatchDeps = { boss: PgBoss; database: AppDatabase; dms?: DmsAdapter; pdfs: PdfStore };
+type BatchDeps = {
+  boss: PgBoss;
+  database: AppDatabase;
+  dms?: DmsAdapter;
+  pdfs: PdfStore;
+  publishEvent?: PublishRenderEvent;
+};
 
 async function batchTemplate(
   db: Pick<AppDatabase, "select" | "insert">,
@@ -48,16 +55,25 @@ async function batchTemplate(
 }
 
 export async function runBatchItem(
-  { database, dms, pdfs }: Omit<BatchDeps, "boss">,
+  { database, dms, pdfs, publishEvent }: Omit<BatchDeps, "boss">,
   { renderId, payload }: BatchJob,
 ): Promise<void> {
   const [row] = await database.select().from(renders).where(eq(renders.id, renderId));
   if (!row?.batchId || row.status !== "pending") return;
+  const { batchId, templateRepoId, templateId, fileName } = row;
   const finish = (values: Partial<typeof renders.$inferInsert>) =>
-    database
-      .update(renders)
-      .set(values)
-      .where(and(eq(renders.id, renderId), eq(renders.status, "pending")));
+    database.transaction(async (tx) => {
+      const updated = await tx
+        .update(renders)
+        .set(values)
+        .where(and(eq(renders.id, renderId), eq(renders.status, "pending")))
+        .returning({ id: renders.id });
+      if (values.status !== "succeeded" || updated.length === 0) return;
+      await publishEvent?.(
+        { batchId, renderId, templateRepoId, templateId, status: values.status, fileName },
+        fromDrizzle(tx, sql),
+      );
+    });
   try {
     const allowed = await batchTemplate(database, row);
     if (!allowed) throw new Error("Template unavailable");
@@ -112,10 +128,13 @@ export async function startBatchWorker(deps: BatchDeps): Promise<void> {
   });
   await deps.boss.work(deadLetterQueue, { transactional: true }, async ([job]: Job<BatchJob>[], tx) => {
     if (!job) return;
-    await tx.executeSql(
-      "UPDATE render SET status = 'failed', error = COALESCE(error, $2), updated_at = now() WHERE id = $1 AND status = 'pending'",
+    const { rows } = await tx.executeSql(
+      `UPDATE render SET status = 'failed', error = COALESCE(error, $2), updated_at = now() WHERE id = $1 AND status = 'pending'
+       RETURNING batch_id AS "batchId", id AS "renderId", template_repo_id AS "templateRepoId", template_id AS "templateId", status, file_name AS "fileName"`,
       [job.data.renderId, "Render job stopped before finishing"],
     );
+    const [failed]: RenderEvent[] = rows;
+    if (failed) await deps.publishEvent?.(failed, tx);
   });
 }
 

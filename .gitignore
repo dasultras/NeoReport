@@ -25,3 +25,6 @@ data/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+
+# Apache Camel JBang
+.camel-jbang/

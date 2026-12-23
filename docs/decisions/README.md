@@ -35,6 +35,8 @@ Nicht rein gehören Fachregeln und Abläufe (sie stehen in [APP.md](../APP.md)),
 | [0013](0013-verwaltungsrollen.md)                   | Better Auth prüft Verwaltungsrollen                                  |
 | [0014](0014-oidc-anbieterwechsel.md)                | Eine zweite Anmeldung bestätigt den Wechsel der OIDC-Identität       |
 | [0015](0015-vorlagenpruefung.md)                    | NeoReport prüft und veröffentlicht einen festen Git-Commit           |
+| [0016](0016-rechnungsimport-mit-camel.md)           | Apache Camel importiert Rechnungen in einem eigenen Prozess          |
+| [0017](0017-render-events-ueber-rabbitmq.md)        | RabbitMQ verteilt Render-Events als optionaler Broker                |
 
 ## Vorlage
 
