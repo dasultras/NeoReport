@@ -1,7 +1,9 @@
 import { migrateDatabase } from "@neoreport/shared/db";
 import { parseEnv } from "@neoreport/shared/env";
 import { pruneAudit } from "./audit";
-import { app, configuredSources, syncSource, boss, batchDms, pdfs } from "./app";
+import { app } from "./app";
+import { boss, batchDms, pdfs } from "./services";
+import { configuredSources, syncSource } from "./sources";
 import { startBatchWorker } from "./batch";
 import { startRenderEvents } from "./events";
 import { syncOidcEnvironment } from "./oidc-provider";

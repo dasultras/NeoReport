@@ -18,7 +18,8 @@ export async function setupDms() {
   url.pathname = `/${databaseName}`;
   process.env.DATABASE_URL = url.href;
   const { database } = await import("./db");
-  const { app, batchDms } = await import("./app");
+  const { app } = await import("./app");
+  const { batchDms } = await import("./services");
   const { auth } = await import("./auth");
   afterAll(async () => {
     await database.$client.end();
