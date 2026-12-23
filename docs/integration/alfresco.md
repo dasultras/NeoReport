@@ -506,9 +506,13 @@ Aus den Datentyp- und Validierungsgrenzen von Alfresco ergeben sich vier direkte
 3. **Fremdeingabe-Validierung auch für Akten-Metadaten:** Analog zu den Round-Trip-Regeln aus `APP.md` gelten auch aus einem Alfresco-Aktenordner übernommene Indexfelder als Fremdeingabe und müssen vor dem Vorbefüllen von RJSF durch denselben `draft-07`-Validator (`customizeValidator()`) laufen.
 4. **Zentrale Dateinamen-Sanitisierung:** Der Dateinamen-Generator im Core sollte plattformübergreifend die in Alfresco verbotenen Zeichen (`* " < > \ / ? : |`) sowie abschließende Punkte und Leerzeichen entfernen ([search-yaml], [node-model]).
 
-### 5.3 Erweiterung des `DmsAdapter`-Vertrags (`packages/adapter-*`)
+### 5.3 Alfresco im `DmsAdapter`-Vertrag
 
-Um Alfresco und strukturell ähnliche Enterprise-DMS (wie SharePoint) sauber abbilden zu können, sollte unser Adapter-Vertrag über reines Hochladen und Indexieren hinaus fünf explizite Fähigkeiten modellieren:
+Der [Adapter](../../packages/adapter-alfresco/src/index.ts) liefert `name`, `isFolder` und `canWrite` im [`DmsContext`](../../packages/shared/src/dms.ts). Bei Dateien mit dem Aspect `nr:managed` liest er zusätzlich `template` aus `nr:templateRepoId` und `nr:templateId`. Der Adapter setzt diese beiden Properties und `nr:renderId` beim Speichern selbst.
+
+Bei einer neuen Version löscht der Adapter geleerte Felder mit `null`, wenn das Schema dieselbe Property für Lesen und Schreiben nennt. Fehlt das Schreibrecht, meldet er `DmsPermissionError`. Scheitert ein Schritt nach dem Schreiben des PDF, enthält `DmsPartialWriteError.stored` die Objekt-ID und die bereits bekannte Version. Die API speichert beide am Render und antwortet mit HTTP 502, `partial: true` und `renderId`. Beim Retry erkennt der Adapter die bereits geschriebene Version am Versionskommentar und kann die Metadaten nachtragen.
+
+Die folgende Tabelle beschreibt mögliche Erweiterungen des Vertrags für Enterprise-DMS.
 
 | Vertrags-Fähigkeit                        | Notwendigkeit aus der Alfresco-Analyse                                                                                                                                                                         | Konkrete Ausprägung im Adapter-Interface                                                                                                                                                                           |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
