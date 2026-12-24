@@ -1,4 +1,4 @@
-import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { cp, lstat, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { type Binding, bindingsSchema } from "@neoreport/adapter-dvelop";
@@ -8,6 +8,8 @@ import { customizeValidator } from "@rjsf/validator-ajv8";
 import { $ } from "bun";
 import { z } from "@hono/zod-openapi";
 import { oidcMembersKey, rulePath, type AccessRules } from "@neoreport/shared/access";
+import { errorMessage } from "./errors";
+import { type RemoteGit, redact, remoteGit } from "./git";
 import { accessFile, validateGroups, readRule } from "./template-access";
 
 export type Template = { id: string; path: string; title: string; description?: string; schema: RJSFSchema };
@@ -38,7 +40,9 @@ const envelope = `
 
 export const templatesDir = join(tmpdir(), "neoreport-templates", crypto.randomUUID());
 export const templateRepos = new Map<string, TemplateRepo>();
-const queues = new Map<string, Promise<unknown>>();
+export const loadErrors = new Map<string, string>();
+const queues = new Map<string, Promise<void>>();
+export const isLoading = (id: string) => queues.has(id);
 
 export const reviewSha = z.string().regex(/^[a-f0-9]{40}$/);
 const reviewBranch = (sha: string) => "neoreport/reviews/" + sha;
@@ -59,31 +63,30 @@ export function loadTemplateRepo(
     const dir = join(baseDir, id, crypto.randomUUID());
     const old = templateRepos.get(id);
     try {
-      const result = await $`git clone --quiet --depth 1 --branch ${source.branch} -- ${source.url} ${dir}`
-        .env(await gitEnv(source, dirname(dir)))
-        .quiet()
-        .nothrow();
-      if (result.exitCode !== 0) throw new Error(`Clone failed for ${id}`);
+      const git = await remoteGit(source, dirname(dir));
+      await git("clone", ["--depth", "1", "--branch", source.branch, "--", source.url, dir]);
       await $`git -C ${dir} remote remove origin`.quiet();
       const repo = await scanTemplateRepo(dir, source);
       validateGroups(repo.access, knownGroups);
       templateRepos.set(id, repo);
+      loadErrors.delete(id);
       return repo;
     } catch (error) {
+      const reason = redact(errorMessage(error), source);
       templateRepos.delete(id);
+      loadErrors.set(id, reason);
       await rm(dir, { recursive: true, force: true });
-      throw error;
+      // oxlint-disable-next-line preserve-caught-error -- The cause still contains the credentials.
+      throw new Error(reason);
     } finally {
       if (old) setTimeout(() => void rm(old.dir, { recursive: true, force: true }), 60_000).unref();
     }
   });
-  queues.set(
-    id,
-    next.then(
-      () => undefined,
-      () => undefined,
-    ),
-  );
+  const done = () => {
+    if (queues.get(id) === settled) queues.delete(id);
+  };
+  const settled: Promise<void> = next.then(done, done);
+  queues.set(id, settled);
   return next;
 }
 
@@ -106,26 +109,9 @@ export function accessFolders(repo: TemplateRepo) {
     .map((path) => ({ path, template: templates.get(path), grants: repo.access.get(rulePath(path)) ?? null }));
 }
 
-export async function gitEnv(source: TemplateSource, baseDir: string): Promise<Record<string, string | undefined>> {
-  return {
-    ...process.env,
-    GIT_TERMINAL_PROMPT: "0",
-    ...(source.sshKeyFile && {
-      GIT_SSH_COMMAND: await sshCommand(source.sshKeyFile, source.knownHostsFile, baseDir),
-    }),
-  };
-}
-
-export async function fetchReview(
-  repo: TemplateRepo,
-  sha: string,
-  dir: string,
-  env: Awaited<ReturnType<typeof gitEnv>>,
-) {
+export async function fetchReview(repo: TemplateRepo, sha: string, dir: string, git: RemoteGit) {
   const work = join(dir, "review");
-  await $`git clone --quiet --depth 1 --no-checkout --branch ${reviewBranch(sha)} -- ${repo.source.url} ${work}`
-    .env(env)
-    .quiet();
+  await git("clone", ["--depth", "1", "--no-checkout", "--branch", reviewBranch(sha), "--", repo.source.url, work]);
   await $`git -C ${work} remote remove origin`.quiet();
   if ((await $`git -C ${work} rev-parse HEAD`.text()).trim() !== sha || templateRepos.get(repo.source.id) !== repo)
     return;
@@ -135,12 +121,51 @@ export async function fetchReview(
 export async function discardReview(repo: TemplateRepo, sha: string, dir: string) {
   const { source } = repo;
   const ref = reviewRef(sha);
-  const env = await gitEnv(source, dir);
-  const remote = await $`git ls-remote --refs ${source.url} ${ref}`.env(env).quiet().text();
+  const git = await remoteGit(source, dir);
+  const remote = await git("ls-remote", ["--refs", source.url, ref]);
   if (remote.split("\t")[0] === sha)
-    await $`git -C ${repo.dir} push --quiet --force-with-lease=${ref + ":" + sha} ${source.url} ${":" + ref}`
-      .env(env)
-      .quiet();
+    await git("push", [`--force-with-lease=${ref}:${sha}`, source.url, ":" + ref], repo.dir);
+}
+
+async function readJson(dir: string, path: string) {
+  try {
+    return await Bun.file(join(dir, path)).json();
+  } catch (error) {
+    throw new Error(`Invalid JSON in ${path}: ${errorMessage(error)}`, { cause: error });
+  }
+}
+
+const schemaMaps = new Set(["properties", "patternProperties", "dependencies", "dependentSchemas"]);
+const withoutSchemas = new Set(["$defs", "definitions", "default", "examples", "const", "enum"]);
+
+// INVARIANT: withoutInternal follows only properties, single-schema items and $ref, so x-internal anywhere else would reach the PDF
+function rejectUnfilteredInternal(root: RJSFSchema): void {
+  const visited = { filtered: new Set<unknown>(), unfiltered: new Set<unknown>() };
+  type Mode = keyof typeof visited;
+  function visit(value: unknown, path: string, mode: Mode) {
+    if (!value || typeof value !== "object" || visited[mode].has(value)) return;
+    visited[mode].add(value);
+    const { $ref, ...siblings }: RJSFSchema = value;
+    const target = $ref ? findSchemaDefinition($ref, root) : {};
+    const node: RJSFSchema = { ...target, ...siblings };
+    if (node["x-internal"] === true) {
+      if (mode === "filtered") return;
+      throw new Error(`x-internal is only supported in properties and items, not at ${path}`);
+    }
+    visitKeywords(node, path, mode);
+    // WHY: withoutInternal lets keywords next to $ref replace those of its target
+    visitKeywords(Object.fromEntries(Object.entries(target).filter(([key]) => key in siblings)), path, "unfiltered");
+  }
+  function visitKeywords(node: RJSFSchema, path: string, mode: Mode) {
+    for (const [key, child] of Object.entries(node)) {
+      if (withoutSchemas.has(key)) continue;
+      if (schemaMaps.has(key)) {
+        const childMode = key === "properties" ? mode : "unfiltered";
+        for (const [name, schema] of Object.entries(child ?? {})) visit(schema, `${path}/${key}/${name}`, childMode);
+      } else visit(child, `${path}/${key}`, key === "items" && !Array.isArray(child) ? mode : "unfiltered");
+    }
+  }
+  visit(root, "#", "filtered");
 }
 
 export async function scanTemplateRepo(dir: string, source: TemplateSource): Promise<TemplateRepo> {
@@ -154,15 +179,25 @@ export async function scanTemplateRepo(dir: string, source: TemplateSource): Pro
     else files.add(path);
   }
   const templates = new Map<string, Template>();
+  const schemaIds = new Set<string>();
   for await (const file of new Bun.Glob("templates/**/schema.json").scan(dir)) {
     const path = dirname(file).split(sep).join("/");
     if (!(await Bun.file(join(dir, path, "main.typ")).exists())) continue;
-    const schema: RJSFSchema = await Bun.file(join(dir, file)).json();
+    const schema: RJSFSchema = await readJson(dir, `${path}/schema.json`);
     const id = schema["x-template-id"];
     if (typeof id !== "string" || !/^[A-Za-z0-9._~-]+$/.test(id) || id === "." || id === "..") {
       throw new Error(`Invalid or missing template ID in ${path}/schema.json`);
     }
     if (templates.has(id)) throw new Error(`Duplicate template ID ${id} in ${path}/schema.json`);
+    // WHY: the shared validator caches schemas by $id and would check one template against the other
+    const schemaId = schema.$id?.replace(/#\/?$/, "");
+    if (schemaId && schemaIds.has(schemaId)) throw new Error(`Duplicate $id ${schemaId} in ${path}/schema.json`);
+    if (schemaId) schemaIds.add(schemaId);
+    try {
+      rejectUnfilteredInternal(schema);
+    } catch (error) {
+      throw new Error(`Invalid ${path}/schema.json: ${errorMessage(error)}`, { cause: error });
+    }
     templates.set(id, { id, path, title: schema.title ?? id, description: schema.description, schema });
   }
   const bindings = new Map<string, Binding>();
@@ -176,11 +211,12 @@ export async function scanTemplateRepo(dir: string, source: TemplateSource): Pro
       .map(async ({ path, id }) => ({
         path,
         id,
-        entries: bindingsSchema.parse(await Bun.file(join(dir, path)).json()),
+        entries: bindingsSchema.safeParse(await readJson(dir, path)),
       })),
   );
   for (const { path, id, entries } of lists) {
-    for (const binding of entries) {
+    if (!entries.success) throw new Error(`Invalid ${path}: ${z.prettifyError(entries.error)}`);
+    for (const binding of entries.data) {
       const templateId = id ?? binding.templateId;
       if (!templateId || (id && binding.templateId && binding.templateId !== id)) {
         throw new Error(`${path}: binding ${binding.bindingId} needs the template ID`);
@@ -205,16 +241,6 @@ export async function scanTemplateRepo(dir: string, source: TemplateSource): Pro
     loadedAt: new Date().toISOString(),
     validator: customizeValidator(),
   };
-}
-
-async function sshCommand(keyFile: string, knownHostsFile: string | undefined, baseDir: string): Promise<string> {
-  // WHY: ssh rejects keys readable by others, and mounted secrets often are
-  const key = join(baseDir, "deploy-key");
-  await mkdir(baseDir, { recursive: true });
-  await copyFile(keyFile, key);
-  await chmod(key, 0o600);
-  const knownHosts = knownHostsFile ? ` -o UserKnownHostsFile='${knownHostsFile}'` : "";
-  return `ssh -i '${key}' -o IdentitiesOnly=yes -o BatchMode=yes${knownHosts}`;
 }
 
 export function validatePayload(

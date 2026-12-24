@@ -30,6 +30,17 @@ beforeAll(async () => {
 
 afterAll(() => rm(workDir, { recursive: true, force: true }));
 
+async function scanSchema(schema: object) {
+  const dir = await mkdtemp(join(workDir, "internal-"));
+  await $`git init --quiet ${dir}`;
+  await $`git -C ${dir} -c user.name=Test -c user.email=test@example.test commit --allow-empty -qm fixture`;
+  await Bun.write(join(dir, "templates/brief/main.typ"), "Brief");
+  await Bun.write(join(dir, "templates/brief/schema.json"), JSON.stringify({ "x-template-id": "brief", ...schema }));
+  return scanTemplateRepo(dir, demoSource);
+}
+const internal = { type: "string", "x-internal": true };
+const internalNote = { properties: { vermerk: internal } };
+
 describe("template repository", () => {
   test("lists the demo templates from a fresh clone", () => {
     expect([...repo.templates.keys()].toSorted()).toEqual(["arbeitszeugnis", "brief", "rechnung"]);
@@ -74,6 +85,47 @@ describe("template repository", () => {
     await Bun.write(join(second, "main.typ"), "Zweites Schreiben");
     await Bun.write(join(second, "schema.json"), schema);
     await expect(scanTemplateRepo(dir, demoSource)).rejects.toThrow("Duplicate template ID schreiben");
+  });
+
+  test("rejects schemas that share an $id, because one validator checks both", async () => {
+    const dir = join(workDir, "duplicate-schema-id");
+    await $`git init --quiet ${dir}`;
+    await Promise.all(
+      ["brief", "kopie"].map(async (name) => {
+        const schema = { $id: "https://example.org/brief", "x-template-id": name };
+        await Bun.write(join(dir, "templates", name, "main.typ"), name);
+        await Bun.write(join(dir, "templates", name, "schema.json"), JSON.stringify(schema));
+      }),
+    );
+    await expect(scanTemplateRepo(dir, demoSource)).rejects.toThrow(
+      "Duplicate $id https://example.org/brief in templates/",
+    );
+  });
+
+  test.each([
+    [{ allOf: [{ if: { required: ["art"] }, else: internalNote }] }, "#/allOf/0/else/properties/vermerk"],
+    [{ dependencies: { art: { oneOf: [internalNote] } } }, "#/dependencies/art/oneOf/0/properties/vermerk"],
+    [{ properties: { extra: { additionalProperties: internal } } }, "#/properties/extra/additionalProperties"],
+    [{ patternProperties: { definitions: internal } }, "#/patternProperties/definitions"],
+    [{ properties: { zeile: { type: "array", items: [internal] } } }, "#/properties/zeile/items/0"],
+    [{ $defs: { Vermerk: internal }, anyOf: [{ $ref: "#/$defs/Vermerk" }] }, "#/anyOf/0"],
+    [
+      { $defs: { Akte: internalNote }, properties: { akte: { $ref: "#/$defs/Akte", properties: {} } } },
+      "#/properties/akte/properties/vermerk",
+    ],
+  ])("rejects x-internal where it would reach the PDF: %j", async (schema, location) => {
+    await expect(scanSchema(schema)).rejects.toThrow(
+      `Invalid templates/brief/schema.json: x-internal is only supported in properties and items, not at ${location}`,
+    );
+  });
+
+  test("accepts conditions without x-internal next to filtered fields", async () => {
+    const { templates } = await scanSchema({
+      $defs: { Knoten: { properties: { vermerk: internal, kinder: { items: { $ref: "#/$defs/Knoten" } } } } },
+      properties: { art: { type: "string", examples: [{ $ref: "kein Schema" }] }, akte: { $ref: "#/$defs/Knoten" } },
+      allOf: [{ if: { properties: { art: { const: "a" } } }, else: { properties: { text: { type: "string" } } } }],
+    });
+    expect([...templates.keys()]).toEqual(["brief"]);
   });
 
   test("keeps referenced internal values out of the PDF envelope", async () => {

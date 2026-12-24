@@ -3,7 +3,7 @@ import { parseEnv } from "@neoreport/shared/env";
 import { pruneAudit } from "./audit";
 import { app } from "./app";
 import { boss, batchDms, pdfs } from "./services";
-import { configuredSources, syncSource } from "./sources";
+import { loadMissingSources } from "./sources";
 import { startBatchWorker } from "./batch";
 import { startRenderEvents } from "./events";
 import { syncOidcEnvironment } from "./oidc-provider";
@@ -22,20 +22,12 @@ if (env.AUDIT_RETENTION_DAYS > 0) {
   setInterval(() => pruneAudit(database, env.AUDIT_RETENTION_DAYS).catch(console.error), 60 * 60 * 1000).unref();
 }
 await boss.start();
-await Promise.all(
-  [...(await configuredSources()).values()].map(async (source) => {
-    try {
-      const repo = await syncSource(source);
-      console.log(`Templates ${source.id} at ${repo.commitSha}`);
-    } catch {
-      console.error(`Template repository ${source.id} unavailable`);
-    }
-  }),
-);
+const templatesReady = loadMissingSources();
+setInterval(() => loadMissingSources().catch(console.error), 60_000).unref();
 await pdfs.prune();
 setInterval(() => pdfs.prune().catch(console.error), 60 * 60 * 1000);
 const publishEvent = env.RABBITMQ_URL ? await startRenderEvents(boss, env.RABBITMQ_URL) : undefined;
-await startBatchWorker({ boss, database, dms: batchDms, pdfs, publishEvent });
+await startBatchWorker({ boss, database, dms: batchDms, pdfs, publishEvent, templatesReady });
 const appPath = env.APP_PATH;
 const server = Bun.serve({
   hostname: env.HOST,
