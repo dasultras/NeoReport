@@ -8,7 +8,7 @@ import { parseEnv } from "@neoreport/shared/env";
 import { seedDemo } from "./dev-seed";
 import { activeGroups, localGroupKeys, usableTemplate } from "./template-access";
 import { loadTemplateRepo, preview, render, validatePayload } from "./templates";
-import { membership } from "./rbac";
+import { membership } from "./membership";
 import { confirmGroups } from "./oidc-groups";
 
 test("the demo grants access by source and preserves revoked rights on restart", async () => {

@@ -1,7 +1,7 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { apikey } from "@neoreport/shared/db/schema";
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { writeAudit } from "./admin-audit";
+import { writeAudit } from "./audit";
 import { auth, machineKeyConfigIds, machineKeyNameMaxLength, machineKeyScope } from "./auth";
 import { database } from "./db";
 import { errorSchema } from "./errors";

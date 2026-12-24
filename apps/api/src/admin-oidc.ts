@@ -3,7 +3,7 @@ import { oidcSettings, oidcChallenge, organization, session } from "@neoreport/s
 import { oidcDiscoveryUrl, parseEnv } from "@neoreport/shared/env";
 import { symmetricEncrypt } from "better-auth/crypto";
 import { and, eq, gt, sql } from "drizzle-orm";
-import { writeAudit } from "./admin-audit";
+import { writeAudit } from "./audit";
 import { auth } from "./auth";
 import { database } from "./db";
 import {
@@ -14,7 +14,8 @@ import {
   pendingProvider,
   verifiedLinks,
 } from "./oidc-provider";
-import { membership, requireAdmin, type AppEnv } from "./rbac";
+import { membership } from "./membership";
+import { requireAdmin, type AppEnv } from "./rbac";
 
 const path = "/api/v1/admin/oidc";
 const env = parseEnv(process.env);

@@ -4,8 +4,9 @@ import { member, organization, organizationRole } from "@neoreport/shared/db/sch
 import { claimAdmin } from "./admin-setup";
 import { oidcMembers } from "./oidc-groups";
 import { and, eq } from "drizzle-orm";
-import { writeAudit } from "./admin-audit";
-import { actions, type AdminAction, type AppEnv, requireAdmin, systemRoles } from "./rbac";
+import { writeAudit } from "./audit";
+import { actions, type AdminAction, systemRoles } from "./membership";
+import { type AppEnv, requireAdmin } from "./rbac";
 
 const path = "/api/v1/admin/roles";
 const roleKey = z

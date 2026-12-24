@@ -9,7 +9,7 @@ import {
   user,
 } from "@neoreport/shared/db/schema";
 import { and, desc, eq, sql } from "drizzle-orm";
-import { writeAudit } from "./admin-audit";
+import { writeAudit } from "./audit";
 import { database } from "./db";
 import { errorSchema } from "./errors";
 import { type AppEnv, requireAction } from "./rbac";

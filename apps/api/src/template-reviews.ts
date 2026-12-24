@@ -8,7 +8,7 @@ import type { AppDatabase } from "@neoreport/shared/db";
 import { templateReview, user } from "@neoreport/shared/db/schema";
 import { templateSourceSchema } from "@neoreport/shared/env";
 import { and, eq, inArray } from "drizzle-orm";
-import { auditAccess, writeAudit } from "./admin-audit";
+import { auditAccess, writeAudit } from "./audit";
 import { allowedPaths, projectBranchDir } from "./mcp-branch";
 import { decideReview, reviewResponses } from "./reviews";
 import type { AppEnv } from "./rbac";

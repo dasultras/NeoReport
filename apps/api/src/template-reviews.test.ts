@@ -17,7 +17,8 @@ import {
   writeProjectFile,
 } from "./mcp-branch";
 import { activeGroups } from "./template-access";
-import { provisionMembership, type AppEnv } from "./rbac";
+import { provisionMembership } from "./membership";
+import type { AppEnv } from "./rbac";
 import { submitProjectBranch, templateReviewRoutes } from "./template-reviews";
 import { loadTemplateRepo, templateRepos, type TemplateRepo } from "./templates";
 

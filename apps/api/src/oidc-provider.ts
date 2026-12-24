@@ -16,6 +16,8 @@ import {
 import { parseEnv } from "@neoreport/shared/env";
 import { symmetricDecrypt } from "better-auth/crypto";
 import { and, eq, gt, isNotNull, sql } from "drizzle-orm";
+import { writeAudit } from "./audit";
+import { defaultOrganization } from "./membership";
 
 export function configuredProvider() {
   const env = parseEnv(process.env);
@@ -88,7 +90,6 @@ export async function invalidateOidc(db: Pick<AppDatabase, "delete" | "update" |
 }
 
 export async function verifiedLinks(db: Pick<AppDatabase, "select">, revision: string) {
-  const { defaultOrganization } = await import("./rbac");
   return db
     .select({
       userId: oidcChallenge.userId,
@@ -149,8 +150,6 @@ export async function applyOidcLinks(
 }
 
 export async function syncOidcEnvironment(db: AppDatabase) {
-  const { writeAudit } = await import("./admin-audit");
-  const { defaultOrganization } = await import("./rbac");
   const { locked, issuer, clientId, discoveryUrl } = configuredProvider();
   const active = { issuer, clientId, discoveryUrl };
   const { OIDC_NEXT: next } = parseEnv(process.env);

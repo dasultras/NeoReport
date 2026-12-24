@@ -58,7 +58,16 @@ describe("environment", () => {
       DMS_ADAPTER: "dvelop",
       DVELOP_BASE_URL: "https://dms.example.com",
       DVELOP_APP_PATH: "/neoreport",
+      APP_PATH: "/neoreport",
     });
+  });
+
+  test("derives the app path only from an active d.velop adapter", () => {
+    const paths = { APP_PATH: "/ignored", DVELOP_APP_PATH: "/berichte" };
+    expect(parseEnv(paths).APP_PATH).toBe("");
+    expect(parseEnv({ ...paths, DMS_ADAPTER: "dvelop", DVELOP_BASE_URL: "https://dms.example.com" }).APP_PATH).toBe(
+      "/berichte",
+    );
   });
 
   test("distinguishes an optional d.velop login policy from a locked false", () => {

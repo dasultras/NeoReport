@@ -9,8 +9,9 @@ import { errorMessage, errorSchema } from "./errors";
 import type { PublishRenderEvent, RenderEvent } from "./events";
 import { type PdfStore, PdfTooLargeError, pdfHeaders } from "./pdf-store";
 import { machineKeyConfigIds } from "./auth";
-import { type AppEnv, membership, canWrite, renderOwner, requireAction, requireWriter } from "./rbac";
-import { auditAccess } from "./admin-audit";
+import { type AppEnv, renderOwner, requireAction, requireWriter } from "./rbac";
+import { membership, canWrite } from "./membership";
+import { auditAccess } from "./audit";
 import { activeGroups, usableTemplate } from "./template-access";
 import { payloadMaxBytes, render, templateRepos, validatePayload } from "./templates";
 

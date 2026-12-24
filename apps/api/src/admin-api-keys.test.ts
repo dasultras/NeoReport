@@ -26,8 +26,8 @@ const batches = "/api/v1/batches";
 let workDir: string;
 let database: typeof import("./db").database;
 let app: typeof import("./app").app;
-let boss: typeof import("./app").boss;
-let pdfs: typeof import("./app").pdfs;
+let boss: typeof import("./services").boss;
+let pdfs: typeof import("./services").pdfs;
 let auth: typeof import("./auth").auth;
 let payload: Record<string, unknown>;
 
@@ -41,7 +41,8 @@ beforeAll(async () => {
   delete process.env.DMS_ADAPTER;
   ({ database } = await import("./db"));
   await migrateDatabase(database);
-  ({ app, boss, pdfs } = await import("./app"));
+  ({ app } = await import("./app"));
+  ({ boss, pdfs } = await import("./services"));
   ({ auth } = await import("./auth"));
   const { loadTemplateRepo } = await import("./templates");
   const repo = await loadTemplateRepo(demoSource, join(workDir, "repo"));

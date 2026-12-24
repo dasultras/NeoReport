@@ -8,7 +8,7 @@ import type { AppDatabase } from "@neoreport/shared/db";
 import { account, groupMapping, groupMember, localGroup, member, user } from "@neoreport/shared/db/schema";
 import { parseEnv, type TemplateSource } from "@neoreport/shared/env";
 import { oidcIdentity } from "./oidc-groups";
-import { provisionMembership } from "./rbac";
+import { provisionMembership } from "./membership";
 import { cloneDemo, demoSource } from "./test-source";
 import oidc from "../../../dev/oidc/config.json";
 
