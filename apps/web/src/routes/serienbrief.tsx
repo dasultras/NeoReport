@@ -410,7 +410,7 @@ export function SerienbriefPage() {
                         {details.slice(0, 10).map((detail) => (
                           <li key={`${detail.index}${detail.property}${detail.message}`}>
                             Empfänger {detail.index + 1}: {detail.title}{" "}
-                            {detail.property ? <span className="font-mono">({detail.property})</span> : null}{" "}
+                            {detail.property ? <span className="font-mono">({detail.property}): </span> : null}
                             {detail.message}
                           </li>
                         ))}

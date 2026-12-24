@@ -144,7 +144,7 @@ test("renders a serial letter as PDF files and restores each recipient from its 
   await textarea.fill(JSON.stringify([recipients[0], { kunde: {} }]));
   await page.getByRole("button", { name: "Serienbrief starten" }).click();
   await expect(page.getByText("Nicht alle Empfänger passen zur Vorlage")).toBeVisible();
-  await expect(page.getByText("Empfänger 2: Firma oder Name (kunde.name) Diese Angabe fehlt noch.")).toBeVisible();
+  await expect(page.getByText("Empfänger 2: Firma oder Name (kunde.name): Diese Angabe fehlt noch.")).toBeVisible();
   await capturePrMedia(page, "serienbrief-fehler");
 
   await textarea.fill(JSON.stringify(Array.from({ length: 201 }, () => recipients[0])));
