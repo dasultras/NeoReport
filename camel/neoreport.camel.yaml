@@ -1,4 +1,4 @@
-# Optional import in front of NeoReport: run `camel run neoreport.camel.yaml` in this directory
+# Optional import in front of NeoReport, started by the profile `camel` of compose.dev.yml
 - beans:
     - name: acceptedMessages
       type: org.apache.camel.support.processor.idempotent.FileIdempotentRepository
@@ -204,6 +204,11 @@
             expression:
               constant:
                 expression: xrechnung
+        - setProperty:
+            name: iban
+            expression:
+              constant:
+                expression: "{{import.iban}}"
         - convertBodyTo:
             type: String
             charset: UTF-8

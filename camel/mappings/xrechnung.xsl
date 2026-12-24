@@ -4,6 +4,8 @@
   xmlns="http://www.w3.org/2005/xpath-functions" xmlns:xs="http://www.w3.org/2001/XMLSchema"
   xmlns:nr="urn:neoreport" exclude-result-prefixes="#all">
   <xsl:output method="text" encoding="UTF-8"/>
+  <!-- Exchange property of the route -->
+  <xsl:param name="iban" as="xs:string" required="yes"/>
 
   <!-- A missing or empty value leaves the key out, so NeoReport names the missing required field -->
   <xsl:function name="nr:string" as="element()?">
@@ -29,15 +31,38 @@
     <xsl:sequence select="nr:number('einzelpreis', string($amount div ($base, 1)[1]))"/>
   </xsl:function>
 
-  <!-- The invoice template has no fields for these, so the PDF would silently show wrong amounts -->
+  <xsl:function name="nr:zahlungsziel" as="element()">
+    <xsl:param name="issued" as="xs:string"/>
+    <xsl:param name="due" as="xs:string"/>
+    <number key="zahlungsziel_tage">{days-from-duration(xs:date($due) - xs:date($issued))}</number>
+  </xsl:function>
+
+  <!-- The template renders this field as Markdown, but the invoice holds plain text -->
+  <xsl:function name="nr:bemerkung" as="element()?">
+    <xsl:param name="texts" as="xs:string*"/>
+    <xsl:sequence select="nr:string('bemerkung', string-join(
+      $texts ! replace(normalize-space(.), '([\\`*_\[&lt;&gt;#~])', '\\$1'), '&#10;&#10;'))"/>
+  </xsl:function>
+
+  <!-- The template always prints its own account and cannot show the rest, so the PDF would silently contradict the invoice -->
   <xsl:function name="nr:check">
     <xsl:param name="type" as="xs:string?"/>
     <xsl:param name="currency" as="xs:string?"/>
-    <xsl:param name="adjustments" as="element()*"/>
-    <xsl:if test="not($type = '380' and $currency = 'EUR' and empty($adjustments))">
+    <xsl:param name="due" as="xs:string?"/>
+    <xsl:param name="accounts" as="xs:string*"/>
+    <xsl:param name="unsupported" as="element()*"/>
+    <xsl:variable name="compact" select="function($value) { upper-case(replace($value, '\s', '')) }"/>
+    <xsl:variable name="problems" as="xs:string*">
+      <xsl:if test="not($type = '380')">invoice type {$type}</xsl:if>
+      <xsl:if test="not($currency = 'EUR')">currency {$currency}</xsl:if>
+      <xsl:if test="not($due)">no due date</xsl:if>
+      <xsl:if test="empty($accounts)">no IBAN</xsl:if>
+      <xsl:for-each select="$accounts[$compact(.) != $compact($iban)]">foreign IBAN {.}</xsl:for-each>
+      <xsl:for-each select="$unsupported">{local-name()} {normalize-space(string-join(.//text(), ' '))}</xsl:for-each>
+    </xsl:variable>
+    <xsl:if test="exists($problems)">
       <xsl:sequence select="error(xs:QName('nr:unsupported'),
-        'Only EUR invoices of type 380 without allowances, charges, prepayments or rounding can be imported. Found: '
-        || string-join(('type ' || $type, 'currency ' || $currency, distinct-values($adjustments/local-name())), ', '))"/>
+        'The invoice template cannot show this invoice correctly: ' || string-join(distinct-values($problems), ', '))"/>
     </xsl:if>
   </xsl:function>
 

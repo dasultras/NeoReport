@@ -31,7 +31,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:4.4.2-management-alpine
-    profiles: [events]
+    profiles: [events, camel]
     ports:
       - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"
@@ -41,6 +41,28 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+
+  camel:
+    image: apache/camel-jbang:4.24.0
+    profiles: [camel]
+    # WHY: the dev API and the webhook only listen on 127.0.0.1
+    network_mode: host
+    # WHY: root can write into camel/ whoever owns it, umask 0 leaves the new files writable for that user
+    user: root
+    entrypoint: ["sh", "-c", 'umask 0 && exec camel run "$$@"', "camel"]
+    # Events first: RabbitMQ drops them until their queues exist
+    command: ["events.camel.yaml", "neoreport.camel.yaml", "--port=18080"]
+    working_dir: /camel
+    environment:
+      - NEOREPORT_API_KEY
+      - NEOREPORT_URL
+    volumes:
+      - ./camel:/camel
+      # Downloaded components, so that later starts work offline
+      - camel-dev:/root
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
 
   redis:
     image: redis:8.12.2-alpine
@@ -80,3 +102,4 @@ volumes:
   postgres-dev:
   paperless-dev:
   paperless-media-dev:
+  camel-dev:

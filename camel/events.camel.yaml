@@ -1,9 +1,11 @@
-# Optional consumers of NeoReport's render events: run `camel run events.camel.yaml` in this directory
+# Optional consumers of NeoReport's render events, started by the profile `camel` of compose.dev.yml
 - beans:
     - name: rabbitmq
       type: org.springframework.amqp.rabbit.connection.CachingConnectionFactory
       properties:
         uri: "{{rabbitmq.url}}"
+        # An invalid message only leaves its queue once the broker has stored it in neoreport.invalid
+        publisherConfirmType: SIMPLE
 - routeConfiguration:
     id: events
     onException:
@@ -32,10 +34,26 @@
           handled:
             constant:
               expression: "true"
+          useOriginalBody: "true"
           steps:
             - log:
-                message: "route=${routeId} result=discarded, not a render event"
+                message: "route=${routeId} result=invalid, not a render event"
                 loggingLevel: WARN
+            - removeHeaders:
+                pattern: "*"
+            - setHeader:
+                name: route
+                expression:
+                  simple:
+                    expression: "${routeId}"
+            - to:
+                uri: spring-rabbitmq
+                parameters:
+                  exchangeName: default
+                  queues: neoreport.invalid
+                  routingKey: neoreport.invalid
+                  autoDeclareProducer: true
+                  disableReplyTo: true
       # The event stays in the queue until the PDF is stored, even while NeoReport is down
       - onException:
           exception:

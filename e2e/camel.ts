@@ -1,11 +1,10 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BrowserContext, expect } from "@playwright/test";
 import { dvelopAppPath, fakeDvelopUrl } from "./playwright.config";
 
-const camelImage = "apache/camel-jbang:4.24.0";
 export const camelDir = join(import.meta.dirname, "../camel");
 export const neoreport = fakeDvelopUrl + dvelopAppPath;
 
@@ -27,9 +26,9 @@ export async function startCamel(routes: string, secret: string, url: string, fo
     (previous, dir) => previous.then(() => mkdir(dir, { recursive: true })),
     Promise.resolve<unknown>(0),
   );
-  // WHY: the container user of the image is not the user running the tests
-  await Promise.all(dirs.map((dir) => chmod(dir, 0o777)));
   const name = "neoreport-camel-e2e-" + crypto.randomUUID();
+  // WHY: a project of its own, so removing it leaves the dev services and their volumes alone
+  const compose = ["compose", "-f", join(camelDir, "../compose.dev.yml"), "-p", name];
   let log = "";
   const attach = (...args: string[]) => {
     const container = spawn("docker", args);
@@ -37,25 +36,20 @@ export async function startCamel(routes: string, secret: string, url: string, fo
     container.stderr.on("data", (chunk) => (log += chunk));
   };
   attach(
+    ...compose,
     "run",
+    "--no-deps",
     "--name",
     name,
-    "--network",
-    "host",
-    "-v",
-    `${camelDir}:/camel:ro`,
     "-v",
     `${data}:/data`,
-    "-w",
-    "/camel",
     "-e",
     "IMPORT_DIR=/data",
     "-e",
     `NEOREPORT_URL=${url}`,
     "-e",
     `NEOREPORT_API_KEY=${secret}`,
-    camelImage,
-    "run",
+    "camel",
     routes,
     ...options,
   );
@@ -65,8 +59,8 @@ export async function startCamel(routes: string, secret: string, url: string, fo
     stop: () => docker("stop", name),
     restart: () => attach("start", "-a", name),
     remove: async () => {
-      await docker("rm", "-f", name);
-      await rm(data, { recursive: true, force: true }).catch(() => undefined);
+      await docker(...compose, "down", "-v", "-t", "0");
+      await rm(data, { recursive: true, force: true });
     },
   };
 }

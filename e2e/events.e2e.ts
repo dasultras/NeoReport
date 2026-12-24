@@ -18,17 +18,25 @@ test("buffers render events for offline subscribers and delivers the PDF once th
   const headers = { "x-api-key": secret };
   const camel = await startCamel("events.camel.yaml", secret, neoreport, ["outbox"]);
   const outbox = join(camel.data, "outbox");
-  const buffered = async (queue: string, batchId: string) => {
+  const messages = async (
+    queue: string,
+  ): Promise<
+    {
+      routing_key: string;
+      payload: string;
+      properties: { correlation_id?: string; delivery_mode?: number; headers?: { route?: string } };
+    }[]
+  > => {
     const response = await request.post(`${queues}${queue}/get`, {
       headers: guest,
       data: { count: 1000, ackmode: "ack_requeue_true", encoding: "auto" },
     });
-    const messages: { routing_key: string; payload: string; properties: { correlation_id: string } }[] =
-      await response.json();
-    return messages
+    return response.json();
+  };
+  const buffered = async (queue: string, batchId: string) =>
+    (await messages(queue))
       .filter(({ properties }) => properties.correlation_id === batchId)
       .map(({ routing_key, payload }) => [routing_key, JSON.parse(payload)]);
-  };
 
   try {
     // The first start pulls the image and downloads the Camel components
@@ -46,8 +54,9 @@ test("buffers render events for offline subscribers and delivers the PDF once th
     await camel.stop();
 
     // First in both queues, so any of them could block the events behind it
+    const broken = [`kaputt ${crypto.randomUUID()}`, "{}", "[]", '"x"', "null"];
     await Promise.all(
-      ["kaputt", "{}", "[]", '"x"', "null"].map(async (payload) => {
+      broken.map(async (payload) => {
         const data = { routing_key: "render.succeeded", properties: {}, payload, payload_encoding: "string" };
         expect(await (await request.post(publish, { headers: guest, data })).json()).toEqual({ routed: true });
       }),
@@ -68,13 +77,14 @@ test("buffers render events for offline subscribers and delivers the PDF once th
     });
     expect(created.status()).toBe(202);
     const { batchId, items } = await created.json();
+    const occurredAt = expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
     const succeeded = [
       "render.succeeded",
-      { ...batch, batchId, renderId: items[0].id, status: "succeeded", fileName: "gut.pdf" },
+      { ...batch, batchId, renderId: items[0].id, status: "succeeded", fileName: "gut.pdf", occurredAt },
     ];
     const failed = [
       "render.failed",
-      { ...batch, batchId, renderId: items[1].id, status: "failed", fileName: "defekt.pdf" },
+      { ...batch, batchId, renderId: items[1].id, status: "failed", fileName: "defekt.pdf", occurredAt },
     ];
     const foreign = await context.request.post(neoreport + "/api/v1/batches", {
       data: { ...batch, items: [{ payload: invoice }] },
@@ -96,8 +106,20 @@ test("buffers render events for offline subscribers and delivers the PDF once th
       .toContain(`batchId=${batchId} renderId=${items[1].id} templateId=rechnung status=failed`);
     await expect.poll(camel.log).toContain(`renderId=${other.items[0].id} result=skipped`);
     expect(await readdir(outbox)).toEqual([fileName]);
-    expect(camel.log()).toContain("route=ablage result=discarded");
-    expect(camel.log()).toContain("route=monitoring result=discarded");
+    const invalid = (await messages("invalid")).map(({ payload, properties }) => [
+      payload,
+      properties.headers?.route,
+      properties.delivery_mode,
+    ]);
+    expect(invalid).toEqual(
+      expect.arrayContaining(
+        broken.flatMap((payload) => [
+          [payload, "ablage", 2],
+          [payload, "monitoring", 2],
+        ]),
+      ),
+    );
+    await request.delete(queues + "invalid/contents", { headers: guest });
     expect(camel.log()).not.toContain("kaputt");
   } finally {
     await camel.remove();
