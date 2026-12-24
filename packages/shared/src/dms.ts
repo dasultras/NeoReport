@@ -83,6 +83,7 @@ export interface DmsAdapter {
   ): Promise<DmsStoreResult>;
   getReceipt(headers: Headers, objectId: string): Promise<DmsStoreResult>;
   taskResult?(taskId: string): Promise<DmsStoreResult | undefined>;
+  waitForDocument?(taskId: string): Promise<DmsStoreResult>;
   findByUniqueTag(headers: Headers, renderId: string, repositoryId?: string): Promise<DmsStoreResult | undefined>;
 }
 

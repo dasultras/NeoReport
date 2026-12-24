@@ -159,7 +159,7 @@ export const renderRoutes = new OpenAPIHono<AppEnv>()
       .from(renders)
       .where(and(eq(renders.id, c.req.valid("param").renderId), renderOwner(c)));
     if (!row) return c.json({ error: "Unknown render" }, 404);
-    if (row.dms === "paperless" && row.status === "pending") row.dmsObjectId = null;
+    if (row.dms === "paperless" && row.status !== "succeeded") row.dmsObjectId = null;
     return c.json({ ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() }, 200);
   })
   .openapi(renderPdfRoute, async (c) => {

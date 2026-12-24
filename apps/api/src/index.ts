@@ -57,3 +57,7 @@ const server = Bun.serve({
   },
 });
 console.log(`API listening on ${server.url}`);
+// WHY: every update stops the container with SIGTERM, and a batch item cut off here would wait for its expiry
+process.once("SIGTERM", () => {
+  void Promise.allSettled([server.stop(), boss.stop()]).then(() => process.exit(0));
+});

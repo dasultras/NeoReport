@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { type AppDatabase, createDatabase, migrateDatabase } from "@neoreport/shared/db";
 import { localGroup, groupMember, render as renders, user } from "@neoreport/shared/db/schema";
-import type { DmsAdapter, DmsStoreRequest } from "@neoreport/shared/dms";
+import { type DmsAdapter, type DmsStoreRequest, DmsUploadUnknownError } from "@neoreport/shared/dms";
 import { parseEnv } from "@neoreport/shared/env";
 import { extractEnvelope } from "@neoreport/shared/envelope";
 import { eq, sql } from "drizzle-orm";
@@ -255,6 +255,7 @@ describe("batch worker", () => {
     const workers: Run[] = [];
     const boss = {
       createQueue: async () => undefined,
+      updateQueue: async () => undefined,
       work: async (
         _queue: string,
         optionsOrRun: { perJobResults?: boolean; transactional?: boolean } | Run,
@@ -269,7 +270,7 @@ describe("batch worker", () => {
     await expect(workers[0]!([{ id: row.id, data: { renderId: row.id, payload: example } }])).resolves.toEqual([
       { id: row.id, status: "deadletter", output: expect.any(PdfTooLargeError) },
     ]);
-    expect(updates).toEqual([{ error: "PDF exceeds the PDF storage limit" }]);
+    expect(updates).toEqual([{ error: "PDF exceeds the PDF storage limit", dmsObjectId: null }]);
   }, 30_000);
 
   test("skips renders that are missing or already succeeded", async () => {
@@ -310,9 +311,13 @@ describe("batch worker", () => {
       parentId: "P1",
       properties: { title: "RE-2026-0042", Kostenstelle: "4711" },
     });
-    expect(updates).toEqual([
-      { status: "succeeded", error: null, commitSha: repo.commitSha, dmsObjectId: "42", dmsVersionId: "1" },
-    ]);
+    expect(updates.at(-1)).toEqual({
+      status: "succeeded",
+      error: null,
+      commitSha: repo.commitSha,
+      dmsObjectId: "42",
+      dmsVersionId: "1",
+    });
   }, 30_000);
 
   test("create recovers a document stored by an earlier attempt without storing it again", async () => {
@@ -333,7 +338,7 @@ describe("batch worker", () => {
       "No DMS configured",
     );
 
-    expect(updates).toEqual([{ error: "No DMS configured" }]);
+    expect(updates).toEqual([{ error: "No DMS configured", dmsObjectId: null }]);
   });
 });
 
@@ -555,6 +560,93 @@ describe("admin batches", () => {
     );
   }, 30_000);
 
+  test("a slow Paperless gets one document per recipient, however often the item is retried", async () => {
+    const row = renderRow({ target: "create", dms: "fake" });
+    await database.insert(renders).values(row);
+    let uploads = 0;
+    let waits = 0;
+    const { dms } = fakeDms();
+    dms.store = async (_headers, _request, accepted) => {
+      uploads++;
+      await accepted?.("task-1");
+      throw new Error("Task not finished in time");
+    };
+    dms.waitForDocument = async (taskId) => {
+      waits++;
+      if (taskId !== "task-1" || waits === 1) throw new Error("Task not finished in time");
+      return { objectId: "42" };
+    };
+    const attempt = () => runBatchItem({ database, dms, pdfs }, { renderId: row.id, payload: example });
+
+    await expect(attempt()).rejects.toThrow("Task not finished in time");
+    const detail = await routes(database).request(`/api/v1/batches/${row.batchId}`);
+    expect(await detail.json()).toMatchObject({ pending: 1, items: [{ dmsObjectId: null }] });
+    await expect(attempt()).rejects.toThrow("Task not finished in time");
+    await attempt();
+
+    expect(uploads).toBe(1);
+    expect((await database.select().from(renders).where(eq(renders.id, row.id)))[0]).toMatchObject({
+      status: "succeeded",
+      dmsObjectId: "42",
+    });
+  }, 30_000);
+
+  test.each([
+    [0, 1],
+    [3, 2],
+  ])("a manual retry %d minutes after an unconfirmed upload makes %d uploads in total", async (minutes, expected) => {
+    const row = renderRow({ target: "create", dms: "fake" });
+    await database.insert(renders).values(row);
+    let uploads = 0;
+    const { dms } = fakeDms();
+    const attempt = () => runBatchItem({ database, dms, pdfs }, { renderId: row.id, payload: example });
+    dms.store = async () => {
+      uploads++;
+      // WHY: after a restart, a new process picks up the item whose upload the old one never finished
+      if (uploads === 1) await expect(attempt()).rejects.toThrow(DmsUploadUnknownError);
+      throw new DmsUploadUnknownError("Gateway Timeout");
+    };
+    await expect(attempt()).rejects.toThrow("Gateway Timeout");
+    await boss.send(queue, { renderId: row.id }, { id: row.id, retryLimit: 0 });
+    await boss.fail(queue, row.id);
+    const updatedAt = new Date(Date.now() - minutes * 60_000);
+    await database.update(renders).set({ status: "failed", updatedAt }).where(eq(renders.id, row.id));
+
+    const retry = await routes(database, undefined, boss).request(`/api/v1/batches/${row.batchId}/retry`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(await retry.json()).toEqual({ batchId: row.batchId, retried: 1 });
+    await expect(attempt()).rejects.toThrow(DmsUploadUnknownError);
+    expect(uploads).toBe(expected);
+  });
+
+  test("the same batchId queues one batch and reveals nothing to others", async () => {
+    const batchId = crypto.randomUUID();
+    const post = (app: ReturnType<typeof routes>, fileName: string) =>
+      app.request("/api/v1/batches", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          batchId,
+          templateRepoId: "demo",
+          templateId: "rechnung",
+          items: [{ fileName, payload: example }],
+        }),
+      });
+    const owner = routes(database, undefined, boss);
+
+    const responses = await Promise.all([post(owner, "a.pdf"), post(owner, "a.pdf"), post(owner, "a.pdf")]);
+    expect(responses.map(({ status }) => status)).toEqual([202, 202, 202]);
+    const [first, ...repeated] = await Promise.all(responses.map((response) => response.json()));
+    expect(first).toMatchObject({ batchId, total: 1 });
+    expect(repeated).toEqual([first, first]);
+    expect((await post(owner, "b.pdf")).status).toBe(404);
+    expect((await post(routes(database, undefined, boss, "admin"), "a.pdf")).status).toBe(404);
+    expect(await database.$count(renders, eq(renders.batchId, batchId))).toBe(1);
+  });
+
   test("commits the final status together with its event", async () => {
     const outbox = "render-events";
     await boss.createQueue(outbox);
@@ -585,6 +677,7 @@ describe("admin batches", () => {
     const workers: ((jobs: unknown[], tx: Db) => Promise<void>)[] = [];
     const recorder = {
       createQueue: async () => undefined,
+      updateQueue: async () => undefined,
       work: async (_queue: string, _options: unknown, run: (typeof workers)[number]) => workers.push(run),
     } as unknown as PgBoss;
     await startBatchWorker({ boss: recorder, database, pdfs, publishEvent });

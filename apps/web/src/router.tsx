@@ -7,6 +7,7 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import type { RJSFSchema } from "@rjsf/utils";
+import type { InferResponseType } from "hono/client";
 import { AppShell } from "@/components/app-header";
 import {
   DvelopPending,
@@ -310,21 +311,32 @@ const serienbriefRoute = createRoute({
   component: lazyRouteComponent(() => import("@/routes/serienbrief"), "SerienbriefPage"),
 });
 
+let lastBatch:
+  | (InferResponseType<(typeof api.api.v1.batches)[":batchId"]["$get"], 200> & { title: string; outdated: boolean })
+  | undefined;
+
 const serienbriefBatchRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "serienbrief/$batchId",
   loader: async ({ params: { batchId } }) => {
-    const [batch, templates] = await Promise.all([
-      api.api.v1.batches[":batchId"].$get({ param: { batchId } }).catch(() => undefined),
-      api.api.v1.templates.$get({ query: {} }).catch(() => undefined),
-    ]);
-    if (batch && !batch.ok && batch.status < 500) return undefined;
-    if (!batch?.ok || !templates?.ok) throw new Error("Der Serienbrief konnte nicht geladen werden.");
-    const detail = await batch.json();
-    const title = (await templates.json()).find(
-      (entry) => entry.templateRepoId === detail.templateRepoId && entry.id === detail.templateId,
-    )?.title;
-    return { ...detail, title: title ?? detail.templateId };
+    try {
+      const [batch, templates] = await Promise.all([
+        api.api.v1.batches[":batchId"].$get({ param: { batchId } }),
+        api.api.v1.templates.$get({ query: {} }),
+      ]);
+      if (!batch.ok && batch.status < 500) return undefined;
+      if (!batch.ok || !templates.ok) throw new Error();
+      const detail = await batch.json();
+      const title = (await templates.json()).find(
+        (entry) => entry.templateRepoId === detail.templateRepoId && entry.id === detail.templateId,
+      )?.title;
+      lastBatch = { ...detail, title: title ?? detail.templateId, outdated: false };
+      return lastBatch;
+    } catch {
+      if (lastBatch?.batchId !== batchId) throw new Error("Der Serienbrief konnte nicht geladen werden.");
+      // WHY: a missed poll keeps the last state on screen, and the new object makes the page poll again
+      return { ...lastBatch, outdated: true };
+    }
   },
   pendingComponent: SerienbriefBatchPending,
   component: lazyRouteComponent(() => import("@/routes/serienbrief"), "SerienbriefBatchPage"),
