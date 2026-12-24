@@ -74,6 +74,11 @@ test("imports CSV, JSON and both XRechnung syntaxes through Apache Camel", async
       "skonto-cii.xml": [cii.replace(terms, skonto), skonto],
       "skonto-ubl.xml": [ubl.replace(terms, skonto), skonto],
       "spalte.csv": [csv.replace(";Menge;", ";Anzahl;"), "menge"],
+      "summe-cii.xml": [
+        cii.replace("DuePayableAmount>336.9<", "DuePayableAmount>336.91<"),
+        "total 336.9 instead of 336.91",
+      ],
+      "summe-ubl.xml": [ubl.replace(/(PayableAmount [^>]*>336.9)</, "$11<"), "total 336.9 instead of 336.91"],
       "waehrung.xml": [ubl.replace("Code>EUR<", "Code>USD<"), "correctly: currency USD"],
     };
     await Promise.all([

@@ -54,7 +54,9 @@ test("buffers render events for offline subscribers and delivers the PDF once th
     await camel.stop();
 
     // First in both queues, so any of them could block the events behind it
-    const broken = [`kaputt ${crypto.randomUUID()}`, "{}", "[]", '"x"', "null"];
+    const notUuids = JSON.stringify({ batchId: "-".repeat(36), renderId: "-".repeat(36) });
+    const broken = ["kaputt", "{}", "[]", '"x"', "null", notUuids];
+    const others = (await messages("invalid")).length;
     await Promise.all(
       broken.map(async (payload) => {
         const data = { routing_key: "render.succeeded", properties: {}, payload, payload_encoding: "string" };
@@ -106,11 +108,10 @@ test("buffers render events for offline subscribers and delivers the PDF once th
       .toContain(`batchId=${batchId} renderId=${items[1].id} templateId=rechnung status=failed`);
     await expect.poll(camel.log).toContain(`renderId=${other.items[0].id} result=skipped`);
     expect(await readdir(outbox)).toEqual([fileName]);
-    const invalid = (await messages("invalid")).map(({ payload, properties }) => [
-      payload,
-      properties.headers?.route,
-      properties.delivery_mode,
-    ]);
+    const invalid = (await messages("invalid"))
+      .slice(others)
+      .map(({ payload, properties }) => [payload, properties.headers?.route, properties.delivery_mode]);
+    expect(invalid).toHaveLength(2 * broken.length);
     expect(invalid).toEqual(
       expect.arrayContaining(
         broken.flatMap((payload) => [
@@ -119,7 +120,8 @@ test("buffers render events for offline subscribers and delivers the PDF once th
         ]),
       ),
     );
-    await request.delete(queues + "invalid/contents", { headers: guest });
+    // The queue may hold messages a developer still wants to look at
+    if (others === 0) await request.delete(queues + "invalid/contents", { headers: guest });
     expect(camel.log()).not.toContain("kaputt");
   } finally {
     await camel.remove();

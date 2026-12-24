@@ -33,9 +33,9 @@
       $transaction//(ram:SpecifiedTradeAllowanceCharge, ram:SpecifiedLogisticsServiceCharge),
       $settlement/*/(ram:TotalPrepaidAmount, ram:RoundingAmount)[. != 0],
       $line/ram:SpecifiedLineTradeSettlement/ram:BillingSpecifiedPeriod,
-      $line/ram:SpecifiedLineTradeDelivery/ram:ActualDeliverySupplyChainEvent,
+      $line/ram:SpecifiedLineTradeDelivery/ram:ActualDeliverySupplyChainEvent, $delivered[$period/ram:StartDateTime],
       $period[count((ram:StartDateTime, ram:EndDateTime)) = 1],
-      $means/ram:TypeCode[not(. = ('30', '58'))], $settlement/ram:PaymentReference[not(contains(., $number))],
+      $means/ram:TypeCode[not(. = ('30', '58'))], $settlement/ram:PaymentReference[not(. = ($number, 'Rechnung ' || $number))],
       $terms/(ram:Description[contains(., '#')], * except (ram:Description, ram:DueDateDateTime)),
       $transaction//ram:ApplicableTradeTax[not(ram:CategoryCode = 'S')]))"/>
     <xsl:variable name="invoice">
@@ -51,7 +51,7 @@
         <map key="rechnung">
           <xsl:sequence select="nr:string('nummer', $number)"/>
           <xsl:sequence select="nr:string('datum', $issued)"/>
-          <xsl:sequence select="nr:string('leistung_von', nr:datum(($period/ram:StartDateTime, $delivered/ram:OccurrenceDateTime)[1]))"/>
+          <xsl:sequence select="nr:string('leistung_von', nr:datum(($period/ram:StartDateTime, $delivered/ram:OccurrenceDateTime)))"/>
           <xsl:sequence select="nr:string('leistung_bis', nr:datum($period/ram:EndDateTime))"/>
           <xsl:sequence select="nr:string('bestellung', $agreement/ram:BuyerOrderReferencedDocument/ram:IssuerAssignedID)"/>
         </map>
@@ -75,6 +75,8 @@
         </map>
       </map>
     </xsl:variable>
+    <xsl:sequence select="nr:check-total($invoice/*/*[@key = 'positionen']/*,
+      $settlement/ram:SpecifiedTradeSettlementHeaderMonetarySummation/ram:DuePayableAmount)"/>
     <xsl:value-of select="xml-to-json($invoice)"/>
   </xsl:template>
 </xsl:stylesheet>

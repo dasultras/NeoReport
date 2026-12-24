@@ -14,10 +14,10 @@
     <!-- 30 and 58 are credit transfers, S is the standard VAT category, # starts structured terms like #SKONTO# -->
     <xsl:sequence select="nr:check(cbc:InvoiceTypeCode, cbc:DocumentCurrencyCode, cbc:DueDate,
       cac:PaymentMeans/cac:PayeeFinancialAccount/cbc:ID, (
-      cac:AllowanceCharge, cac:InvoiceLine/(cac:AllowanceCharge, cac:InvoicePeriod, cac:Delivery), cac:Delivery[2],
+      cac:AllowanceCharge, cac:InvoiceLine/(cac:AllowanceCharge, cac:InvoicePeriod, cac:Delivery), cac:Delivery[cbc:ActualDeliveryDate and ../cac:InvoicePeriod/cbc:StartDate],
       cac:LegalMonetaryTotal/(cbc:PrepaidAmount, cbc:PayableRoundingAmount)[. != 0],
       cac:InvoicePeriod[count((cbc:StartDate, cbc:EndDate)) = 1],
-      cac:PaymentMeans/(cbc:PaymentMeansCode[not(. = ('30', '58'))], cbc:PaymentID[not(contains(., $number))]),
+      cac:PaymentMeans/(cbc:PaymentMeansCode[not(. = ('30', '58'))], cbc:PaymentID[not(. = ($number, 'Rechnung ' || $number))]),
       cac:PaymentTerms/(cbc:Note[contains(., '#')], * except cbc:Note),
       (cac:TaxTotal/cac:TaxSubtotal/cac:TaxCategory, cac:InvoiceLine/cac:Item/cac:ClassifiedTaxCategory)[not(cbc:ID = 'S')]))"/>
     <xsl:variable name="invoice">
@@ -33,7 +33,7 @@
         <map key="rechnung">
           <xsl:sequence select="nr:string('nummer', $number)"/>
           <xsl:sequence select="nr:string('datum', cbc:IssueDate)"/>
-          <xsl:sequence select="nr:string('leistung_von', (cac:InvoicePeriod/cbc:StartDate, cac:Delivery/cbc:ActualDeliveryDate)[1])"/>
+          <xsl:sequence select="nr:string('leistung_von', (cac:InvoicePeriod/cbc:StartDate, cac:Delivery/cbc:ActualDeliveryDate))"/>
           <xsl:sequence select="nr:string('leistung_bis', cac:InvoicePeriod/cbc:EndDate)"/>
           <xsl:sequence select="nr:string('bestellung', cac:OrderReference/cbc:ID)"/>
         </map>
@@ -56,6 +56,7 @@
         </map>
       </map>
     </xsl:variable>
+    <xsl:sequence select="nr:check-total($invoice/*/*[@key = 'positionen']/*, cac:LegalMonetaryTotal/cbc:PayableAmount)"/>
     <xsl:value-of select="xml-to-json($invoice)"/>
   </xsl:template>
 </xsl:stylesheet>

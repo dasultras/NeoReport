@@ -78,7 +78,7 @@
         - validate:
             expression:
               simple:
-                expression: "${body[batchId]} regex '[0-9a-f-]{36}' && ${body[renderId]} regex '[0-9a-f-]{36}'"
+                expression: "'${body[batchId]}${body[renderId]}' regex '([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}){2}'"
         - setProperty:
             name: event
             expression:
@@ -118,6 +118,6 @@
         - validate:
             expression:
               simple:
-                expression: "${body[batchId]} regex '[0-9a-f-]{36}' && ${body[renderId]} regex '[0-9a-f-]{36}'"
+                expression: "'${body[batchId]}${body[renderId]}' regex '([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}){2}'"
         - log:
             message: "batchId=${body[batchId]} renderId=${body[renderId]} templateId=${body[templateId]} status=${body[status]}"

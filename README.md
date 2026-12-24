@@ -58,7 +58,7 @@ The first start downloads the Camel components, later ones work offline. [`appli
 
 Drop CSV and XML files into `camel/data/inbox/`, for example from `camel/samples/`, and send JSON with `POST http://127.0.0.1:18080/rechnungen`. Accepted files move to `inbox/done/`, rejected ones to `inbox/failed/` next to an `.error.txt` with the reason. The webhook answers with the status of NeoReport. If NeoReport is unreachable, the file import retries for 30 seconds. Finished PDFs arrive in `camel/data/outbox/`. Camel skips content it has already accepted. To import the samples again, stop it and empty `camel/data/`.
 
-The invoice template always prints the account of its own company. The import therefore only accepts XRechnung invoices to the IBAN in `import.iban`, of type 380, in EUR, with a due date and the standard VAT category. It rejects what the PDF would show wrong, such as reverse charge, structured Skonto, direct debits, allowances, charges, prepayments, rounding amounts and periods of single lines. Document notes and payment terms are printed as text.
+The invoice template always prints the account of its own company. The import therefore only accepts XRechnung invoices to the IBAN in `import.iban`, of type 380, in EUR, with a due date and the standard VAT category. It rejects what the PDF would show wrong, such as a different total or payment reference, reverse charge, structured Skonto, direct debits, allowances, charges, prepayments, rounding amounts and periods of single lines. Document notes and payment terms are printed as text.
 
 [`docs/asyncapi.yaml`](docs/asyncapi.yaml) describes the events with their exchange, routing keys and fields. Messages that are not a render event end up in the queue `neoreport.invalid`.
 

@@ -28,7 +28,7 @@ export async function startCamel(routes: string, secret: string, url: string, fo
   );
   const name = "neoreport-camel-e2e-" + crypto.randomUUID();
   // WHY: a project of its own, so removing it leaves the dev services and their volumes alone
-  const compose = ["compose", "-f", join(camelDir, "../compose.dev.yml"), "-p", name];
+  const compose = ["compose", "-f", join(camelDir, "../compose.dev.yml"), "--profile", "camel", "-p", name];
   let log = "";
   const attach = (...args: string[]) => {
     const container = spawn("docker", args);
@@ -59,7 +59,8 @@ export async function startCamel(routes: string, secret: string, url: string, fo
     stop: () => docker("stop", name),
     restart: () => attach("start", "-a", name),
     remove: async () => {
-      await docker(...compose, "down", "-v", "-t", "0");
+      await docker("rm", "-f", name);
+      await docker(...compose, "down", "-v");
       await rm(data, { recursive: true, force: true });
     },
   };

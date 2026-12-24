@@ -66,6 +66,21 @@
     </xsl:if>
   </xsl:function>
 
+  <!-- Same arithmetic as the invoice template, which prints its own total and not the one of the invoice -->
+  <xsl:function name="nr:check-total">
+    <xsl:param name="items" as="element()*"/>
+    <xsl:param name="payable" as="xs:decimal?"/>
+    <xsl:variable name="total" select="sum(
+      for $rate in distinct-values($items/*[@key = 'ust']/xs:decimal(.)) return
+      let $net := sum($items[*[@key = 'ust'] = $rate]
+        /round(xs:decimal(*[@key = 'menge']) * xs:decimal(*[@key = 'einzelpreis']), 2))
+      return $net + round($net * $rate div 100, 2))"/>
+    <xsl:if test="not($total = $payable)">
+      <xsl:sequence select="error(xs:QName('nr:unsupported'),
+        'The invoice template cannot show this invoice correctly: total ' || $total || ' instead of ' || $payable)"/>
+    </xsl:if>
+  </xsl:function>
+
   <!-- UN/ECE Rec 20/21 unit codes to the units of the invoice template; unknown codes fail its schema -->
   <xsl:function name="nr:einheit" as="element()?">
     <xsl:param name="code" as="xs:string?"/>
