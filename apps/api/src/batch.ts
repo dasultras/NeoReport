@@ -206,7 +206,7 @@ const createBatchRoute = createRoute({
       content: {
         "application/json": {
           schema: z.object({
-            batchId: z.uuid().optional().openapi({
+            batchId: z.uuid().toLowerCase().optional().openapi({
               description: "Generate an ID before the first request and reuse it for retries of the same batch.",
             }),
             templateRepoId: z.string(),
