@@ -390,6 +390,7 @@ test("shows an oversized recipient list at the field and keeps focus while start
     await route.fulfill({ status: 413, json: { error: "Payload Too Large" } });
   });
 
+  await page.getByLabel("Vorlage", { exact: true }).selectOption("demo/rechnung");
   const textarea = page.getByLabel("Empfänger als JSON-Array");
   await page.getByLabel("JSON-Datei laden").setInputFiles({
     name: "empfaenger.json",
