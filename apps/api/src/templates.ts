@@ -135,24 +135,34 @@ async function readJson(dir: string, path: string) {
   }
 }
 
+const schemaMaps = new Set(["properties", "patternProperties", "dependencies", "dependentSchemas"]);
+const withoutSchemas = new Set(["$defs", "definitions", "default", "examples", "const", "enum"]);
+
 // INVARIANT: withoutInternal follows only properties, single-schema items and $ref, so x-internal anywhere else would reach the PDF
 function rejectUnfilteredInternal(root: RJSFSchema): void {
   const visited = { filtered: new Set<unknown>(), unfiltered: new Set<unknown>() };
-  function visit(value: unknown, path: string, mode: keyof typeof visited) {
+  type Mode = keyof typeof visited;
+  function visit(value: unknown, path: string, mode: Mode) {
     if (!value || typeof value !== "object" || visited[mode].has(value)) return;
     visited[mode].add(value);
-    const { $ref, $defs: _, definitions: __, ...siblings }: RJSFSchema = value;
+    const { $ref, ...siblings }: RJSFSchema = value;
     const target = $ref ? findSchemaDefinition($ref, root) : {};
-    const { "x-internal": internal, properties, ...keywords }: RJSFSchema = { ...target, ...siblings };
-    if (internal === true) {
+    const node: RJSFSchema = { ...target, ...siblings };
+    if (node["x-internal"] === true) {
       if (mode === "filtered") return;
       throw new Error(`x-internal is only supported in properties and items, not at ${path}`);
     }
+    visitKeywords(node, path, mode);
     // WHY: withoutInternal lets keywords next to $ref replace those of its target
-    for (const key of Object.keys(siblings)) visit(target[key], `${path}/${key}`, "unfiltered");
-    for (const [key, child] of Object.entries(properties ?? {})) visit(child, `${path}/properties/${key}`, mode);
-    for (const [key, child] of Object.entries(keywords)) {
-      visit(child, `${path}/${key}`, key === "items" && !Array.isArray(child) ? mode : "unfiltered");
+    visitKeywords(Object.fromEntries(Object.entries(target).filter(([key]) => key in siblings)), path, "unfiltered");
+  }
+  function visitKeywords(node: RJSFSchema, path: string, mode: Mode) {
+    for (const [key, child] of Object.entries(node)) {
+      if (withoutSchemas.has(key)) continue;
+      if (schemaMaps.has(key)) {
+        const childMode = key === "properties" ? mode : "unfiltered";
+        for (const [name, schema] of Object.entries(child ?? {})) visit(schema, `${path}/${key}/${name}`, childMode);
+      } else visit(child, `${path}/${key}`, key === "items" && !Array.isArray(child) ? mode : "unfiltered");
     }
   }
   visit(root, "#", "filtered");

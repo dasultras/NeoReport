@@ -106,7 +106,7 @@ describe("template repository", () => {
     [{ allOf: [{ if: { required: ["art"] }, else: internalNote }] }, "#/allOf/0/else/properties/vermerk"],
     [{ dependencies: { art: { oneOf: [internalNote] } } }, "#/dependencies/art/oneOf/0/properties/vermerk"],
     [{ properties: { extra: { additionalProperties: internal } } }, "#/properties/extra/additionalProperties"],
-    [{ patternProperties: { "^x": internal } }, "#/patternProperties/^x"],
+    [{ patternProperties: { definitions: internal } }, "#/patternProperties/definitions"],
     [{ properties: { zeile: { type: "array", items: [internal] } } }, "#/properties/zeile/items/0"],
     [{ $defs: { Vermerk: internal }, anyOf: [{ $ref: "#/$defs/Vermerk" }] }, "#/anyOf/0"],
     [
@@ -122,7 +122,7 @@ describe("template repository", () => {
   test("accepts conditions without x-internal next to filtered fields", async () => {
     const { templates } = await scanSchema({
       $defs: { Knoten: { properties: { vermerk: internal, kinder: { items: { $ref: "#/$defs/Knoten" } } } } },
-      properties: { art: { type: "string" }, akte: { $ref: "#/$defs/Knoten" } },
+      properties: { art: { type: "string", examples: [{ $ref: "kein Schema" }] }, akte: { $ref: "#/$defs/Knoten" } },
       allOf: [{ if: { properties: { art: { const: "a" } } }, else: { properties: { text: { type: "string" } } } }],
     });
     expect([...templates.keys()]).toEqual(["brief"]);
