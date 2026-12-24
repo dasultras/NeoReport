@@ -40,6 +40,7 @@ const templateAdminSchema = z.object({
   commitSha: z.string().optional(),
   loadedAt: z.iso.datetime().optional(),
   typstVersion: z.string().optional(),
+  error: z.string().optional().openapi({ description: "Why the repository is not loaded, without credentials" }),
   templates: templateCatalogSchema,
 });
 
@@ -172,7 +173,9 @@ export const templateRoutes = new OpenAPIHono<AppEnv>()
   )
   .openapi(adminTemplatesRoute, async (c) =>
     c.json(
-      [...(await configuredSources()).values()].map((source) => templateAdminStatus(source, c.get("templateGroups"))),
+      [...(await configuredSources(database)).values()].map((source) =>
+        templateAdminStatus(source, c.get("templateGroups")),
+      ),
       200,
     ),
   )
@@ -192,7 +195,7 @@ export const templateRoutes = new OpenAPIHono<AppEnv>()
     }
   })
   .openapi(adminTemplateSyncRoute, async (c) => {
-    const source = (await configuredSources()).get(c.req.valid("param").templateRepoId);
+    const source = (await configuredSources(database)).get(c.req.valid("param").templateRepoId);
     if (!source) return c.body(null, 404);
     c.set("auditRepository", source.id);
     try {

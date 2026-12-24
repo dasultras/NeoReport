@@ -16,7 +16,7 @@ import type { PublishRenderEvent, RenderEvent } from "./events";
 import { PdfTooLargeError, type PdfStore, createPdfStore } from "./pdf-store";
 import { provisionMembership, type Role } from "./membership";
 import type { AppEnv } from "./rbac";
-import { type TemplateRepo, loadTemplateRepo } from "./templates";
+import { type TemplateRepo, loadTemplateRepo, templateRepos } from "./templates";
 
 type Row = typeof renders.$inferSelect;
 
@@ -392,6 +392,24 @@ describe("batch PDF downloads", () => {
     const response = await routes(database).request(`/api/v1/batches/${batchId}/items/${renderId}/pdf`);
 
     expect(response.status).toBe(404);
+  });
+
+  test("ask for a retry only while a configured template repository is not loaded", async () => {
+    const renderId = crypto.randomUUID();
+    await pdfs.write(renderId, new TextEncoder().encode("%PDF-batch").buffer);
+    const row = { id: renderId, templateRepoId: "demo", templateId: "rechnung", fileName: "rechnung-1.pdf" };
+    const status = async (...configured: unknown[]) =>
+      (await routes(readOnlyDatabase([row], configured)).request(`/api/v1/batches/${batchId}/items/${renderId}/pdf`))
+        .status;
+    try {
+      templateRepos.delete("demo");
+      expect(await status(repo.source)).toBe(503);
+      expect(await status()).toBe(404);
+      templateRepos.set("demo", { ...repo, access: new Map() });
+      expect(await status(repo.source)).toBe(404);
+    } finally {
+      templateRepos.set("demo", repo);
+    }
   });
 
   test("batch detail marks evicted and expired PDFs as unavailable", async () => {

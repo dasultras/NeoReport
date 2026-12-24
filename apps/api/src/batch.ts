@@ -12,6 +12,7 @@ import { machineKeyConfigIds } from "./auth";
 import { type AppEnv, renderOwner, requireAction, requireWriter } from "./rbac";
 import { membership, canWrite } from "./membership";
 import { auditAccess } from "./audit";
+import { configuredSources } from "./sources";
 import { activeGroups, usableTemplate } from "./template-access";
 import { payloadMaxBytes, render, templateRepos, validatePayload } from "./templates";
 
@@ -311,7 +312,11 @@ const batchPdfRoute = createRoute({
     },
     401: { description: "No session" },
     404: {
-      description: "Unknown item, PDF not ready, expired or evicted",
+      description: "Unknown item or template, PDF not ready, expired or evicted",
+      content: { "application/json": { schema: errorSchema } },
+    },
+    503: {
+      description: "PDF stored, but its template repository is not loaded at the moment; retry later",
       content: { "application/json": { schema: errorSchema } },
     },
   },
@@ -567,10 +572,10 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
             eq(renders.status, "succeeded"),
           ),
         );
-      const pdf =
-        row &&
-        usableTemplate(templateRepos.get(row.templateRepoId), row.templateId, c.get("templateGroups")) &&
-        (await pdfs.read(row.id));
+      const repo = row && templateRepos.get(row.templateRepoId);
+      const pdf = row && usableTemplate(repo, row.templateId, c.get("templateGroups")) && (await pdfs.read(row.id));
+      if (row && !repo && (await pdfs.has(row.id)) && (await configuredSources(database)).has(row.templateRepoId))
+        return c.json({ error: "Template repository not loaded, retry later" }, 503);
       if (!row || !pdf) return c.json({ error: "Unknown item or PDF not available" }, 404);
       return c.body(pdf, 200, pdfHeaders(row.fileName));
     })

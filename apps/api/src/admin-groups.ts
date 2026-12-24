@@ -21,7 +21,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { writeAudit, type AuditAction } from "./audit";
 import { type AppEnv, requireAdmin, requireAction } from "./rbac";
 import { actions, oidcMembersKey, rulePath } from "@neoreport/shared/access";
-import { accessFolders, gitEnv, reviewRef, reviewSha as hash, sourceHash, templateRepos } from "./templates";
+import { remoteGit } from "./git";
+import { accessFolders, reviewRef, reviewSha as hash, sourceHash, templateRepos } from "./templates";
 import { dmsOrigin, dmsMappings, loginPolicy } from "./dms-access";
 import { oidcProvider } from "./oidc-provider";
 import { externalMemberships, oidcMembers } from "./oidc-groups";
@@ -281,9 +282,9 @@ export function adminGroupRoutes(db: AppDatabase) {
           if (current || input.base !== base) return 409;
           const { changes } = input;
           if (!validChanges(repo, changes, groups)) return 400;
-          const env = await gitEnv(source, dir);
+          const git = await remoteGit(source, dir);
           const target = "refs/heads/" + source.branch;
-          const remote = await $`git ls-remote --exit-code --refs ${source.url} ${target}`.env(env).quiet().text();
+          const remote = await git("ls-remote", ["--exit-code", "--refs", source.url, target]);
           if (remote.split("\t")[0] !== base || templateRepos.get(repository) !== repo) return 409;
           const work = join(dir, "review");
           await $`git clone --quiet --no-hardlinks -- ${repo.dir} ${work}`.quiet();
@@ -316,7 +317,7 @@ export function adminGroupRoutes(db: AppDatabase) {
             .onConflictDoNothing()
             .returning();
           if (!created) return 409;
-          await $`git -C ${work} push --quiet ${source.url} ${sha + ":" + reviewRef(sha)}`.env(env).quiet();
+          await git("push", [source.url, `${sha}:${reviewRef(sha)}`], work);
           await writeAudit(tx, event("succeeded", sha));
           return sha;
         });

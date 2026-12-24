@@ -9,13 +9,14 @@ import { templateReview, user } from "@neoreport/shared/db/schema";
 import { templateSourceSchema } from "@neoreport/shared/env";
 import { and, eq, inArray } from "drizzle-orm";
 import { auditAccess, writeAudit } from "./audit";
+import { errorMessage } from "./errors";
+import { remoteGit } from "./git";
 import { allowedPaths, projectBranchDir } from "./mcp-branch";
 import { decideReview, reviewResponses } from "./reviews";
 import type { AppEnv } from "./rbac";
 import { activeGroups, hasGrant, permitted } from "./template-access";
 import {
   fetchReview,
-  gitEnv,
   reviewRef,
   reviewSha,
   render,
@@ -143,9 +144,9 @@ export async function submitProjectBranch(
     const work = join(root, "review");
     await $`git clone --quiet --single-branch --no-hardlinks --no-checkout -- ${dir} ${work}`.quiet();
     await $`git -C ${work} checkout --quiet --detach ${sha}`.quiet();
-    const env = await gitEnv(source, root);
+    const git = await remoteGit(source, root);
     const target = "refs/heads/" + source.branch;
-    const remote = await $`git ls-remote --refs ${source.url} ${target}`.env(env).quiet().text();
+    const remote = await git("ls-remote", ["--refs", source.url, target]);
     if (
       remote.split("\t")[0] !== base ||
       (await $`git -C ${work} merge-base --is-ancestor ${base} ${sha}`.quiet().nothrow()).exitCode !== 0
@@ -163,7 +164,9 @@ export async function submitProjectBranch(
       !allowedPaths(repo, paths, groups, "edit")
     )
       throw new InvalidSubmission("Forbidden");
-    const candidate = await scanTemplateRepo(work, source);
+    const candidate = await scanTemplateRepo(work, source).catch((error) => {
+      throw new InvalidSubmission(errorMessage(error));
+    });
     await Promise.all(
       paths
         .filter((path) => path.endsWith(".json") && candidate.files.has(path))
@@ -192,7 +195,7 @@ export async function submitProjectBranch(
         .insert(templateReview)
         .values({ repository, base, sha, authorId, branch, paths, templates, sourceHash: sourceHash(source) });
       if (templateRepos.get(repository) !== repo) throw new Error("Repository changed");
-      await $`git -C ${work} push --quiet ${source.url} ${sha + ":" + reviewRef(sha)}`.env(env).quiet();
+      await git("push", [source.url, `${sha}:${reviewRef(sha)}`], work);
       await writeAudit(tx, { ...actor, outcome: "succeeded" });
     });
     return { sha };
@@ -266,7 +269,7 @@ export function templateReviewRoutes(db: AppDatabase) {
         if (!repo || !review || !current(repo, review)) return c.body(null, 409);
         if (!visible(repo, review, actorId, groups) || !review.templates.some((t) => t.id === templateId && !t.deleted))
           return c.body(null, 403);
-        const work = await fetchReview(repo, sha, root, await gitEnv(repo.source, root));
+        const work = await fetchReview(repo, sha, root, await remoteGit(repo.source, root));
         if (!work) return c.body(null, 409);
         await $`git -C ${work} checkout --quiet --detach ${sha}`.quiet();
         const draft = await scanTemplateRepo(work, repo.source);

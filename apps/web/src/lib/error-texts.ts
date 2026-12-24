@@ -61,7 +61,7 @@ export const actionErrors = {
   },
   templateSync: {
     title: "Vorlagen konnten nicht synchronisiert werden",
-    502: "Der Git-Host hat nicht geantwortet oder das Repository ist nicht lesbar. Versuch es gleich noch einmal.",
+    502: "Das Repository ist nicht erreichbar oder enthält einen Fehler. Den Grund findest du beim Repository.",
   },
   dvelopInstallation: {
     title: "d.velop-Installationstest fehlgeschlagen",

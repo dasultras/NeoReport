@@ -190,6 +190,7 @@ export function VerwaltungVorlagenPage() {
                     ? `${repo.commitSha?.slice(0, 7)} · ${formatDateTime(repo.loadedAt)} · Typst ${repo.typstVersion}`
                     : "Nicht geladen"}
                 </p>
+                {repo.error && <p className="text-sm wrap-break-word text-destructive">{repo.error}</p>}
               </div>
               {repo.locked ? (
                 <span className="text-sm text-muted-foreground">Per Environment festgelegt</span>

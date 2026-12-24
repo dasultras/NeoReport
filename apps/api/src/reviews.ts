@@ -1,4 +1,3 @@
-import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,6 +8,7 @@ import type { AppDatabase } from "@neoreport/shared/db";
 import { accessReview, templateReview } from "@neoreport/shared/db/schema";
 import { and, eq } from "drizzle-orm";
 import { auditAccess, writeAudit } from "./audit";
+import { type RemoteGit, remoteGit } from "./git";
 import { allowedPaths } from "./mcp-branch";
 import type { AppEnv } from "./rbac";
 import { activeGroups, localGroupKeys, validRule } from "./template-access";
@@ -16,7 +16,6 @@ import {
   accessFolders,
   discardReview,
   fetchReview,
-  gitEnv,
   loadTemplateRepo,
   reviewRef,
   reviewSha,
@@ -44,10 +43,10 @@ export function validChanges(
   });
 }
 
-async function remoteState(repo: TemplateRepo, sha: string, env: Awaited<ReturnType<typeof gitEnv>>) {
+async function remoteState(repo: TemplateRepo, sha: string, git: RemoteGit) {
   const target = "refs/heads/" + repo.source.branch;
   const ref = reviewRef(sha);
-  const remote = await $`git ls-remote --refs ${repo.source.url} ${target} ${ref}`.env(env).quiet().text();
+  const remote = await git("ls-remote", ["--refs", repo.source.url, target, ref]);
   const lines = remote.trim().split("\n");
   if (lines.includes(sha + "\t" + target) && !lines.some((line) => line.endsWith("\t" + ref))) return "published";
   return lines.includes(repo.commitSha + "\t" + target) && lines.includes(sha + "\t" + ref) ? "ready" : "conflict";
@@ -64,8 +63,8 @@ export async function reconcilePublished(db: AppDatabase, repo: TemplateRepo) {
       );
       const [review] = await db.select({ sha: table.sha }).from(table).where(key);
       if (!review) return;
-      const env = await gitEnv(source, dirname(repo.dir));
-      if ((await remoteState(repo, commitSha, env)) !== "published") return;
+      const git = await remoteGit(source, dirname(repo.dir));
+      if ((await remoteState(repo, commitSha, git)) !== "published") return;
       await db.transaction(async (tx) => {
         const deleted = await tx.delete(table).where(key).returning({ sha: table.sha });
         if (deleted.length)
@@ -135,8 +134,8 @@ export async function decideReview(
       }
 
       const groups = await localGroupKeys(tx);
-      const env = await gitEnv(source, dir);
-      const state = await remoteState(repo, sha, env);
+      const git = await remoteGit(source, dir);
+      const state = await remoteState(repo, sha, git);
       if (state === "published") {
         publication = { groups, action: "repo.sync" };
         await finish(tx);
@@ -144,7 +143,7 @@ export async function decideReview(
       }
       if (state !== "ready" || review.base !== commitSha) return 409;
       if ("changes" in review && !validChanges(repo, review.changes, groups)) return 400;
-      const work = await fetchReview(repo, sha, dir, env);
+      const work = await fetchReview(repo, sha, dir, git);
       if (!work) return 409;
       if ("paths" in review) {
         const author = await activeGroups(tx, review.authorId, { lock: true });
@@ -159,12 +158,12 @@ export async function decideReview(
       const target = "refs/heads/" + source.branch;
       const ref = reviewRef(sha);
       // INVARIANT: both refs must still match at the instant Git updates them.
-      const pushed =
-        await $`git -C ${work} push --quiet --atomic --force-with-lease=${target + ":" + commitSha} --force-with-lease=${ref + ":" + sha} ${source.url} ${sha + ":" + target} ${":" + ref}`
-          .env(env)
-          .quiet()
-          .nothrow();
-      if (pushed.exitCode !== 0 && (await remoteState(repo, sha, env)) !== "published") return 409;
+      const leases = [`--force-with-lease=${target}:${commitSha}`, `--force-with-lease=${ref}:${sha}`];
+      try {
+        await git("push", ["--atomic", ...leases, source.url, `${sha}:${target}`, ":" + ref], work);
+      } catch {
+        if ((await remoteState(repo, sha, git)) !== "published") return 409;
+      }
       publication = { groups, action: event.action };
       await finish(tx);
     });

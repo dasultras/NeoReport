@@ -1,8 +1,9 @@
 import { lstat, mkdir, mkdtemp, rename, rm, stat, unlink } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 import { $ } from "bun";
+import { remoteGit } from "./git";
 import { accessFile, permitted } from "./template-access";
-import { gitEnv, type TemplateRepo } from "./templates";
+import type { TemplateRepo } from "./templates";
 
 // INVARIANT: agents only ever write branches under mcp/, so the published branch and human branches stay untouched
 const branchPattern = /^mcp\/[a-z0-9][a-z0-9-]*(?:[./][a-z0-9][a-z0-9-]*)*$/;
@@ -61,15 +62,9 @@ export async function repoPath(dir: string, path: string): Promise<string> {
   return prefixes.at(-1)!;
 }
 
-async function git(dir: string, args: string[], env?: Record<string, string | undefined>, secret?: string) {
-  const result = await $`git -C ${dir} ${args}`
-    .env(env ?? process.env)
-    .quiet()
-    .nothrow();
-  const stderr = result.stderr.toString().trim();
-  if (result.exitCode !== 0) {
-    throw new Error(`git ${args[0]} failed: ${secret ? stderr.replaceAll(secret, "<remote>") : stderr}`);
-  }
+async function git(dir: string, args: string[]) {
+  const result = await $`git -C ${dir} ${args}`.quiet().nothrow();
+  if (result.exitCode !== 0) throw new Error(`git ${args[0]} failed: ${result.stderr.toString().trim()}`);
   return result.stdout.toString();
 }
 
@@ -83,34 +78,18 @@ export async function createProjectBranch(
     return { branch, baseCommitSha: (await git(dir, ["rev-parse", "refs/neoreport/base"])).trim(), resumed: true };
   }
   await mkdir(dirname(dir), { recursive: true });
-  const gitOptions = await gitEnv(repo.source, branchesDir(repo));
+  const runRemote = await remoteGit(repo.source, branchesDir(repo));
   const pushRemote = repo.source.pushUrl ?? repo.source.url;
   const personal = remoteBranch(userId, branch);
-  const refs = await $`git ls-remote --exit-code --heads ${pushRemote} refs/heads/${personal}`
-    .env(gitOptions)
-    .quiet()
-    .nothrow();
-  const remoteExists = refs.exitCode === 0;
+  const refs = await runRemote("ls-remote", ["--heads", pushRemote, `refs/heads/${personal}`]).catch(() => "");
+  const remoteExists = refs !== "";
   const cloneRemote = remoteExists ? pushRemote : repo.source.url;
   const cloneBranch = remoteExists ? personal : repo.source.branch;
   // INVARIANT: "~" never occurs in branch names, and only a fully prepared clone is renamed to dir, so resume never sees a half-set-up branch
   const staging = await mkdtemp(join(dirname(dir), "~"));
   try {
-    await git(
-      dirname(dir),
-      [
-        "clone",
-        "--quiet",
-        ...(remoteExists ? [] : ["--depth", "1"]),
-        "--single-branch",
-        "--branch",
-        cloneBranch,
-        cloneRemote,
-        staging,
-      ],
-      gitOptions,
-      cloneRemote,
-    );
+    const depth = remoteExists ? [] : ["--depth", "1"];
+    await runRemote("clone", [...depth, "--single-branch", "--branch", cloneBranch, cloneRemote, staging]);
     // WHY: Typst can read /.git/config under --root, so drop the remote URL with any embedded token
     await git(staging, ["remote", "remove", "origin"]);
     await git(staging, ["update-ref", "refs/neoreport/base", "HEAD"]);
@@ -265,12 +244,8 @@ export async function commitProjectBranch(
   if (push) {
     const remote = repo.source.pushUrl ?? repo.source.url;
     // INVARIANT: an explicit refspec without "+" pushes only this branch and never forces
-    await git(
-      dir,
-      ["push", "--quiet", remote, `refs/heads/${branch}:refs/heads/${remoteBranch(userId, branch)}`],
-      await gitEnv(repo.source, branchesDir(repo)),
-      remote,
-    );
+    const runRemote = await remoteGit(repo.source, branchesDir(repo));
+    await runRemote("push", [remote, `refs/heads/${branch}:refs/heads/${remoteBranch(userId, branch)}`], dir);
   }
   return { branch, commitSha: (await git(dir, ["rev-parse", "HEAD"])).trim(), pushed: push };
 }
