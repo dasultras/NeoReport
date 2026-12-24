@@ -144,7 +144,12 @@ test("renders a serial letter as PDF files and restores each recipient from its 
   await textarea.fill(JSON.stringify([recipients[0], { kunde: {} }]));
   await page.getByRole("button", { name: "Serienbrief starten" }).click();
   await expect(page.getByText("Nicht alle Empfänger passen zur Vorlage")).toBeVisible();
-  await expect(page.getByText(/^Empfänger 2: \.kunde\.name/)).toBeVisible();
+  await expect(page.getByText("Empfänger 2: Firma oder Name (kunde.name): Diese Angabe fehlt noch.")).toBeVisible();
+  await capturePrMedia(page, "serienbrief-fehler");
+
+  await textarea.fill(JSON.stringify(Array.from({ length: 201 }, () => recipients[0])));
+  await page.getByRole("button", { name: "Serienbrief starten" }).click();
+  await expect(page.getByText(/^Erlaubt sind höchstens 200 Empfänger, hier sind es 201\./)).toBeVisible();
 
   await textarea.fill(JSON.stringify(recipients));
   await expect(page.getByRole("radio", { name: "Als PDF-Dateien erzeugen" })).toBeChecked();
@@ -293,6 +298,50 @@ test("refreshes a running batch without showing the loading skeleton or leaving 
   await expect(page.locator("body")).not.toHaveAttribute("data-flicker");
 });
 
+test("keeps the last state of a running batch while the connection drops and then continues", async ({ page }) => {
+  await signIn(page);
+  const requests = await routeBatchDetail(page, () => detailFixture("running"));
+  await page.goto(`/serienbrief/${detailId}`);
+  const progress = page.getByRole("progressbar", { name: "Fortschritt" });
+  await expect(progress).toHaveAttribute("aria-valuetext", "12 von 40, 1 fehlgeschlagen");
+
+  let dropped = 0;
+  await page.route("**/api/v1/**", (route) => {
+    dropped += 1;
+    return route.abort("internetdisconnected");
+  });
+  await expect.poll(() => dropped, { timeout: 10_000 }).toBeGreaterThanOrEqual(4);
+  await expect(progress).toHaveAttribute("aria-valuetext", "12 von 40, 1 fehlgeschlagen");
+
+  const seen = requests();
+  await page.unroute("**/api/v1/**");
+  await expect.poll(requests, { timeout: 10_000 }).toBeGreaterThan(seen);
+});
+
+test("starts one batch when the response to the first click is lost", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/serienbrief");
+  const batchIds: string[] = [];
+  await page.route("**/api/v1/batches", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    batchIds.push(route.request().postDataJSON().batchId);
+    if (batchIds.length > 1) return route.continue();
+    expect((await route.fetch()).status()).toBe(202);
+    await route.abort("connectionreset");
+  });
+
+  await page.getByLabel("Vorlage", { exact: true }).selectOption("demo/rechnung");
+  await page
+    .getByLabel("Empfänger als JSON-Array")
+    .fill(JSON.stringify([recipient("Hofmann Bau GmbH", "RE-SB-LOST-1")]));
+  const start = page.getByRole("button", { name: "Serienbrief starten" });
+  await start.click();
+  await expect(page.getByText("Der Serienbrief konnte nicht gestartet werden.")).toBeVisible();
+  await start.click();
+  await expect(page).toHaveURL(new RegExp(`/serienbrief/${batchIds[0]}$`));
+  expect(batchIds).toEqual([batchIds[0], batchIds[0]]);
+});
+
 test("keeps focus while retrying and moves it to the heading afterwards", async ({ page }) => {
   await signIn(page);
   let retried = false;
@@ -341,6 +390,7 @@ test("shows an oversized recipient list at the field and keeps focus while start
     await route.fulfill({ status: 413, json: { error: "Payload Too Large" } });
   });
 
+  await page.getByLabel("Vorlage", { exact: true }).selectOption("demo/rechnung");
   const textarea = page.getByLabel("Empfänger als JSON-Array");
   await page.getByLabel("JSON-Datei laden").setInputFiles({
     name: "empfaenger.json",

@@ -31,8 +31,10 @@ const document = z.object({
 
 const taxonomies = { correspondent: "correspondents", document_type: "document_types" } as const;
 const pollIntervalMs = 250;
-const pollAttempts = 240;
+// INVARIANT: these limits plus one render stay below the expiry of the batch queue
+const pollTimeoutMs = 60_000;
 const uploadTimeoutMs = 60_000;
+const requestTimeoutMs = 20_000;
 
 function customFieldType(value: DmsValue): string {
   if (typeof value === "boolean") return "boolean";
@@ -63,6 +65,7 @@ export function createPaperlessAdapter({
 
   async function request(path: string, init: RequestInit = {}): Promise<Response> {
     const response = await fetchImpl(`${origin}${path}`, {
+      signal: AbortSignal.timeout(requestTimeoutMs),
       ...init,
       headers: { Authorization: `Token ${token}`, Accept: "application/json; version=10", ...init.headers },
     });
@@ -117,12 +120,12 @@ export function createPaperlessAdapter({
     return undefined;
   }
 
-  async function waitForDocument(taskId: string, attempt = 0): Promise<DmsStoreResult> {
+  async function waitForDocument(taskId: string, deadline = Date.now() + pollTimeoutMs): Promise<DmsStoreResult> {
     const stored = await taskResult(taskId);
     if (stored) return stored;
-    if (attempt >= pollAttempts) throw new Error(`Paperless-ngx did not finish task ${taskId} in time`);
+    if (Date.now() >= deadline) throw new Error(`Paperless-ngx did not finish task ${taskId} in time`);
     await Bun.sleep(pollIntervalMs);
-    return waitForDocument(taskId, attempt + 1);
+    return waitForDocument(taskId, deadline);
   }
 
   async function uploadFields(properties: DmsProperties): Promise<[string, string][]> {
@@ -177,6 +180,7 @@ export function createPaperlessAdapter({
   return {
     name: "paperless",
     taskResult,
+    waitForDocument: (taskId) => waitForDocument(taskId),
     getReceipt: async (_headers, objectId) => ({ objectId, href: href(objectId) }),
     findByUniqueTag,
     store,

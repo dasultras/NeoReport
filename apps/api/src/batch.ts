@@ -1,10 +1,16 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { AppDatabase } from "@neoreport/shared/db";
 import { apikey, render as renders, renderStatus } from "@neoreport/shared/db/schema";
-import { type DmsAdapter, extractDmsProperties } from "@neoreport/shared/dms";
+import {
+  type DmsAdapter,
+  DmsTaskFailedError,
+  DmsUploadUnknownError,
+  extractDmsProperties,
+} from "@neoreport/shared/dms";
 import { type SQL, and, asc, count, desc, eq, inArray, isNotNull, max, min, sql } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { fromDrizzle, type Job, type PgBoss } from "pg-boss";
+import { hashOperation } from "./dms-documents";
 import { errorMessage, errorSchema } from "./errors";
 import type { PublishRenderEvent, RenderEvent } from "./events";
 import { type PdfStore, PdfTooLargeError, pdfHeaders } from "./pdf-store";
@@ -18,6 +24,8 @@ import { payloadMaxBytes, render, templateRepos, validatePayload } from "./templ
 const queue = "batch-render";
 const deadLetterQueue = "batch-render-failed";
 const retryLimit = 3;
+// WHY: an item cut off by a crash starts again after this time, which must outlast one render and one Paperless upload
+const expireInSeconds = 300;
 
 type BatchJob = { renderId: string; payload: Record<string, unknown> };
 type BatchDeps = {
@@ -75,6 +83,9 @@ export async function runBatchItem(
         fromDrizzle(tx, sql),
       );
     });
+  // INVARIANT: until the document exists, dmsObjectId holds the DMS task ID, or the render ID while the outcome of the
+  // upload is unknown. Both rule out another upload.
+  let upload = row.dmsObjectId;
   try {
     const allowed = await batchTemplate(database, row);
     if (!allowed) throw new Error("Template unavailable");
@@ -88,22 +99,35 @@ export async function runBatchItem(
     const headers = new Headers();
     const repositoryId = row.dmsRepositoryId ?? undefined;
     // INVARIANT: an earlier attempt may have stored the PDF before failing, so the uniqueTag decides first
-    const stored = await dms.findByUniqueTag(headers, row.id, repositoryId);
+    const stored =
+      (await dms.findByUniqueTag(headers, row.id, repositoryId)) ??
+      (upload && upload !== row.id ? await dms.waitForDocument?.(upload) : undefined);
     if (stored) {
       await finish({ status: "succeeded", error: null, dmsObjectId: stored.objectId, dmsVersionId: stored.versionId });
       return;
     }
-    const created = await dms.store(headers, {
+    if (upload) {
+      throw new DmsUploadUnknownError(
+        "The DMS has not confirmed the upload. A retry after two minutes sends it again.",
+      );
+    }
+    const pdf = await render(repo, template, payload);
+    await finish({ dmsObjectId: row.id });
+    const request = {
       templateRepoId,
       templateId,
       schema: template.schema,
       renderId: row.id,
-      target: "create",
+      target: "create" as const,
       fileName: row.fileName,
-      pdf: await render(repo, template, payload),
+      pdf,
       properties: extractDmsProperties(template.schema, payload),
       repositoryId,
       parentId: row.dmsParentId ?? undefined,
+    };
+    const created = await dms.store(headers, request, async (taskId) => {
+      upload = taskId;
+      await finish({ dmsObjectId: taskId });
     });
     await finish({
       status: "succeeded",
@@ -113,7 +137,9 @@ export async function runBatchItem(
       dmsVersionId: created.versionId,
     });
   } catch (error) {
-    await finish({ error: errorMessage(error) });
+    if (error instanceof DmsUploadUnknownError) upload ??= row.id;
+    if (error instanceof DmsTaskFailedError) upload = null;
+    await finish({ error: errorMessage(error), dmsObjectId: upload });
     throw error;
   }
 }
@@ -121,7 +147,9 @@ export async function runBatchItem(
 export async function startBatchWorker(deps: BatchDeps): Promise<void> {
   await deps.boss.createQueue(deadLetterQueue);
   await deps.boss.createQueue(queue, { retryLimit, retryDelay: 2, retryBackoff: true, deadLetter: deadLetterQueue });
-  await deps.boss.work(queue, { perJobResults: true }, async ([job]: Job<BatchJob>[]) => {
+  // WHY: createQueue leaves the settings of an existing queue unchanged
+  await deps.boss.updateQueue(queue, { expireInSeconds });
+  await deps.boss.work(queue, { perJobResults: true, burstWhenBatchFull: true }, async ([job]: Job<BatchJob>[]) => {
     if (!job) return [];
     try {
       await runBatchItem(deps, job.data);
@@ -130,16 +158,20 @@ export async function startBatchWorker(deps: BatchDeps): Promise<void> {
       return [{ id: job.id, status: error instanceof PdfTooLargeError ? "deadletter" : "failed", output: error }];
     }
   });
-  await deps.boss.work(deadLetterQueue, { transactional: true }, async ([job]: Job<BatchJob>[], tx) => {
-    if (!job) return;
-    const { rows } = await tx.executeSql(
-      `UPDATE render SET status = 'failed', error = COALESCE(error, $2), updated_at = now() WHERE id = $1 AND status = 'pending'
+  await deps.boss.work(
+    deadLetterQueue,
+    { transactional: true, burstWhenBatchFull: true },
+    async ([job]: Job<BatchJob>[], tx) => {
+      if (!job) return;
+      const { rows } = await tx.executeSql(
+        `UPDATE render SET status = 'failed', error = COALESCE(error, $2), updated_at = now() WHERE id = $1 AND status = 'pending'
        RETURNING batch_id AS "batchId", id AS "renderId", template_repo_id AS "templateRepoId", template_id AS "templateId", status, file_name AS "fileName"`,
-      [job.data.renderId, "Render job stopped before finishing"],
-    );
-    const [failed]: RenderEvent[] = rows;
-    if (failed) await deps.publishEvent?.(failed, tx);
-  });
+        [job.data.renderId, "Render job stopped before finishing"],
+      );
+      const [failed]: RenderEvent[] = rows;
+      if (failed) await deps.publishEvent?.(failed, tx);
+    },
+  );
 }
 
 const batchParams = z.object({ batchId: z.uuid() });
@@ -174,6 +206,9 @@ const createBatchRoute = createRoute({
       content: {
         "application/json": {
           schema: z.object({
+            batchId: z.uuid().toLowerCase().optional().openapi({
+              description: "Generate an ID before the first request and reuse it for retries of the same batch.",
+            }),
             templateRepoId: z.string(),
             templateId: z.string(),
             target: z.enum(["download", "create"]).default("download"),
@@ -199,7 +234,7 @@ const createBatchRoute = createRoute({
   },
   responses: {
     202: {
-      description: "Batch queued; one render per item",
+      description: "Batch queued; one render per item. Repeating a request with its batchId returns the same batch.",
       content: {
         "application/json": {
           schema: z.object({
@@ -216,7 +251,7 @@ const createBatchRoute = createRoute({
     401: { description: "No session" },
     403: { description: "Writer role required; API keys can queue download batches only" },
     404: {
-      description: "Unknown template, or DMS target without configured DMS",
+      description: "Unknown template, DMS target without configured DMS, or batchId of another request",
       content: { "application/json": { schema: errorSchema } },
     },
     413: { description: "Request body larger than 5 MiB" },
@@ -440,7 +475,15 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
         return ids;
       }, Promise.resolve<string[]>([]));
       if (restarted.length > 0) {
-        await tx.update(renders).set({ status: "pending", error: null }).where(inArray(renders.id, restarted));
+        await tx
+          .update(renders)
+          .set({
+            status: "pending",
+            error: null,
+            // WHY: Paperless may still be storing an unconfirmed upload, so only a later retry sends it again
+            dmsObjectId: sql`case when ${renders.dmsObjectId} = ${renders.id}::text and ${renders.updatedAt} < now() - interval '2 minutes' then null else ${renders.dmsObjectId} end`,
+          })
+          .where(inArray(renders.id, restarted));
       }
       return restarted.length;
     });
@@ -448,7 +491,8 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
 
   return new OpenAPIHono<AppEnv>()
     .openapi(createBatchRoute, async (c) => {
-      const { templateRepoId, templateId, target, items, repositoryId, parentId, bindingId } = c.req.valid("json");
+      const { batchId = crypto.randomUUID(), ...request } = c.req.valid("json");
+      const { templateRepoId, templateId, target, items, repositoryId, parentId, bindingId } = request;
       const apiKeyId = c.get("apiKeyId");
       if (apiKeyId && target === "create") return c.json({ error: "Forbidden" }, 403);
       const repo = templateRepos.get(templateRepoId);
@@ -463,7 +507,7 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
       );
       if (details.length > 0) return c.json({ error: "Invalid payload", details }, 422);
 
-      const batchId = crypto.randomUUID();
+      const dmsOperationHash = hashOperation(request);
       const rows = items.map(({ fileName }, index) => ({
         // WHY: UUIDv7 ids sort in item order, so the batch keeps its recipient order without an extra column
         id: Bun.randomUUIDv7(),
@@ -476,11 +520,23 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
         fileName: fileName ?? `${templateId}-${index + 1}.pdf`,
         target,
         dms: target === "create" ? dms?.name : undefined,
+        dmsOperationHash,
         bindingId,
         dmsRepositoryId: repositoryId,
         dmsParentId: parentId,
       }));
-      await database.transaction(async (tx) => {
+      const batch = await database.transaction(async (tx) => {
+        // INVARIANT: the lock lets simultaneous requests with one batchId create only one batch
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${batchId}, 0))`);
+        const sameBatch = eq(renders.batchId, batchId);
+        const [taken] = await tx.select({ id: renders.id }).from(renders).where(sameBatch).limit(1);
+        if (taken) {
+          return tx
+            .select({ id: renders.id, fileName: renders.fileName, status: renders.status })
+            .from(renders)
+            .where(and(sameBatch, renderOwner(c), eq(renders.dmsOperationHash, dmsOperationHash)))
+            .orderBy(asc(renders.id));
+        }
         await tx.insert(renders).values(rows);
         const jobIds = await boss.insert(
           queue,
@@ -488,18 +544,10 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
           { db: fromDrizzle(tx, sql), returnId: true },
         );
         if (jobIds?.length !== rows.length) throw new Error("Could not enqueue all batch items");
+        return rows.map(({ id, fileName }) => ({ id, fileName, status: "pending" as const }));
       });
-      return c.json(
-        {
-          batchId,
-          templateRepoId,
-          templateId,
-          target,
-          total: rows.length,
-          items: rows.map(({ id, fileName }) => ({ id, fileName, status: "pending" as const })),
-        },
-        202,
-      );
+      if (batch.length === 0) return c.json({ error: "Unknown batch" }, 404);
+      return c.json({ batchId, templateRepoId, templateId, target, total: batch.length, items: batch }, 202);
     })
     .openapi(listBatchesRoute, async (c) =>
       c.json(await summaries(and(renderOwner(c), isNotNull(renders.batchId))), 200),
@@ -529,6 +577,7 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
           items: await Promise.all(
             items.map(async (item) => ({
               ...item,
+              dmsObjectId: item.status === "succeeded" ? item.dmsObjectId : null,
               pdfAvailable: summary.target === "download" && item.status === "succeeded" && (await pdfs.has(item.id)),
               createdAt: item.createdAt.toISOString(),
               updatedAt: item.updatedAt.toISOString(),

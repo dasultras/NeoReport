@@ -2,6 +2,8 @@ services:
   app:
     image: ghcr.io/dasultras/neoreport:latest
     init: true
+    # WHY: on SIGTERM the app gives the running batch item up to 30 seconds
+    stop_grace_period: 40s
     restart: unless-stopped
     env_file:
       - path: .env
