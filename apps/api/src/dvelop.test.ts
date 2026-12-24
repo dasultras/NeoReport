@@ -169,6 +169,7 @@ describe("gateway and silent SSO", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
+      id: expect.any(String),
       name: "Wim Writer",
       email: "wim@dvelop.test",
       role: "member",

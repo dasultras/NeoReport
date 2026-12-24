@@ -1,6 +1,12 @@
 import { defaultFormStateBehavior, isRecord } from "@neoreport/shared/migrate";
 import Form from "@rjsf/core";
-import { createSchemaUtils, toErrorSchema, type RJSFSchema, type RJSFValidationError } from "@rjsf/utils";
+import {
+  createSchemaUtils,
+  toErrorSchema,
+  type RJSFSchema,
+  type RJSFValidationError,
+  type SchemaUtilsType,
+} from "@rjsf/utils";
 import { Link, useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { cn } from "cn";
 import {
@@ -12,7 +18,9 @@ import {
   FileInput,
   FileText,
   FolderInput,
+  Info,
   Pencil,
+  RotateCcw,
 } from "lucide-react";
 import { use, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -25,10 +33,10 @@ import {
   widgets,
 } from "@/components/rjsf";
 import { focusLine, ListField } from "@/components/text-list";
-import { DvelopBanner } from "@/components/dvelop-banner";
+import { alertAction, DvelopBanner } from "@/components/dvelop-banner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { page } from "@/components/route-fallbacks";
+import { focusHeading, page } from "@/components/route-fallbacks";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Preview } from "@/components/preview";
 import { Spinner } from "@/components/ui/spinner";
@@ -37,6 +45,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api, me } from "@/lib/api";
 import { useDocumentTitle } from "@/lib/document-title";
 import { saveDocument } from "@/lib/documents";
+import { type Draft, removeDraft, writeDraft } from "@/lib/drafts";
 import { clientUrl, type DvelopForm, objectParam, repos } from "@/lib/dvelop";
 import { actionErrors, errorToast } from "@/lib/error-texts";
 
@@ -65,6 +74,36 @@ function withOptions(schema: RJSFSchema, options: Record<string, string[]>): RJS
   return copy;
 }
 
+function hasValue(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return value !== undefined && value !== null && value !== "";
+  return Object.values(value).some(hasValue);
+}
+
+function internalFields(
+  schemaUtils: SchemaUtilsType,
+  schema: RJSFSchema,
+  value: unknown,
+  name = "",
+): { title: string; empty: boolean }[] {
+  const node = schemaUtils.retrieveSchema(schema, value);
+  if (node["x-internal"] === true) return [{ title: node.title ?? name, empty: !hasValue(value) }];
+  if (Array.isArray(value)) {
+    const { items } = node;
+    return isRecord(items) ? value.flatMap((item) => internalFields(schemaUtils, items, item, name)) : [];
+  }
+  return Object.entries(node.properties ?? {}).flatMap(([key, property]) =>
+    isRecord(property) ? internalFields(schemaUtils, property, isRecord(value) ? value[key] : undefined, key) : [],
+  );
+}
+
+function titles(internal: { title: string }[]): string {
+  return [...new Set(internal.map(({ title }) => title))].join(", ");
+}
+
+function sameInputs(a: FormData, b: FormData): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function focusField(id: string): boolean {
   const target = document.getElementById(id) ?? document.getElementById(`${id}-0`);
   if (!target && /_\d+$/.test(id)) {
@@ -72,14 +111,14 @@ function focusField(id: string): boolean {
     if (list instanceof HTMLTextAreaElement && list.hasAttribute("data-lines")) {
       const row = Number(id.slice(id.lastIndexOf("_") + 1));
       focusLine(list, row);
-      return true;
+      return document.activeElement === list;
     }
   }
   const control = target?.matches("input, select, textarea, button")
     ? target
     : target?.querySelector<HTMLElement>("input, select, textarea, button");
   control?.focus();
-  return Boolean(control);
+  return Boolean(control) && document.activeElement === control;
 }
 
 function TemplateForm({
@@ -88,7 +127,11 @@ function TemplateForm({
   templatePath,
   schema,
   example,
-  documentPayload,
+  source,
+  draftKey,
+  draft,
+  onDiscard,
+  discarded,
   dms,
   prefill,
   prefillFailed,
@@ -99,7 +142,11 @@ function TemplateForm({
   templatePath: string;
   schema: RJSFSchema;
   example: unknown;
-  documentPayload?: FormData;
+  source?: FormData;
+  draftKey: string;
+  draft?: Draft;
+  onDiscard: () => void;
+  discarded: boolean;
   dms: { adapter?: string };
   prefill?: {
     context: { objectId: string; versionId?: string; isFolder?: boolean; name?: string; canWrite?: boolean };
@@ -125,16 +172,15 @@ function TemplateForm({
     () => (dvelopForm ? withOptions(schema, dvelopForm.options) : schema),
     [schema, dvelopForm],
   );
-  const [formData, setFormData] = useState<FormData>(() => {
-    const defaults = schemaUtils.getDefaultFormState(
-      schema,
-      search.version && dvelopForm
-        ? dvelopForm.payload
-        : (documentPayload ?? prefill?.payload ?? dvelopForm?.payload ?? {}),
-    );
+  const withDefaults = (payload: FormData = {}): FormData => {
+    const defaults = schemaUtils.getDefaultFormState(schema, payload);
     return defaults && !Array.isArray(defaults) ? defaults : {};
-  });
-  const initialFormData = useRef(formData);
+  };
+  const [initialFormData] = useState(() => withDefaults(source));
+  const [formData, setFormData] = useState(() => (draft ? withDefaults(draft.formData) : initialFormData));
+  const [restored] = useState(
+    () => draft !== undefined && (Boolean(draft.alterationText) || !sameInputs(formData, initialFormData)),
+  );
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const [visited, setVisited] = useState<ReadonlySet<string>>(new Set());
   const [revealAll, setRevealAll] = useState(false);
@@ -144,10 +190,10 @@ function TemplateForm({
   const pendingFocus = useRef<string | undefined>(undefined);
   const stepList = useRef<HTMLOListElement>(null);
   // WHY: a retry under the same render id lets the DMS uniqueTag prevent a duplicate
-  const retryRenderId = useRef<string | undefined>(undefined);
+  const retryRenderId = useRef(draft?.renderId);
   const [serverErrors, setServerErrors] = useState<RJSFValidationError[]>([]);
   const [view, setView] = useState<"eingaben" | "vorschau">("eingaben");
-  const [alterationText, setAlterationText] = useState("");
+  const [alterationText, setAlterationText] = useState(draft?.alterationText ?? "");
   const [dvelopState, setDvelopState] = useState<"expired" | "conflict" | { renderId: string }>();
   const { adapter } = dms;
   const canStore = use(me)?.role !== "reader";
@@ -157,7 +203,20 @@ function TemplateForm({
   const [alfresco] = useState(() => (adapter === "alfresco" ? prefill?.context : undefined));
   const [writeIssue, setWriteIssue] = useState<string>();
   const storesInDms = canStore && (adapter === "paperless" || (alfresco?.canWrite && !writeIssue));
+  const [missingInternal] = useState(() =>
+    search.dokument || isVersion || alfresco?.isFolder === false
+      ? internalFields(schemaUtils, schema, formData).filter(({ empty }) => empty)
+      : [],
+  );
   useDocumentTitle(title);
+
+  useEffect(() => {
+    const renderId = retryRenderId.current;
+    // WHY: an imported PDF exists only in this tab, even its untouched inputs must survive a reload
+    if (search.dokument || alterationText || renderId || !sameInputs(formData, initialFormData)) {
+      writeDraft(draftKey, { source, formData, alterationText, renderId });
+    } else removeDraft(draftKey);
+  }, [draftKey, source, formData, initialFormData, alterationText, search.dokument]);
 
   useEffect(() => {
     if (!prefillFailed) return;
@@ -252,6 +311,7 @@ function TemplateForm({
       .catch(() => undefined);
     const renderId = response?.ok ? response.headers.get("X-Render-Id") : null;
     if (renderId) {
+      removeDraft(draftKey);
       await navigate({ to: "/fertig/$documentId", params: { documentId: renderId } });
       return;
     }
@@ -267,6 +327,7 @@ function TemplateForm({
   async function store(dmsAdapter: string) {
     setStoring(true);
     retryRenderId.current ??= crypto.randomUUID();
+    writeDraft(draftKey, { source, formData, alterationText, renderId: retryRenderId.current });
     const response = await api.api.v1.dms.store
       .$post({
         json: {
@@ -298,6 +359,7 @@ function TemplateForm({
         return;
       }
       if (alfresco && isRecord(failure) && failure.partial === true) {
+        removeDraft(draftKey);
         setWriteIssue(
           "Das PDF ist gespeichert. Prüfe die Metadaten und die Sperre in Alfresco, bevor du weiterarbeitest.",
         );
@@ -313,6 +375,7 @@ function TemplateForm({
       return;
     }
     const stored = await response.json();
+    removeDraft(draftKey);
     const document = saveDocument({
       templateRepoId,
       templateId,
@@ -332,8 +395,7 @@ function TemplateForm({
         path.split(".").reduce<unknown>((value, key) => (isRecord(value) ? value[key] : undefined), data);
       const internalChanges = isVersion
         ? form.fields.flatMap(({ path, internal }) =>
-            internal &&
-            JSON.stringify(valueAt(initialFormData.current, path)) !== JSON.stringify(valueAt(formData, path))
+            internal && JSON.stringify(valueAt(initialFormData, path)) !== JSON.stringify(valueAt(formData, path))
               ? [path]
               : [],
           )
@@ -385,6 +447,7 @@ function TemplateForm({
         return;
       }
       const stored = await response.json();
+      removeDraft(draftKey);
       const document = saveDocument({
         templateRepoId,
         templateId,
@@ -402,6 +465,7 @@ function TemplateForm({
     }
   }
 
+  const internal = next ? [] : internalFields(schemaUtils, schema, formData);
   const busy = generating || storing;
   const actions = (
     <>
@@ -465,7 +529,13 @@ function TemplateForm({
       </Link>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex max-w-2xl flex-col gap-1.5">
-          <h1 className="text-3xl font-bold tracking-[-0.03em]">{title}</h1>
+          <h1
+            ref={discarded ? focusHeading : undefined}
+            tabIndex={-1}
+            className="text-3xl font-bold tracking-[-0.03em] outline-none"
+          >
+            {title}
+          </h1>
           {schema.description ? (
             <p title={schema.description} className="line-clamp-2 text-muted-foreground">
               {schema.description}
@@ -479,15 +549,17 @@ function TemplateForm({
       </div>
 
       {dvelop && search.repoId && search.docId ? (
-        <DvelopBanner
-          form={dvelop}
-          state={dvelopState}
-          isVersion={isVersion}
-          relogin={clientUrl(search.repoId, search.docId, dvelopMode)}
-          reload={{ repoId: search.repoId, docId: search.docId }}
-          alterationText={alterationText}
-          onAlterationText={setAlterationText}
-        />
+        <div inert={busy}>
+          <DvelopBanner
+            form={dvelop}
+            state={dvelopState}
+            isVersion={isVersion}
+            relogin={clientUrl(search.repoId, search.docId, dvelopMode)}
+            reload={{ repoId: search.repoId, docId: search.docId }}
+            alterationText={alterationText}
+            onAlterationText={setAlterationText}
+          />
+        </div>
       ) : null}
 
       {alfresco ? (
@@ -513,6 +585,28 @@ function TemplateForm({
             Felder mit Werten aus Dokument <span className="font-mono">{prefill.context.objectId}</span> sind
             vorausgefüllt. Prüf sie, bevor du das PDF erzeugst.
           </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {restored ? (
+        <Alert>
+          <RotateCcw />
+          <AlertTitle>Entwurf wiederhergestellt</AlertTitle>
+          <AlertDescription>
+            Deine letzten Eingaben sind wieder da. NeoReport löscht den Entwurf, wenn du dich abmeldest oder den Tab
+            schließt.
+          </AlertDescription>
+          <Button variant="outline" size="sm" className={alertAction} disabled={busy} onClick={onDiscard}>
+            Entwurf verwerfen
+          </Button>
+        </Alert>
+      ) : null}
+
+      {missingInternal.length > 0 ? (
+        <Alert>
+          <Info />
+          <AlertTitle>Interne Angaben stehen nicht im PDF</AlertTitle>
+          <AlertDescription>Trag sie bei Bedarf neu ein: {titles(missingInternal)}.</AlertDescription>
         </Alert>
       ) : null}
 
@@ -587,30 +681,33 @@ function TemplateForm({
             })}
           </ol>
 
-          <Form
-            // WHY: rjsf renders a changed step in its own later update, after the pending focus effect ran
-            key={current.key}
-            tagName="div"
-            schema={formSchema}
-            uiSchema={uiSchema}
-            formData={formData}
-            experimental_defaultFormStateBehavior={defaultFormStateBehavior}
-            formContext={{ step: current.key, focus: setActiveField }}
-            validator={validator}
-            fields={fields}
-            templates={templates}
-            widgets={widgets}
-            extraErrors={toErrorSchema(shown)}
-            showErrorList={false}
-            onChange={(event) => {
-              retryRenderId.current = undefined;
-              setServerErrors([]);
-              setFormData(event.formData ?? {});
-            }}
-            onBlur={(id) => {
-              if (!touched.has(id)) setTouched((previous) => new Set(previous).add(id));
-            }}
-          />
+          {/* WHY: changes made while the PDF is on its way would miss the PDF and be lost with the draft */}
+          <div inert={busy}>
+            <Form
+              // WHY: rjsf renders a changed step in its own later update, after the pending focus effect ran
+              key={current.key}
+              tagName="div"
+              schema={formSchema}
+              uiSchema={uiSchema}
+              formData={formData}
+              experimental_defaultFormStateBehavior={defaultFormStateBehavior}
+              formContext={{ step: current.key, focus: setActiveField }}
+              validator={validator}
+              fields={fields}
+              templates={templates}
+              widgets={widgets}
+              extraErrors={toErrorSchema(shown)}
+              showErrorList={false}
+              onChange={(event) => {
+                retryRenderId.current = undefined;
+                setServerErrors([]);
+                setFormData(event.formData ?? {});
+              }}
+              onBlur={(id) => {
+                if (!touched.has(id)) setTouched((previous) => new Set(previous).add(id));
+              }}
+            />
+          </div>
 
           {next ? null : (
             <p className="text-sm text-muted-foreground">
@@ -619,7 +716,8 @@ function TemplateForm({
                 : storesInDms
                   ? "Du lädst das PDF nach dem Erzeugen herunter oder legst es direkt im DMS ab."
                   : "Nach dem Erzeugen lädst du das PDF herunter."}{" "}
-              Deine Eingaben stecken im PDF, du kannst es später weiterbearbeiten.
+              Deine Eingaben stecken im PDF{internal.length > 0 ? `, nur interne nicht (${titles(internal)})` : ""}. Du
+              kannst es später weiterbearbeiten.
             </p>
           )}
 
@@ -687,18 +785,25 @@ function TemplateNotFound({ templateId }: { templateId: string }) {
 
 export function FormularPage() {
   const { templateRepoId, templateId } = useParams({ from: "/app/vorlagen/$templateRepoId/$templateId" });
-  const { dokument, repoId, docId, bindingId, version, dmsObjectId } = useSearch({
-    from: "/app/vorlagen/$templateRepoId/$templateId",
-  });
+  const navigate = useNavigate({ from: "/vorlagen/$templateRepoId/$templateId" });
   const template = useLoaderData({ from: "/app/vorlagen/$templateRepoId/$templateId" });
+  const [discardedKey, setDiscardedKey] = useState<string>();
   if (!template) return <TemplateNotFound templateId={templateId} />;
+  const { draftKey } = template;
+  const discarded = discardedKey === draftKey;
 
   return (
     <TemplateForm
-      key={JSON.stringify([templateRepoId, templateId, dokument, repoId, docId, bindingId, version, dmsObjectId])}
+      key={`${draftKey}:${discarded}`}
       templateRepoId={templateRepoId}
       templateId={templateId}
       {...template}
+      draft={discarded ? undefined : template.draft}
+      discarded={discarded}
+      onDiscard={() => {
+        setDiscardedKey(draftKey);
+        void navigate({ search: (previous) => ({ ...previous, schritt: undefined }), replace: true });
+      }}
     />
   );
 }
