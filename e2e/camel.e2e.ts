@@ -1,4 +1,5 @@
 import { copyFile, readFile, readdir, writeFile } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { pipeline } from "node:stream";
@@ -21,6 +22,11 @@ test("imports CSV, JSON and both XRechnung syntaxes through Apache Camel", async
   const folders = ["inbox", "inbox/done", "inbox/failed"];
   // Closed at first, so NeoReport is unreachable for Camel
   const gate = createServer((socket) => pipeline(socket, connect(Number(port), hostname), socket, () => undefined));
+  let unavailable = 0;
+  const starting = createHttpServer((_request, response) => {
+    unavailable++;
+    response.writeHead(503, { connection: "close" }).end();
+  });
   const gateUrl = `http://${hostname}:${gatePort}${pathname}`;
   const camel = await startCamel("neoreport.camel.yaml", secret, gateUrl, folders, `--port=${camelPort}`);
   const [inbox, done, failed] = folders.map((folder) => join(camel.data, folder)) as [string, string, string];
@@ -47,6 +53,11 @@ test("imports CSV, JSON and both XRechnung syntaxes through Apache Camel", async
     expect((await request.post(webhook, { headers: json, data: portal })).status()).toBe(500);
     // Camel picks the file up after about two seconds and has to survive the refused connection
     await page.waitForTimeout(4_000);
+    starting.listen(gatePort, hostname);
+    // The file import has to survive a NeoReport that is still starting, too
+    await expect.poll(() => unavailable, { timeout: 15_000 }).toBeGreaterThan(0);
+    expect((await request.post(webhook, { headers: json, data: portal })).status()).toBe(503);
+    await new Promise((resolve) => starting.close(resolve));
     gate.listen(gatePort, hostname);
 
     const accepted = await request.post(webhook, { headers: json, data: portal });
@@ -174,6 +185,7 @@ test("imports CSV, JSON and both XRechnung syntaxes through Apache Camel", async
     await expect(row).toContainText("API");
     await capturePrMedia(page, "camel-protokoll");
   } finally {
+    starting.close();
     gate.close();
     await camel.remove();
   }
