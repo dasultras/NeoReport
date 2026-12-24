@@ -40,6 +40,7 @@ test("restores the inputs of a generated PDF into the form", async ({ page }) =>
 
   await page.getByRole("button", { name: "Im Formular öffnen" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Rechnung" })).toBeVisible();
+  await page.reload();
   await expect(page.getByLabel("Firma oder Name")).toHaveValue("Hofmann Bau GmbH");
   await expect(page.getByRole("button", { name: /Angabe/ })).toBeHidden();
 });

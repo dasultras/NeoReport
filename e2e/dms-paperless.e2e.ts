@@ -103,7 +103,11 @@ test("stores an invoice in Paperless-ngx, retries without duplicate and prefills
     kunde: { name: "Hofmann Bau GmbH", kundennummer: "K-10233" },
     rechnung: { nummer: invoiceNumber, datum: "2026-12-10", kostenstelle: "4711" },
   });
+  await page.goto("/vorlagen/demo/rechnung");
+  await page.getByLabel("Firma oder Name").fill("Entwurf ohne DMS");
+  await page.context().clearCookies();
   await page.goto(`/vorlagen/demo/rechnung?dmsObjectId=${objectId}`);
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
   await expect(page.getByText("Aus dem DMS übernommen")).toBeVisible();
   await expect(page.getByLabel("Firma oder Name")).toHaveValue("Hofmann Bau GmbH");
   await expect(page.getByLabel("Kundennummer")).toHaveValue("K-10233");

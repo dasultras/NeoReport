@@ -31,9 +31,11 @@ import {
   auditPeriods,
   auditSince,
 } from "@/lib/admin-filters";
-import { adminPages, api, appBase, me } from "@/lib/api";
+import { adminPages, api, appBase, loadMe, me } from "@/lib/api";
 import { findDocument, loadDocument } from "@/lib/documents";
+import { draftKey, keepDrafts, readDraft } from "@/lib/drafts";
 import { loadDvelopContext, loadDvelopForm } from "@/lib/dvelop";
+import { returnUrl } from "@/lib/return-url";
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
@@ -50,6 +52,7 @@ function positiveInt(value: unknown): number | undefined {
 }
 
 const rootRoute = createRootRoute({
+  beforeLoad: async () => keepDrafts((await loadMe())?.id),
   notFoundComponent: () => (
     <AppShell>
       <NotFound />
@@ -71,7 +74,7 @@ const anmeldenRoute = createRoute({
     )
       return;
     if (!search.has("sig") && (await me)?.sessionSource === "oidc") {
-      throw redirect({ to: "/", replace: true });
+      throw redirect({ href: returnUrl(search.get("ziel"), document.baseURI), reloadDocument: true, replace: true });
     }
   },
   component: lazyRouteComponent(() => import("@/routes/anmelden"), "AnmeldenPage"),
@@ -106,12 +109,9 @@ const appRoute = createRoute({
   id: "app",
   beforeLoad: async ({ location }) => {
     if (await me) return;
-    const search = new URLSearchParams(location.searchStr);
-    const folder = search.get("alfrescoFolder");
-    const document = location.pathname.match(/^\/alfresco\/([a-f0-9-]+)$/i)?.[1];
     throw redirect({
       to: "/anmelden",
-      search: { alfrescoFolder: folder ?? undefined, alfrescoDocument: document },
+      search: { ziel: location.href === "/" ? undefined : location.publicHref },
       replace: true,
     });
   },
@@ -190,10 +190,11 @@ const formularRoute = createRoute({
     bindingId,
     version,
   }),
-  loader: async ({
-    params: { templateRepoId, templateId },
-    deps: { dmsObjectId, dokument, repoId, docId, bindingId, version },
-  }) => {
+  loader: async ({ params: { templateRepoId, templateId }, deps }) => {
+    const { dmsObjectId, dokument, repoId, docId, bindingId, version } = deps;
+    const userId = (await me)!.id;
+    const linkedKey = draftKey(userId, [templateRepoId, templateId, deps]);
+    const saved = readDraft(linkedKey);
     const [template, dms, document] = await Promise.all([
       api.api.v1.templates[":templateRepoId"][":templateId"]
         .$get({ param: { templateRepoId, templateId } })
@@ -203,7 +204,7 @@ const formularRoute = createRoute({
     ]);
     if (template?.status === 404) return undefined;
     if (!template?.ok || !dms?.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
-    if (dokument && typeof document !== "object") {
+    if (dokument && typeof document !== "object" && !saved) {
       throw redirect({ to: "/fertig/$documentId", params: { documentId: dokument } });
     }
     const dmsStatus = await dms.json();
@@ -223,17 +224,27 @@ const formularRoute = createRoute({
     if (dmsObjectId && dmsStatus.adapter === "alfresco" && !prefill?.ok)
       throw new Error("Das Dokument oder der Ordner konnte nicht aus Alfresco geladen werden.");
     const { path, schema, example } = await template.json();
+    const dmsPrefill = prefill?.ok ? await prefill.json() : undefined;
+    const source =
+      typeof document === "object" && document.templateRepoId === templateRepoId && document.templateId === templateId
+        ? document.payload
+        : (dmsPrefill?.payload ?? (dvelop?.kind === "ready" ? dvelop.payload : undefined));
+    // WHY: a form opened without its DMS data is the blank form, its inputs must not cover that data later
+    const key = source || saved ? linkedKey : draftKey(userId, [templateRepoId, templateId, {}]);
+    const draft = saved ?? readDraft(key);
+    // WHY: a draft based on older DMS data would silently bring that data back
+    const outdated = source && draft && JSON.stringify(draft.source) !== JSON.stringify(source);
     return {
       templatePath: path,
       schema: schema as RJSFSchema,
       example,
-      documentPayload:
-        typeof document === "object" && document.templateRepoId === templateRepoId && document.templateId === templateId
-          ? document.payload
-          : undefined,
+      // WHY: inputs of an imported PDF exist only in this tab and the DMS may be down, then the draft still has them
+      source: source ?? draft?.source,
+      draftKey: key,
+      draft: outdated ? undefined : draft,
       dms: dmsStatus,
-      prefill: prefill?.ok ? await prefill.json() : undefined,
-      prefillFailed: Boolean(dmsObjectId && dmsStatus.enabled && !prefill?.ok),
+      prefill: dmsPrefill,
+      prefillFailed: Boolean(dmsObjectId && dmsStatus.enabled && !prefill?.ok && !saved),
       dvelop,
     };
   },

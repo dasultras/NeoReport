@@ -1,7 +1,7 @@
 import { Link, useLoaderData, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { ChevronRight, CircleAlert, FolderOpen, LogIn, type LucideIcon, Pencil, RotateCcw } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { page, resultGrid } from "@/components/route-fallbacks";
+import { focusHeading, page, resultGrid } from "@/components/route-fallbacks";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,11 +24,6 @@ type Context = Created["context"];
 type Choice = Created["templates"][number];
 
 const headingClass = "text-3xl font-bold tracking-[-0.03em] outline-none";
-
-// WHY: runs per mounted h1, so "Erneut versuchen" (which unmounts itself) also hands focus to the new heading
-function focusHeading(heading: HTMLHeadingElement | null) {
-  heading?.focus({ preventScroll: true });
-}
 
 function Notice({
   title,

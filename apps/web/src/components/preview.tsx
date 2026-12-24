@@ -1,14 +1,14 @@
 import { Popover } from "@base-ui/react/popover";
 import { Switch } from "@base-ui/react/switch";
 import { PDFViewer, ToolbarItem, type Viewer, type ViewerConfig } from "@embedpdf/viewer-react";
-import type { SchemaUtilsType } from "@rjsf/utils";
+import { deepEquals, type SchemaUtilsType } from "@rjsf/utils";
 import { cn } from "cn";
-import { Settings } from "lucide-react";
+import { Info, Settings } from "lucide-react";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ActiveField } from "@/components/rjsf";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { previewMarks, renderPreview, type PreviewMark } from "@/lib/preview";
+import { dropCompiler, previewMarks, renderPreview, type PreviewMark } from "@/lib/preview";
 import { withRequiredExamples } from "@/lib/preview-payload";
 
 const colors = {
@@ -93,6 +93,8 @@ export function Preview({
     observer.observe(document.documentElement, { attributeFilter: ["data-theme"] });
     return () => observer.disconnect();
   }, []);
+  // WHY: a compiler keeps its files, so a template published since then would only show up after a reload
+  useEffect(() => dropCompiler, []);
   const theme = useMemo<ViewerConfig["theme"]>(
     () => ({
       preference: mode === "dark" || mode === "light" ? mode : "system",
@@ -111,6 +113,7 @@ export function Preview({
       return true;
     }
   });
+  const [hasExamples, setHasExamples] = useState(false);
   const lastFormData = useRef(formData);
   const optionalField = activeField?.required ? undefined : activeField?.path;
 
@@ -171,6 +174,7 @@ export function Preview({
         }
         pending = undefined;
         setMarks(nextMarks);
+        setHasExamples(!deepEquals(payload, formData));
         setFailed(false);
       } catch (error) {
         if (signal.aborted) return;
@@ -278,6 +282,12 @@ export function Preview({
         )}
         {stage && viewport && !failed && (
           <div className="pointer-events-none absolute right-0 bottom-0 overflow-clip" style={viewport}>
+            {hasExamples ? (
+              <p className="absolute inset-x-0 top-0 z-20 flex items-center gap-2 border-b bg-card px-4 py-2 text-sm">
+                <Info aria-hidden="true" className="size-4 shrink-0" />
+                Fehlende Angaben sind mit Beispielwerten gefüllt.
+              </p>
+            ) : null}
             {marks?.map(({ path, label, pageIndex, bounds }) => {
               const box = stage.pageRectToViewport(pageIndex, bounds);
               if (!box) return null;
