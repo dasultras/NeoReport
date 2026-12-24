@@ -141,8 +141,8 @@ function routes(database: AppDatabase = untouched, dms?: DmsAdapter, boss: PgBos
   return app.route("/", batchRoutes({ boss, database, dms, pdfs }));
 }
 
-function client(dms?: DmsAdapter) {
-  const app = routes(untouched, dms);
+function client(dms?: DmsAdapter, database?: AppDatabase) {
+  const app = routes(database, dms);
   return (body: unknown) =>
     app.request("/api/v1/batches", {
       method: "POST",
@@ -161,6 +161,17 @@ describe("POST /api/v1/batches validates every item before anything is stored", 
     const response = await client()({ templateRepoId: "demo", templateId: "nope", items: [{ payload: example }] });
 
     expect(response.status).toBe(404);
+  });
+
+  test("a configured repository that is not loaded asks for a retry, an unknown one does not", async () => {
+    const batch = { templateRepoId: "demo", templateId: "rechnung", items: [{ payload: example }] };
+    templateRepos.delete("demo");
+    try {
+      expect((await client(undefined, readOnlyDatabase([repo.source]))(batch)).status).toBe(503);
+      expect((await client(undefined, readOnlyDatabase([]))(batch)).status).toBe(404);
+    } finally {
+      templateRepos.set("demo", repo);
+    }
   });
 
   test("DMS target without configured DMS", async () => {
@@ -241,6 +252,29 @@ describe("batch worker", () => {
     const pdf = await pdfs.read(row.id);
     expect(await extractEnvelope(pdf!)).toMatchObject({ manifest: { templateRepoId: "demo", templateId: "rechnung" } });
   }, 30_000);
+
+  test("accepts jobs during the first template load but runs them only afterwards", async () => {
+    const workers: ((jobs: unknown[]) => Promise<unknown>)[] = [];
+    const boss = {
+      createQueue: async () => undefined,
+      updateQueue: async () => undefined,
+      work: async (_queue: string, _options: unknown, run: (typeof workers)[number]) => workers.push(run),
+    } as unknown as PgBoss;
+    const ready = Promise.withResolvers<void>();
+    const row = renderRow({});
+    const { database } = fakeDatabase(row);
+    templateRepos.delete("demo");
+    try {
+      await startBatchWorker({ boss, database, pdfs, templatesReady: ready.promise });
+      const run = workers[0]!([{ id: row.id, data: { renderId: row.id, payload: example } }]);
+      await Bun.sleep(20);
+      templateRepos.set("demo", repo);
+      ready.resolve();
+      expect(await run).toEqual([{ id: row.id, status: "completed" }]);
+    } finally {
+      templateRepos.set("demo", repo);
+    }
+  });
 
   test("a PDF larger than the storage limit skips automatic retries", async () => {
     const row = renderRow({});

@@ -27,6 +27,7 @@ type BatchDeps = {
   dms?: DmsAdapter;
   pdfs: PdfStore;
   publishEvent?: PublishRenderEvent;
+  templatesReady?: Promise<void>;
 };
 
 async function batchTemplate(
@@ -124,6 +125,8 @@ export async function startBatchWorker(deps: BatchDeps): Promise<void> {
   await deps.boss.createQueue(queue, { retryLimit, retryDelay: 2, retryBackoff: true, deadLetter: deadLetterQueue });
   await deps.boss.work(queue, { perJobResults: true }, async ([job]: Job<BatchJob>[]) => {
     if (!job) return [];
+    // WHY: until their templates are loaded, items only fail and use up their retries
+    await deps.templatesReady;
     try {
       await runBatchItem(deps, job.data);
       return [{ id: job.id, status: "completed" }];
@@ -232,6 +235,10 @@ const createBatchRoute = createRoute({
           }),
         },
       },
+    },
+    503: {
+      description: "Template repository not loaded at the moment, nothing was queued; retry later",
+      content: { "application/json": { schema: errorSchema } },
     },
   },
 });
@@ -457,6 +464,8 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
       const apiKeyId = c.get("apiKeyId");
       if (apiKeyId && target === "create") return c.json({ error: "Forbidden" }, 403);
       const repo = templateRepos.get(templateRepoId);
+      if (!repo && (await configuredSources(database)).has(templateRepoId))
+        return c.json({ error: "Template repository not loaded, retry later" }, 503);
       if (!repo) return c.json({ error: "Unknown template repository" }, 404);
       const template = usableTemplate(repo, templateId, c.get("templateGroups"));
       if (!template) return c.json({ error: "Unknown template" }, 404);
