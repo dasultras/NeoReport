@@ -1,0 +1,103 @@
+asyncapi: 3.1.0
+info:
+  title: NeoReport render events
+  version: 0.1.0
+  description: >-
+    With `RABBITMQ_URL` set, NeoReport announces every finished or failed PDF of a batch. An event only holds IDs and
+    metadata. The PDF comes from `GET /api/v1/batches/{batchId}/items/{renderId}/pdf` with the API key that ordered it.
+    Events can arrive twice or out of order. The AMQP property `message_id` stays the same when an event is repeated.
+defaultContentType: application/json
+
+channels:
+  renderSucceeded:
+    address: render.succeeded
+    messages:
+      renderSucceeded:
+        $ref: "#/components/messages/renderSucceeded"
+    bindings:
+      $ref: "#/components/channelBindings/events"
+  renderFailed:
+    address: render.failed
+    messages:
+      renderFailed:
+        $ref: "#/components/messages/renderFailed"
+    bindings:
+      $ref: "#/components/channelBindings/events"
+
+operations:
+  publishRenderSucceeded:
+    action: send
+    channel:
+      $ref: "#/channels/renderSucceeded"
+    bindings:
+      $ref: "#/components/operationBindings/persistent"
+  publishRenderFailed:
+    action: send
+    channel:
+      $ref: "#/channels/renderFailed"
+    bindings:
+      $ref: "#/components/operationBindings/persistent"
+
+components:
+  channelBindings:
+    events:
+      amqp:
+        is: routingKey
+        exchange:
+          name: neoreport.events
+          type: topic
+          durable: true
+          autoDelete: false
+        bindingVersion: 0.3.0
+  operationBindings:
+    persistent:
+      amqp:
+        deliveryMode: 2
+        bindingVersion: 0.3.0
+  correlationIds:
+    batch:
+      description: The AMQP property `correlation_id` holds the same value
+      location: $message.payload#/batchId
+  messages:
+    renderSucceeded:
+      summary: The PDF can be downloaded
+      correlationId:
+        $ref: "#/components/correlationIds/batch"
+      payload:
+        $ref: "#/components/schemas/renderEvent"
+    renderFailed:
+      summary: NeoReport gave up on this PDF after its retries
+      correlationId:
+        $ref: "#/components/correlationIds/batch"
+      payload:
+        $ref: "#/components/schemas/renderEvent"
+  schemas:
+    renderEvent:
+      type: object
+      required: [batchId, renderId, templateRepoId, templateId, status, fileName, occurredAt]
+      properties:
+        batchId:
+          type: string
+          format: uuid
+        renderId:
+          type: string
+          format: uuid
+          description: ID of the item in the batch
+        templateRepoId:
+          type: string
+          examples: [demo]
+        templateId:
+          type: string
+          examples: [rechnung]
+        status:
+          type: string
+          enum: [succeeded, failed]
+          description: Same as the end of the routing key
+        fileName:
+          type: string
+          examples: [rechnung-1.pdf]
+        occurredAt:
+          type: string
+          format: date-time
+          description: When the render finished, not when the event was sent
+          examples: ["2027-01-06T09:30:00.000Z"]

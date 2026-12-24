@@ -9,7 +9,7 @@ Die Installation besteht aus zwei Laufzeitkomponenten.
 - **App-Service (Bun + Hono + Typst-CLI):** hält lokale Git-Klone (Sync per Deploy Key & Push-Webhook `POST /api/webhooks/git/{templateRepoId}`, signiert per HMAC oder GitLab-Token, ohne S3), liefert Templates/Fonts aus und bündelt Rendering, Formular-UI, MCP-Server und DMS-Adapter.
 - **PostgreSQL:** persistiert Better Auth (SSO, RBAC, MCP-OAuth), Audit-Logs und `pg-boss` (transaktionale Job-Queue für Massen-Renders & DMS-Webhooks; keine Template-Duplikate in der DB).
 
-Optional meldet NeoReport jedes fertige oder fehlgeschlagene PDF eines Auftrags an RabbitMQ (`RABBITMQ_URL`). Der Topic Exchange `neoreport.events` verteilt `render.succeeded` und `render.failed` mit IDs, Status und Dateiname. Das PDF holt der Empfänger über die API ab. Dafür braucht er den API-Schlüssel, mit dem der Auftrag erstellt wurde. Ein Event kann mehrfach ankommen, die `message_id` bleibt dabei gleich ([ADR 0017](decisions/0017-render-events-ueber-rabbitmq.md)).
+Optional meldet NeoReport jedes fertige oder fehlgeschlagene PDF eines Auftrags an RabbitMQ (`RABBITMQ_URL`). Der Topic Exchange `neoreport.events` verteilt `render.succeeded` und `render.failed` mit IDs, Status, Dateiname und Zeitpunkt ([AsyncAPI](asyncapi.yaml)). Das PDF holt der Empfänger über die API ab. Dafür braucht er den API-Schlüssel, mit dem der Auftrag erstellt wurde. Ein Event kann mehrfach ankommen, die `message_id` bleibt dabei gleich ([ADR 0017](decisions/0017-render-events-ueber-rabbitmq.md)).
 
 Rechnungen aus CSV, JSON und XRechnung importiert ein optionaler Apache-Camel-Prozess über die Batch-API ([Start](../README.md#rechnungsimport-mit-apache-camel), [ADR 0016](decisions/0016-rechnungsimport-mit-camel.md)).
 
