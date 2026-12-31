@@ -20,7 +20,7 @@ bun run dev
 
 The first start clones the public demo templates and creates two local Git repositories under `data/dev/`. Alice belongs to **Büro** manually and to **Personalabteilung** through the OIDC group `HR-DE`. The latter grants access to the sample **Arbeitsvertrag**. The demo uses a separate database named `neoreport_dev`. Restarting preserves changes to the repositories, roles and group memberships.
 
-Setting `DATABASE_URL`, an OIDC provider setting or `TEMPLATE_REPOSITORIES` (even `[]`) skips the demo and uses the configured database. The production entry point never seeds demo data.
+Setting `DATABASE_URL`, an OIDC provider setting or `TEMPLATE_REPOSITORIES` (even `[]`) skips the demo and uses the configured database. The start then names the variables that are set. A `.env` from `bun run init-env` has the same effect, because it is only for running NeoReport with `compose.yml`. The production entry point never seeds demo data.
 
 Mit `DMS_ADAPTER=paperless` legt NeoReport PDFs im lokalen Paperless-ngx (`http://localhost:8000`, Login `neoreport`/`neoreport`) ab und füllt Formulare per `/vorlagen/<templateRepoId>/<templateId>?dmsObjectId=<Dokument-ID>` aus Paperless vor. Welche Felder übertragen werden, legt `x-dms-property` im `schema.json` der Vorlage fest; `.env.example` beschreibt die Variablen.
 
@@ -60,9 +60,9 @@ The import only accepts XRechnung invoices of type 380 in EUR without allowances
 
 ## Betrieb
 
-`compose.yml` startet das Image aus der GitHub Container Registry mit PostgreSQL. `bun run init-env` erzeugt die `.env` aus `.env.example`, setzt zufällige Secrets und fragt fehlende Werte ab.
+`compose.yml` startet das Image aus der GitHub Container Registry mit PostgreSQL. `bun run init-env` erzeugt die `.env` aus `.env.example`, setzt zufällige Secrets und fragt die öffentliche Adresse (`BETTER_AUTH_URL`) sowie Issuer, Client-ID und Secret deines OIDC-Anbieters ab. Das Secret kannst du mit Enter überspringen.
 
-Set the public `BETTER_AUTH_URL` and your OIDC provider before starting the stack. Once the app is healthy, run `docker compose exec app bun run admin:setup`. Open the private link within five minutes, sign in through OIDC and confirm the account. For automated setup, set `OIDC_ISSUER` and `BOOTSTRAP_ADMIN_SUBJECT` instead. See [first administrator](docs/APP.md#erster-admin).
+On start, NeoReport names wrong settings in one line and lists the active features. Empty values count as not set. Once the app is healthy, run `docker compose exec app bun run admin:setup`. Open the private link within five minutes, sign in through OIDC and confirm the account. For automated setup, set `OIDC_ISSUER` and `BOOTSTRAP_ADMIN_SUBJECT` instead. See [first administrator](docs/APP.md#erster-admin).
 
 ## Lizenz
 

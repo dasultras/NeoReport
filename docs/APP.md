@@ -17,7 +17,7 @@ Zum Herunterladen erzeugte PDFs aus Formular und Serienbrief legt der App-Servic
 
 ### Erster Admin
 
-1. Erzeuge mit `bun run init-env` die Konfiguration. Setze `BETTER_AUTH_URL` auf die öffentliche Adresse der Instanz und trage deinen OIDC-Anbieter ein. Starte die Instanz mit `docker compose up -d --wait`.
+1. Erzeuge mit `bun run init-env` die Konfiguration. Das Skript fragt die öffentliche Adresse der Instanz (`BETTER_AUTH_URL`) und deinen OIDC-Anbieter ab. Starte die Instanz mit `docker compose up -d --wait`.
 2. Führe `docker compose exec app bun run admin:setup` aus. Ohne Docker genügt `bun run admin:setup` mit der Konfiguration der laufenden Instanz. Halte den Link geheim. Er gilt fünf Minuten und ersetzt den vorherigen Link.
 3. Öffne den Link, melde dich per OIDC an und prüfe das angezeigte Konto. Bestätige mit **Als ersten Admin einrichten**. Das Protokoll erfasst die Rollenvergabe.
 
