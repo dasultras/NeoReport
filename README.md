@@ -18,7 +18,7 @@ bun run dev
 
 `bun run dev` starts PostgreSQL, Dev-OIDC and Paperless-ngx from `compose.dev.yml`, then the [API](http://localhost:3000/api/docs) and [web app](http://localhost:5173). Sign in with SSO as **Alice** to open the administration and try four templates.
 
-The first start clones the public demo templates and creates two local Git repositories under `data/dev/`. Alice belongs to **Büro** manually and to **Personalabteilung** through the OIDC group `HR-DE`. The latter grants access to the sample **Arbeitsvertrag**. The demo uses a separate database named `neoreport_dev`. Restarting preserves changes to the repositories, roles and group memberships.
+The first start clones the public demo templates at the commit pinned in [`test-source.ts`](apps/api/src/test-source.ts) and creates two local Git repositories under `data/dev/`. Alice belongs to **Büro** manually and to **Personalabteilung** through the OIDC group `HR-DE`. The latter grants access to the sample **Arbeitsvertrag**. The demo uses a separate database named `neoreport_dev`. Restarting preserves changes to the repositories, roles and group memberships.
 
 Setting `DATABASE_URL`, an OIDC provider setting or `TEMPLATE_REPOSITORIES` (even `[]`) skips the demo and uses the configured database. The start then names the variables that are set. A `.env` from `bun run init-env` has the same effect, because it is only for running NeoReport with `compose.yml`. The production entry point never seeds demo data.
 

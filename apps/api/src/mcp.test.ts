@@ -1,4 +1,4 @@
-import { demoSource } from "./test-source";
+import { cloneDemo, demoSource } from "./test-source";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -64,7 +64,8 @@ async function callError(name: string, args: Record<string, unknown>, user = ali
 beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), "neoreport-mcp-"));
   remote = join(workDir, "remote.git");
-  await $`git clone --quiet --bare ${demoSource.url} ${remote}`;
+  const { url } = await cloneDemo(join(workDir, "source"));
+  await $`git clone --quiet --bare ${url} ${remote}`;
 
   repo = await loadTemplateRepo({ ...demoSource, url: remote }, join(workDir, "repo"));
   repo.access.clear();
