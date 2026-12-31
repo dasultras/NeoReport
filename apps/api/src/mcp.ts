@@ -1,5 +1,7 @@
 import { posix } from "node:path";
 import { auditAccess } from "./audit";
+import { isRecord } from "@neoreport/shared/migrate";
+import { errorMessage } from "./errors";
 import { AccessGroups, activeGroups, hasGrant, permitted } from "./template-access";
 import { database } from "./db";
 import { requireMcpAuth } from "@better-auth/mcp";
@@ -21,7 +23,15 @@ import {
   writeProjectFile,
 } from "./mcp-branch";
 import { submitProjectBranch } from "./template-reviews";
-import { preview, reviewSha, scanTemplateRepo, type TemplateRepo, templateRepos, validatePayload } from "./templates";
+import {
+  preview,
+  render,
+  reviewSha,
+  scanTemplateRepo,
+  type TemplateRepo,
+  templateRepos,
+  validatePayload,
+} from "./templates";
 
 const projectBranch = z
   .string()
@@ -55,6 +65,16 @@ const actorSchema = z.object({
 
 function json(value: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] };
+}
+
+function mergePatch(target: unknown, patch: unknown): unknown {
+  if (!isRecord(patch)) return patch;
+  const merged = new Map(Object.entries(isRecord(target) ? target : {}));
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) merged.delete(key);
+    else merged.set(key, mergePatch(merged.get(key), value));
+  }
+  return Object.fromEntries(merged);
 }
 
 function published(id: string): TemplateRepo {
@@ -233,7 +253,7 @@ export function mcpHandler(audit?: typeof recordAudit) {
       {
         title: "Validate payload",
         description:
-          "Check form data against a template's schema.json without rendering. Returns JSON { valid, errors }; per error, property is the path of the field in the payload, e.g. .kunde.name, and message a human-readable text that may quote the schema title instead of the field key. preview_template runs the same validation before it renders.",
+          "Check form data against a template's schema.json without rendering. Returns JSON { valid, errors }; per error, property is the path of the field in the payload, e.g. .kunde.name, and message a human-readable text. preview_template runs the same validation before it renders.",
         inputSchema: z.object({ templateRepoId, templateId, payload, branch }),
         annotations: { readOnlyHint: true },
       },
@@ -249,11 +269,17 @@ export function mcpHandler(audit?: typeof recordAudit) {
       {
         title: "Preview template",
         description:
-          "Render a template with the Typst CLI to check layout and content, using payload or, without it, the template's example.json. Returns a plain text summary with the page count, then per page a text block starting with the marker '[page i/n]' and the page text (pdftotext -layout) followed by its PNG image. pdfStandardCheck renders the PDF/A-3b and extracts the text from it. Invalid data returns the JSON { valid, errors } of validate_payload; compile errors cite repository-relative paths.",
+          "Render a template with the Typst CLI to check layout and content, using payload or, without it, the template's example.json. To test a variant, pass only the difference as overrides. Returns a plain text summary with the page count, then per page a text block starting with the marker '[page i/n]' and the page text (pdftotext -layout) followed by its PNG image. pdfStandardCheck renders the PDF/A-3b, extracts the text from it and adds the PDF/UA-1 result of the Typst CLI to the summary; the veraPDF check of a template CI is not included. Invalid data returns the JSON { valid, errors } of validate_payload; compile errors cite repository-relative paths.",
         inputSchema: z.object({
           templateRepoId,
           templateId,
           payload: payload.optional(),
+          overrides: z
+            .record(z.string(), z.unknown())
+            .optional()
+            .describe(
+              "Changes to payload or example.json as JSON Merge Patch (RFC 7396): objects are merged, null removes a field, arrays are replaced as a whole",
+            ),
           branch,
           pdfStandardCheck: z.boolean().optional(),
         }),
@@ -262,12 +288,16 @@ export function mcpHandler(audit?: typeof recordAudit) {
       async (args) => {
         const repo = await repoFor(args.templateRepoId, args.branch);
         const template = templateOf(repo, args.templateId);
-        const data = args.payload ?? JSON.parse(await readText(repo, `${template.path}/example.json`));
+        const base = args.payload ?? JSON.parse(await readText(repo, `${template.path}/example.json`));
+        const data = mergePatch(base, args.overrides ?? {});
         const errors = validatePayload(template, data, repo.validator);
         if (errors.length > 0) return { ...json({ valid: false, errors }), isError: true };
         const pages = await preview(repo, template, data, args.pdfStandardCheck ?? false);
         const summary = [`${pages.length} page(s)`];
-        if (args.pdfStandardCheck) summary.push("PDF/A-3b: ok");
+        if (args.pdfStandardCheck) {
+          const accessible = await render(repo, template, data, "ua-1").then(() => "ok", errorMessage);
+          summary.push("PDF/A-3b: ok", `PDF/UA-1: ${accessible}`);
+        }
         return {
           content: [
             { type: "text", text: summary.join("\n") },

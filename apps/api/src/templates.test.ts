@@ -46,8 +46,17 @@ describe("template repository", () => {
   test("rejects payloads that violate the schema", () => {
     expect(validatePayload(template("rechnung"), { kunde: {} }, repo.validator)).toContainEqual({
       property: ".kunde.name",
-      message: "must have required property 'Firma oder Name'",
+      message: "must have required property 'name'",
     });
+  });
+
+  test("names a field missing under a condition by key, without the condition itself", async () => {
+    const example = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();
+    delete example.kunde.ust_id;
+    example.konditionen.reverse_charge = true;
+    expect(validatePayload(template("rechnung"), example, repo.validator)).toEqual([
+      { property: ".kunde.ust_id", message: "must have required property 'ust_id'" },
+    ]);
   });
 
   test.each([{}, { "x-template-id": "brief#2" }, { "x-template-id": "brief?2" }, { "x-template-id": "brief%20neu" }])(

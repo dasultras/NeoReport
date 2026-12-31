@@ -188,7 +188,7 @@ describe("POST /api/v1/batches validates every item before anything is stored", 
     expect(body.details).toContainEqual({
       index: 1,
       property: ".kunde.name",
-      message: "must have required property 'Firma oder Name'",
+      message: "must have required property 'name'",
     });
     expect(body.details.every(({ index }) => index === 1)).toBe(true);
   });
