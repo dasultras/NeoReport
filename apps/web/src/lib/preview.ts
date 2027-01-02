@@ -33,11 +33,13 @@ async function createTypst(templateRepoId: string, templateId: string) {
       ),
       initOptions.withAccessModel(files),
       initOptions.withPackageRegistry({
-        // INVARIANT: matches the server's --package-path <repo>/packages for non-preview namespaces
-        resolve: (spec, context) =>
-          spec.namespace === "preview"
+        // INVARIANT: like the server's --package-path <repo>/packages, only missing preview packages come from the internet
+        resolve: (spec, context) => {
+          const dir = `/packages/${spec.namespace}/${spec.name}/${spec.version}`;
+          return spec.namespace === "preview" && !files.readAll(`${dir}/typst.toml`)
             ? preview.resolve(spec, context)
-            : `/packages/${spec.namespace}/${spec.name}/${spec.version}`,
+            : dir;
+        },
       }),
     ],
   });
@@ -45,6 +47,10 @@ async function createTypst(templateRepoId: string, templateId: string) {
 }
 
 let typst: { id: string; instance: ReturnType<typeof createTypst> } | undefined;
+
+export function dropCompiler() {
+  typst = undefined;
+}
 
 export async function renderPreview(
   templateRepoId: string,
@@ -54,15 +60,22 @@ export async function renderPreview(
 ) {
   const id = templateRepoId + "/" + templateId;
   if (typst?.id !== id) typst = { id, instance: createTypst(templateRepoId, templateId) };
-  const compiler = await typst.instance;
-  const { result, diagnostics } = await compiler.compile({
-    mainFilePath: `/${templatePath}/main.typ`,
-    inputs: { payload: JSON.stringify(payload) },
-    diagnostics: "unix",
-    format: CompileFormatEnum.pdf,
-  });
-  if (!result) throw new Error(diagnostics?.join("\n") ?? "Typst compile failed");
-  return result;
+  const current = typst;
+  try {
+    const compiler = await current.instance;
+    const { result, diagnostics } = await compiler.compile({
+      mainFilePath: `/${templatePath}/main.typ`,
+      inputs: { payload: JSON.stringify(payload) },
+      diagnostics: "unix",
+      format: CompileFormatEnum.pdf,
+    });
+    if (!result) throw new Error(diagnostics?.join("\n") ?? "Typst compile failed");
+    return result;
+  } catch (error) {
+    // WHY: a failed build and typst.ts itself remember failed downloads, so the next attempt needs a new compiler
+    if (typst === current) typst = undefined;
+    throw error;
+  }
 }
 
 type PreviewField = { path: string; label: string };

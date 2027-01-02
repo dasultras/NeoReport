@@ -59,6 +59,7 @@ const meRoute = createRoute({
       content: {
         "application/json": {
           schema: z.object({
+            id: z.string(),
             name: z.string(),
             email: z.email(),
             sessionSource: z.enum(["dvelop", "oidc"]),
@@ -169,12 +170,13 @@ const routes = app
   .route("/", gitWebhook)
   .openapi(meRoute, async (c) => {
     c.header("Cache-Control", "private, no-store");
-    const { name, email } = c.get("user");
+    const { id, name, email } = c.get("user");
     const sessionSource = c.get("dvelopHeaders") ? "dvelop" : "oidc";
     const access = c.get("membership");
     const roles = access.roles ?? [access.role];
     return c.json(
       {
+        id,
         name,
         email,
         sessionSource,

@@ -210,7 +210,10 @@ test.each([
     await get(envelope),
     await store(crypto.randomUUID()),
   ];
-  for (const response of responses) expect(response.status).toBe(status);
+  for (const response of responses) {
+    expect(response.status).toBe(status);
+    expect(response.headers.get("X-NeoReport-Login")).toBe(status === 401 ? "dms" : null);
+  }
   const bodies = await Promise.all(responses.map((response) => response.text()));
   if (status !== 404) return expect(bodies).toEqual(["", "", "", ""]);
   expect(bodies).toEqual([

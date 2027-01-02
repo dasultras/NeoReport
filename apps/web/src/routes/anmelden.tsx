@@ -5,7 +5,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { api, appBase, authClient, me } from "@/lib/api";
-import { clientUrl } from "@/lib/dvelop";
+import { returnUrl } from "@/lib/return-url";
 
 const setupKey = appBase + "admin-setup";
 
@@ -112,20 +112,10 @@ export function AnmeldenPage() {
     }
     search.delete("error");
     search.delete("error_description");
-    const folder = search.get("alfrescoFolder");
-    const documentId = search.get("alfrescoDocument");
-    const repo = search.get("dvelopRepo");
-    const doc = search.get("dvelopDoc");
     const callbackURL = revision
       ? appBase + "anmelden?" + new URLSearchParams({ oidc: revision })
-      : repo && doc
-        ? clientUrl(repo, doc, search.get("mode") === "edit" ? "edit" : "create")
-        : documentId && /^[a-f0-9-]{36}$/i.test(documentId)
-          ? `${appBase}alfresco/${documentId}`
-          : folder
-            ? `${appBase}?${new URLSearchParams({ alfrescoFolder: folder })}`
-            : appBase;
-    if (search.has("sig") || folder || documentId || (repo && doc)) errorCallbackURL.search = search.toString();
+      : returnUrl(search.get("ziel"), document.baseURI);
+    if (search.has("sig") || search.has("ziel")) errorCallbackURL.search = search.toString();
     try {
       const { error } = await authClient.signIn.social({
         provider: "oidc",

@@ -4,9 +4,19 @@ import { hc } from "hono/client";
 
 export const appBase = new URL(document.baseURI).pathname;
 export const authClient = createAuthClient({ basePath: `${appBase}api/auth` });
-export const me = hc<App>(appBase)
-  .api.v1.me.$get()
-  .then((response) => (response.ok ? response.json() : null));
+export let me = fetchMe();
+
+async function fetchMe() {
+  const response = await hc<App>(appBase).api.v1.me.$get();
+  if (response.status === 401 || response.status === 403) return null;
+  if (!response.ok) throw new Error("Deine Anmeldung konnte nicht geprüft werden.");
+  return response.json();
+}
+
+// WHY: a failed request must not answer every later "Erneut versuchen"
+export function loadMe() {
+  return me.catch(() => (me = fetchMe()));
+}
 
 // WHY: an expired OIDC session leads back to sign-in; d.velop sessions show their own banner instead
 async function fetchWithSession(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -14,13 +24,11 @@ async function fetchWithSession(input: RequestInfo | URL, init?: RequestInit): P
   if (response.status !== 401) return response;
   const login = response.headers.get("X-NeoReport-Login") ?? (await me)?.sessionSource;
   if (login === "oidc") {
-    const signIn = new URL(appBase + "anmelden", location.origin);
-    if (location.pathname === appBase + "dms/dvelop") {
-      const search = new URLSearchParams(location.search);
-      signIn.searchParams.set("dvelopRepo", search.get("repoId") ?? "");
-      signIn.searchParams.set("dvelopDoc", search.get("docId") ?? "");
-      signIn.searchParams.set("mode", search.get("mode") === "edit" ? "edit" : "create");
-    }
+    const signIn = new URL("anmelden", document.baseURI);
+    const { pathname, search } = location;
+    // WHY: the d.velop entry route checks both sessions again and links accounts; only the router quotes numeric ids
+    const entry = appBase + "api/v1/dms/dvelop/client" + search.replaceAll("%22", "");
+    signIn.searchParams.set("ziel", pathname === appBase + "dms/dvelop" ? entry : pathname + search);
     location.assign(signIn);
   }
   return response;

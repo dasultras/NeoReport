@@ -83,6 +83,7 @@ export async function versionEnvelope(adapter: DvelopAdapter, headers: Headers, 
 
 export function failure(c: Context<AppEnv>, error: unknown) {
   if (error instanceof DmsSessionExpiredError) {
+    c.header("X-NeoReport-Login", "dvelop");
     return c.json({ error: "d.velop session expired", loginUrl: error.loginUrl }, 401);
   }
   if (error instanceof DmsNotFoundError) return c.json({ error: errorMessage(error) }, 404);

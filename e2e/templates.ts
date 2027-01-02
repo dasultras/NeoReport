@@ -11,6 +11,15 @@ if (!dir) throw new Error("usage: bun e2e/templates.ts <directory>");
 await rm(dir, { recursive: true, force: true });
 await cloneDemo(dir);
 await cp("dev/hafenfuehrung", join(dir, "templates/hafenfuehrung"), { recursive: true });
+// WHY: this package exists nowhere else, so preview and PDF only work when both look into the repository first
+const local = join(dir, "packages/preview/nur-im-repo/1.0.0");
+await Bun.write(
+  join(local, "typst.toml"),
+  '[package]\nname = "nur-im-repo"\nversion = "1.0.0"\nentrypoint = "lib.typ"\n',
+);
+await Bun.write(join(local, "lib.typ"), "");
+const harbor = join(dir, "templates/hafenfuehrung/main.typ");
+await Bun.write(harbor, `#import "@preview/nur-im-repo:1.0.0"\n${await Bun.file(harbor).text()}`);
 await Bun.write(join(dir, "access.json"), JSON.stringify({ grants: { e2e: ["use", "edit"] } }));
 const schemaPath = join(dir, "templates/rechnung/schema.json");
 const schema = await Bun.file(schemaPath).json();

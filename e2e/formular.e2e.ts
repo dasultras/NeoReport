@@ -11,6 +11,9 @@ test("fills an invoice with live preview, downloads the PDF and edits it again",
   const preview = page.getByRole("region", { name: "Vorschauseite" });
   await expect(preview).toBeVisible({ timeout: 30_000 });
   await expect(preview.getByRole("button", { name: / bearbeiten$/ }).first()).toBeVisible({ timeout: 30_000 });
+  const exampleNotice = page.getByText("Fehlende Angaben sind mit Beispielwerten gefüllt.");
+  await expect(exampleNotice).toBeVisible();
+  await capturePrMedia(page, "vorschau-beispielwerte");
 
   await page.getByLabel("Firma oder Name").fill("Hofmann Bau GmbH");
   await page.getByLabel("Straße und Hausnummer").fill("Am Werkhof 7");
@@ -20,11 +23,13 @@ test("fills an invoice with live preview, downloads the PDF and edits it again",
 
   await page.getByLabel("Rechnungsnummer").fill("RE-2026-0001");
   await page.getByLabel("Rechnungsdatum").fill("2026-12-10");
+  await page.getByLabel("Kostenstelle").fill("4711");
   await page.getByRole("button", { name: "Weiter" }).click();
 
   await page.getByLabel("Beschreibung").fill("Wartung der Heizungsanlage");
   await page.getByLabel("Einzelpreis netto in Euro").fill("480,50");
   await expect(page.getByRole("button", { name: /Angabe/ })).toBeHidden();
+  await expect(exampleNotice).toBeHidden();
   await expect(preview.getByRole("button", { name: "Beschreibung bearbeiten" })).toBeVisible();
   await capturePrMedia(page, "formular-vorschau");
 
@@ -49,6 +54,21 @@ test("fills an invoice with live preview, downloads the PDF and edits it again",
 
   await page.getByRole("link", { name: "Eingaben ändern" }).click();
   await expect(page.getByLabel("Firma oder Name")).toHaveValue("Hofmann Bau GmbH");
+  await expect(page.getByText("Trag sie bei Bedarf neu ein: Kostenstelle.")).toBeVisible();
+  await capturePrMedia(page, "interne-angaben");
+});
+
+test("builds the preview again after its fonts failed to load", async ({ page }) => {
+  await page.goto("/vorlagen/demo/rechnung");
+  await page.route("**/api/v1/fonts/demo", (route) => route.fulfill({ status: 500 }), { times: 1 });
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  const failure = page.getByText("Die Vorschau konnte nicht aktualisiert werden.");
+  await expect(failure).toBeVisible({ timeout: 30_000 });
+  await page.getByLabel("Firma oder Name").fill("Hofmann Bau GmbH");
+  await expect(page.getByRole("button", { name: "Firma oder Name bearbeiten" }).first()).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(failure).toBeHidden();
 });
 
 test("links the active invoice field to its position in the preview across steps", async ({ page }) => {

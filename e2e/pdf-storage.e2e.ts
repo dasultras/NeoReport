@@ -46,7 +46,7 @@ test("denies stored PDFs to signed-out visitors and other users", async ({ page,
   try {
     expect((await visitor.request.get(`/api/v1/renders/${renderId}/pdf`)).status()).toBe(401);
     await visitor.goto(`/fertig/${renderId}`);
-    await expect(visitor).toHaveURL(/\/anmelden$/);
+    await expect(visitor).toHaveURL(/\/anmelden\?ziel=/);
   } finally {
     await visitor.close();
   }
@@ -97,6 +97,6 @@ test("asks for sign-in when the session ends on the open completion page", async
   await page.context().clearCookies();
   await page.getByRole("link", { name: "Eingaben ändern" }).click();
 
-  await expect(page).toHaveURL("/anmelden");
+  await expect(page).toHaveURL(/\/anmelden\?ziel=/);
   await expect(page.getByRole("button", { name: "Mit Single Sign-on anmelden" })).toBeVisible();
 });

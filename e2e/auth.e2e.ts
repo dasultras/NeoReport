@@ -20,6 +20,7 @@ test("signs in via single sign-on and signs out again", async ({ page }) => {
   await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
   await capturePrMedia(page, "angemeldet");
   expect(await (await page.request.get("/api/v1/me")).json()).toEqual({
+    id: expect.any(String),
     name: "Alice Example",
     email: "alice@neoreport.local",
     role: "member",
@@ -48,6 +49,18 @@ test("asks for confirmation after OIDC without sending the setup secret through 
   await page.getByRole("button", { name: "Als ersten Admin einrichten" }).click();
   await expect(page.getByRole("alert")).toContainText("Einrichtung fehlgeschlagen");
   expect((await (await page.request.get("/api/v1/me")).json()).role).toBe("member");
+});
+
+test("asks the server again after a failed start instead of showing the sign-in page", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
+  await page.route("**/api/v1/me", (route) => route.fulfill({ status: 503, json: { error: "unavailable" } }));
+  await page.reload();
+  await expect(page.getByText("Deine Anmeldung konnte nicht geprüft werden.")).toBeVisible();
+  await page.unrouteAll();
+  await page.getByRole("button", { name: "Erneut versuchen" }).click();
+  await expect(page.getByRole("banner").getByText("Alice Example")).toBeVisible();
 });
 
 test("shows a sign-in error and keeps the sign-in button focused during a retry", async ({ page }) => {

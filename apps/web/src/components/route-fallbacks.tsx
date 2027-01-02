@@ -9,6 +9,11 @@ import { useDocumentTitle } from "@/lib/document-title";
 export const page = "mx-auto max-w-7xl px-4 pt-6 pb-8 md:px-6 md:pt-8 md:pb-12";
 export const resultGrid = "grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]";
 
+// WHY: runs per mounted h1, so a button that unmounts itself also hands focus to the new heading
+export function focusHeading(heading: HTMLHeadingElement | null) {
+  heading?.focus({ preventScroll: true });
+}
+
 export function NotFound() {
   useDocumentTitle("Seite nicht gefunden");
 

@@ -69,12 +69,7 @@ export async function dvelopUser(c: Context<AppEnv>, platform?: AppEnv["Variable
   const isClient = path === clientPath;
   if (!platformUserId && (await loginPolicy(database))?.requireOidc) {
     if (isClient) {
-      const search = new URLSearchParams({
-        dvelopRepo: c.req.query("repoId") ?? "",
-        dvelopDoc: c.req.query("docId") ?? "",
-        mode: c.req.query("mode") === "edit" ? "edit" : "create",
-      });
-      return c.redirect(`${dvelop.appPath}/anmelden?${search}`, 302);
+      return c.redirect(`${dvelop.appPath}/anmelden?${new URLSearchParams({ ziel: clientRedirect(c) })}`, 302);
     }
     c.header("X-NeoReport-Login", "oidc");
     return c.json({ error: "OIDC sign-in required" }, 401);

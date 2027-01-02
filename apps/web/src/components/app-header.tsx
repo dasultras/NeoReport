@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { adminPages, appBase, authClient, me } from "@/lib/api";
+import { endDrafts } from "@/lib/drafts";
 
 type User = NonNullable<Awaited<typeof me>>;
 
@@ -36,6 +37,7 @@ function initials(name: string): string {
 
 async function signOut() {
   await authClient.signOut();
+  endDrafts();
   location.assign(`${appBase}anmelden`);
 }
 
