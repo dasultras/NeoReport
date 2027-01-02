@@ -13,9 +13,15 @@ const dvelopTmp = join(tmpdir(), "neoreport-e2e-dvelop");
 export const webhookSecret = "e2e-webhook-secret";
 export const pdfStorageDir = join(tmpdir(), "neoreport-e2e-pdfs");
 
+const paperless = process.env.E2E_DMS !== "none";
+const events = process.env.E2E_EVENTS !== "0";
+const buildWeb = process.env.E2E_SKIP_WEB_BUILD !== "1";
+
 export default defineConfig({
   globalSetup: "./setup.ts",
   testMatch: "*.e2e.ts",
+  testIgnore: [...(paperless ? [] : ["dms-paperless.e2e.ts"]), ...(events ? [] : ["camel.e2e.ts", "events.e2e.ts"])],
+  workers: process.env.E2E_WORKERS ? Number(process.env.E2E_WORKERS) : undefined,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   // WHY: every form starts the PDF viewer and the Typst compiler, so flows with several forms outlast the default 30 s when browsers share few cores
@@ -30,8 +36,8 @@ export default defineConfig({
   webServer: [
     {
       command: [
-        "PAPERLESS_TOKEN=$(bun e2e/paperless.ts) && export PAPERLESS_TOKEN",
-        "bun run --cwd apps/web build",
+        ...(paperless ? ["PAPERLESS_TOKEN=$(bun e2e/paperless.ts) && export PAPERLESS_TOKEN"] : []),
+        ...(buildWeb ? ["bun run --cwd apps/web build"] : []),
         `bun e2e/templates.ts ${templateRepo}`,
         "bun --no-env-file apps/api/src/index.ts",
       ].join(" && "),
@@ -43,8 +49,7 @@ export default defineConfig({
         TEMPLATE_REPOSITORIES: JSON.stringify([
           { id: "demo", name: "Demo", url: `file://${templateRepo}`, webhookSecret },
         ]),
-        DMS_ADAPTER: "paperless",
-        PAPERLESS_URL: paperlessUrl,
+        ...(paperless ? { DMS_ADAPTER: "paperless", PAPERLESS_URL: paperlessUrl } : {}),
         PDF_STORAGE_DIR: pdfStorageDir,
       },
     },
@@ -68,7 +73,7 @@ export default defineConfig({
         DVELOP_BASE_URL: fakeDvelopUrl,
         DVELOP_APP_PATH: dvelopAppPath,
         PDF_STORAGE_DIR: join(dvelopTmp, "pdfs"),
-        RABBITMQ_URL: "amqp://guest:guest@127.0.0.1:5672",
+        ...(events ? { RABBITMQ_URL: "amqp://guest:guest@127.0.0.1:5672" } : {}),
       },
     },
   ],

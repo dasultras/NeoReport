@@ -1,6 +1,8 @@
 import { type Page, expect, test } from "@playwright/test";
 import { capturePrMedia } from "./pr-media";
 
+test.describe.configure({ mode: "parallel" });
+
 const form = "/vorlagen/demo/rechnung";
 const signIn = (page: Page) => page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
 const customer = (page: Page) => page.getByLabel("Firma oder Name");

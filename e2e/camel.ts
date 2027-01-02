@@ -36,6 +36,7 @@ export async function startCamel(routes: string, secret: string, url: string, fo
     container.stdout.on("data", (chunk) => (log += chunk));
     container.stderr.on("data", (chunk) => (log += chunk));
   };
+  const mavenCache = process.env.CAMEL_MAVEN_CACHE;
   attach(
     "run",
     "--name",
@@ -46,6 +47,7 @@ export async function startCamel(routes: string, secret: string, url: string, fo
     `${camelDir}:/camel:ro`,
     "-v",
     `${data}:/data`,
+    ...(mavenCache ? ["-v", `${mavenCache}:/home/ubuntu/.m2:ro`] : []),
     "-w",
     "/camel",
     "-e",

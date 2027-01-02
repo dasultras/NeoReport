@@ -6,6 +6,8 @@ import { invoice } from "./fixtures";
 import { paperlessToken, paperlessUrl } from "./paperless";
 import { capturePrMedia } from "./pr-media";
 
+test.describe.configure({ mode: "parallel" });
+
 async function paperless(request: APIRequestContext, path: string) {
   const response = await request.get(`${paperlessUrl}${path}`, {
     headers: { Authorization: `Token ${await paperlessToken()}` },
@@ -173,4 +175,71 @@ test("rejects unknown DMS objects, foreign renders and download retries, and ope
   await expect(page.getByRole("heading", { level: 1, name: "Rechnung" })).toBeVisible();
   await expect(page.getByText("Die Angaben aus dem DMS konnten nicht geladen werden.")).toBeVisible();
   await expect(page.getByLabel("Firma oder Name")).toHaveValue("");
+});
+
+function recipient(name: string, nummer: string) {
+  return { ...invoice, kunde: { ...invoice.kunde, name }, rechnung: { ...invoice.rechnung, nummer } };
+}
+
+test("stores a serial letter in Paperless-ngx with one document per recipient", async ({ page }) => {
+  const run = Date.now();
+  const numbers = [`RE-SB-DMS-${run}-1`, `RE-SB-DMS-${run}-2`];
+  await page.goto("/");
+  await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();
+  await expect(page).toHaveTitle("Neues Dokument erstellen · NeoReport");
+
+  const response = await page.request.post("/api/v1/batches", {
+    data: {
+      templateRepoId: "demo",
+      templateId: "rechnung",
+      target: "create",
+      items: [
+        { payload: recipient("Hofmann Bau GmbH", numbers[0]!) },
+        { payload: recipient("Keller Haustechnik KG", numbers[1]!) },
+      ],
+    },
+  });
+  expect(response.status()).toBe(202);
+  const { batchId, items } = await response.json();
+  expect(items).toHaveLength(2);
+
+  await expect
+    .poll(async () => (await (await page.request.get(`/api/v1/batches/${batchId}`)).json()).pending, {
+      timeout: 60_000,
+    })
+    .toBe(0);
+  const batch = await (await page.request.get(`/api/v1/batches/${batchId}`)).json();
+  expect(batch).toMatchObject({ target: "create", dms: "paperless", total: 2, succeeded: 2, failed: 0 });
+
+  const token = await paperlessToken();
+  const titles = await Promise.all(
+    batch.items.map(async ({ id, dmsObjectId }: { id: string; dmsObjectId: string }) => {
+      const byTag = await page.request.get(
+        `${paperlessUrl}/api/documents/?tags__name__iexact=${encodeURIComponent(`neoreport:${id}`)}`,
+        { headers: { Authorization: `Token ${token}` } },
+      );
+      const { count, results } = await byTag.json();
+      expect(count).toBe(1);
+      expect(String(results[0].id)).toBe(dmsObjectId);
+      return results[0].title;
+    }),
+  );
+  expect(titles).toEqual(numbers);
+
+  const retry = await page.request.post(`/api/v1/batches/${batchId}/retry`, { data: {} });
+  expect(retry.status()).toBe(202);
+  expect(await retry.json()).toEqual({ batchId, retried: 0 });
+
+  const singleRetry = await page.request.post("/api/v1/dms/store", {
+    data: {
+      templateRepoId: "demo",
+      templateId: "rechnung",
+      payload: recipient("Hofmann Bau GmbH", numbers[0]!),
+      renderId: items[0].id,
+    },
+  });
+  expect(singleRetry.status()).toBe(404);
+
+  await page.goto(`/serienbrief/${batchId}`);
+  await expect(page.getByRole("table", { name: "Empfänger" }).getByText("Im DMS")).toHaveCount(2);
 });
