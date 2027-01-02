@@ -18,6 +18,8 @@ export default defineConfig({
   testMatch: "*.e2e.ts",
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
+  // WHY: every form starts the PDF viewer and the Typst compiler, so flows with several forms outlast the default 30 s when browsers share few cores
+  timeout: 60_000,
   reporter: [["list"], ["html", { open: "never" }]],
   use: {
     baseURL,

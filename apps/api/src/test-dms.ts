@@ -6,7 +6,7 @@ import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
 import { groupMember, localGroup } from "@neoreport/shared/db/schema";
 import { parseEnv } from "@neoreport/shared/env";
 import { makeSignature } from "better-auth/crypto";
-import { demoSource } from "./test-source";
+import { cloneDemo } from "./test-source";
 import { loadTemplateRepo, render } from "./templates";
 
 export async function setupDms() {
@@ -47,7 +47,7 @@ export async function setupDms() {
   const [group] = await database.insert(localGroup).values({ key: "hr", name: "Personal" }).returning();
   await database.insert(groupMember).values([writer, colleague].map(({ userId }) => ({ groupId: group!.id, userId })));
 
-  const repo = await loadTemplateRepo(demoSource, workDir);
+  const repo = await loadTemplateRepo(await cloneDemo(join(workDir, "source")), workDir);
   repo.access.clear();
   repo.access.set("templates/rechnung/access.json", { hr: ["use"] });
   const payload: Record<string, unknown> = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();

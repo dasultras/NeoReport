@@ -12,6 +12,7 @@ import { machineKeyConfigIds } from "./auth";
 import { type AppEnv, renderOwner, requireAction, requireWriter } from "./rbac";
 import { membership, canWrite } from "./membership";
 import { auditAccess } from "./audit";
+import { configuredSources } from "./sources";
 import { activeGroups, usableTemplate } from "./template-access";
 import { payloadMaxBytes, render, templateRepos, validatePayload } from "./templates";
 
@@ -26,6 +27,7 @@ type BatchDeps = {
   dms?: DmsAdapter;
   pdfs: PdfStore;
   publishEvent?: PublishRenderEvent;
+  templatesReady?: Promise<void>;
 };
 
 async function batchTemplate(
@@ -123,6 +125,8 @@ export async function startBatchWorker(deps: BatchDeps): Promise<void> {
   await deps.boss.createQueue(queue, { retryLimit, retryDelay: 2, retryBackoff: true, deadLetter: deadLetterQueue });
   await deps.boss.work(queue, { perJobResults: true }, async ([job]: Job<BatchJob>[]) => {
     if (!job) return [];
+    // WHY: until their templates are loaded, items only fail and use up their retries
+    await deps.templatesReady;
     try {
       await runBatchItem(deps, job.data);
       return [{ id: job.id, status: "completed" }];
@@ -232,6 +236,10 @@ const createBatchRoute = createRoute({
         },
       },
     },
+    503: {
+      description: "Template repository not loaded at the moment, nothing was queued; retry later",
+      content: { "application/json": { schema: errorSchema } },
+    },
   },
 });
 
@@ -311,7 +319,11 @@ const batchPdfRoute = createRoute({
     },
     401: { description: "No session" },
     404: {
-      description: "Unknown item, PDF not ready, expired or evicted",
+      description: "Unknown item or template, PDF not ready, expired or evicted",
+      content: { "application/json": { schema: errorSchema } },
+    },
+    503: {
+      description: "PDF stored, but its template repository is not loaded at the moment; retry later",
       content: { "application/json": { schema: errorSchema } },
     },
   },
@@ -452,6 +464,8 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
       const apiKeyId = c.get("apiKeyId");
       if (apiKeyId && target === "create") return c.json({ error: "Forbidden" }, 403);
       const repo = templateRepos.get(templateRepoId);
+      if (!repo && (await configuredSources(database)).has(templateRepoId))
+        return c.json({ error: "Template repository not loaded, retry later" }, 503);
       if (!repo) return c.json({ error: "Unknown template repository" }, 404);
       const template = usableTemplate(repo, templateId, c.get("templateGroups"));
       if (!template) return c.json({ error: "Unknown template" }, 404);
@@ -567,10 +581,10 @@ export function batchRoutes({ boss, database, dms, pdfs }: BatchDeps) {
             eq(renders.status, "succeeded"),
           ),
         );
-      const pdf =
-        row &&
-        usableTemplate(templateRepos.get(row.templateRepoId), row.templateId, c.get("templateGroups")) &&
-        (await pdfs.read(row.id));
+      const repo = row && templateRepos.get(row.templateRepoId);
+      const pdf = row && usableTemplate(repo, row.templateId, c.get("templateGroups")) && (await pdfs.read(row.id));
+      if (row && !repo && (await pdfs.has(row.id)) && (await configuredSources(database)).has(row.templateRepoId))
+        return c.json({ error: "Template repository not loaded, retry later" }, 503);
       if (!row || !pdf) return c.json({ error: "Unknown item or PDF not available" }, 404);
       return c.body(pdf, 200, pdfHeaders(row.fileName));
     })

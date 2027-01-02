@@ -23,7 +23,7 @@
     "db:migrate": "bun run --filter @neoreport/shared db:migrate",
     "admin:setup": "bun apps/api/src/admin-setup.ts",
     "admin:recover": "bun apps/api/src/oidc-recover.ts",
-    "init-env": "bun dev/init-env.ts"
+    "init-env": "bun --no-env-file dev/init-env.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

@@ -120,6 +120,17 @@ async function request(id: string, body?: object, preview?: string) {
   });
 }
 
+test("names the template and place when a submitted schema would leak internal fields", async () => {
+  const branch = "mcp/internal";
+  await createProjectBranch(repo, author.id, branch);
+  const schema = { "x-template-id": "letter", else: { properties: { note: { "x-internal": true } } } };
+  await writeProjectFile(repo, author.id, branch, from + "/schema.json", JSON.stringify(schema));
+  const { commitSha } = await commitProjectBranch(repo, groups, author.id, branch, "Internal", author, false);
+  await expect(submitProjectBranch(db, repo, author.id, branch, commitSha)).rejects.toThrow(
+    `Invalid ${from}/schema.json: x-internal is only supported in properties and items, not at #/else/properties/note`,
+  );
+});
+
 test("only a clean committed branch can submit and access policy changes never reach review", async () => {
   const branch = "mcp/untrusted";
   const { baseCommitSha } = await createProjectBranch(repo, author.id, branch);
