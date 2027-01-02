@@ -193,8 +193,8 @@ const formularRoute = createRoute({
   loader: async ({ params: { templateRepoId, templateId }, deps }) => {
     const { dmsObjectId, dokument, repoId, docId, bindingId, version } = deps;
     const userId = (await me)!.id;
-    const linkedKey = draftKey(userId, [templateRepoId, templateId, deps]);
-    const saved = readDraft(linkedKey);
+    const key = draftKey(userId, [templateRepoId, templateId, deps]);
+    const saved = readDraft(key);
     const [template, dms, document] = await Promise.all([
       api.api.v1.templates[":templateRepoId"][":templateId"]
         .$get({ param: { templateRepoId, templateId } })
@@ -229,22 +229,22 @@ const formularRoute = createRoute({
       typeof document === "object" && document.templateRepoId === templateRepoId && document.templateId === templateId
         ? document.payload
         : (dmsPrefill?.payload ?? (dvelop?.kind === "ready" ? dvelop.payload : undefined));
-    // WHY: a form opened without its DMS data is the blank form, its inputs must not cover that data later
-    const key = source || saved ? linkedKey : draftKey(userId, [templateRepoId, templateId, {}]);
-    const draft = saved ?? readDraft(key);
-    // WHY: a draft based on older DMS data would silently bring that data back
-    const outdated = source && draft && JSON.stringify(draft.source) !== JSON.stringify(source);
+    // WHY: a draft would silently bring back older DMS data, or put a field the template has dropped into the PDF
+    const outdated =
+      (source && JSON.stringify(saved?.source) !== JSON.stringify(source)) ||
+      JSON.stringify(saved?.schema) !== JSON.stringify(schema);
+    const draft = outdated ? undefined : saved;
     return {
       templatePath: path,
       schema: schema as RJSFSchema,
       example,
       // WHY: inputs of an imported PDF exist only in this tab and the DMS may be down, then the draft still has them
-      source: source ?? draft?.source,
+      source: source ?? saved?.source,
       draftKey: key,
-      draft: outdated ? undefined : draft,
+      draft,
       dms: dmsStatus,
       prefill: dmsPrefill,
-      prefillFailed: Boolean(dmsObjectId && dmsStatus.enabled && !prefill?.ok && !saved),
+      prefillFailed: Boolean(dmsObjectId && dmsStatus.enabled && !prefill?.ok && !draft),
       dvelop,
     };
   },

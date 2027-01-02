@@ -768,6 +768,18 @@ describe("re-edit as new version", () => {
     expect(fake.state.objects.get(created.objectId)?.versions).toHaveLength(2);
   });
 
+  test("a session that d.velop ends during the request points to d.velop instead of the OIDC sign-in", async () => {
+    const { objectId } = await read<Stored>(await store(fakeSessions.writer, { renderId: crypto.randomUUID() }));
+    fake.state.expireVersionRead = true;
+    try {
+      const response = await call(fakeSessions.writer, `${objects}/${objectId}/envelope`);
+      expect(response.status).toBe(401);
+      expect(response.headers.get("X-NeoReport-Login")).toBe("dvelop");
+    } finally {
+      fake.state.expireVersionRead = false;
+    }
+  });
+
   test("a PDF without NeoReport envelope answers 422", async () => {
     const response = await call(fakeSessions.writer, `${objects}/${fakeObjects.plainPdf}/envelope`);
 

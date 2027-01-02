@@ -104,3 +104,79 @@ test("never shows a draft to another account, in the same tab or in one left ope
     }),
   );
 });
+
+test("never carries a field into the PDF that the template has dropped since", async ({ page }) => {
+  await page.goto(`${form}?schritt=2`);
+  await signIn(page);
+  await page.getByLabel("Kostenstelle").fill("4711");
+  await page.reload();
+  await expect(page.getByLabel("Kostenstelle")).toHaveValue("4711");
+
+  await page.route("**/api/v1/templates/demo/rechnung", async (route) => {
+    const response = await route.fetch();
+    const template = await response.json();
+    delete template.schema.properties.rechnung.properties.kostenstelle;
+    await route.fulfill({ response, json: template });
+  });
+  await page.reload();
+  await expect(page.getByLabel("Rechnungsnummer")).toBeVisible();
+  await expect(notice(page)).toBeHidden();
+  expect(await storedInTab(page)).not.toContain("4711");
+});
+
+test("keeps the inputs of two documents apart while the DMS is down", async ({ page }) => {
+  await page.route("**/prefill?*", (route) => route.fulfill({ status: 502, json: { error: "down" } }));
+  await page.goto(`${form}?dmsObjectId=42`);
+  await signIn(page);
+  await customer(page).fill("Hofmann Bau GmbH");
+  await page.goto(`${form}?dmsObjectId=43`);
+  await expect(customer(page)).toHaveValue("");
+  await page.goto(`${form}?dmsObjectId=42`);
+  await expect(customer(page)).toHaveValue("Hofmann Bau GmbH");
+});
+
+test("keeps newer inputs when an earlier PDF is finished late", async ({ page }) => {
+  const { promise: answer, resolve: finish } = Promise.withResolvers<void>();
+  await page.route("**/api/v1/render", async (route) => {
+    await answer;
+    await route.fulfill({ status: 200, headers: { "X-Render-Id": crypto.randomUUID() }, body: "" });
+  });
+  await page.goto(form);
+  await signIn(page);
+  await customer(page).fill("Hofmann Bau GmbH");
+  await page.getByLabel("Straße und Hausnummer").fill("Am Werkhof 7");
+  await page.getByLabel("PLZ").fill("54321");
+  await page.getByLabel("Ort *", { exact: true }).fill("Beispielstadt");
+  await page.getByRole("button", { name: "Weiter" }).click();
+  await page.getByLabel("Rechnungsnummer").fill("RE-2026-0001");
+  await page.getByLabel("Rechnungsdatum").fill("2026-12-10");
+  await page.getByRole("button", { name: "Weiter" }).click();
+  await page.getByLabel("Beschreibung").fill("Wartung");
+  await page.getByLabel("Einzelpreis netto in Euro").fill("480,50");
+  await page.getByRole("button", { name: "PDF erzeugen" }).first().click();
+
+  await page.getByRole("link", { name: "Serienbrief" }).click();
+  await page.getByRole("link", { name: "Dokument erstellen" }).click();
+  await page.getByRole("link", { name: /^Rechnung/ }).click();
+  await customer(page).fill("Muster AG");
+  finish();
+  await expect(page).toHaveURL(/\/fertig\//);
+  expect(await storedInTab(page)).toContain("Muster AG");
+});
+
+test("opens the app although the browser storage is full", async ({ page }) => {
+  await page.addInitScript(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage) throw new DOMException("full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+  });
+  await page.goto(form);
+  await signIn(page);
+  await customer(page).fill("Hofmann Bau GmbH");
+  await page.getByRole("button", { name: /^Benutzermenü/ }).click();
+  await page.getByRole("menuitem", { name: "Abmelden" }).click();
+  await expect(page.getByRole("button", { name: "Mit Single Sign-on anmelden" })).toBeVisible();
+  expect(await storedInTab(page)).not.toContain("Hofmann");
+});

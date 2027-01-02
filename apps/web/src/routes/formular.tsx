@@ -214,9 +214,9 @@ function TemplateForm({
     const renderId = retryRenderId.current;
     // WHY: an imported PDF exists only in this tab, even its untouched inputs must survive a reload
     if (search.dokument || alterationText || renderId || !sameInputs(formData, initialFormData)) {
-      writeDraft(draftKey, { source, formData, alterationText, renderId });
+      writeDraft(draftKey, { schema, source, formData, alterationText, renderId });
     } else removeDraft(draftKey);
-  }, [draftKey, source, formData, initialFormData, alterationText, search.dokument]);
+  }, [draftKey, schema, source, formData, initialFormData, alterationText, search.dokument]);
 
   useEffect(() => {
     if (!prefillFailed) return;
@@ -311,7 +311,7 @@ function TemplateForm({
       .catch(() => undefined);
     const renderId = response?.ok ? response.headers.get("X-Render-Id") : null;
     if (renderId) {
-      removeDraft(draftKey);
+      removeDraft(draftKey, formData);
       await navigate({ to: "/fertig/$documentId", params: { documentId: renderId } });
       return;
     }
@@ -327,7 +327,7 @@ function TemplateForm({
   async function store(dmsAdapter: string) {
     setStoring(true);
     retryRenderId.current ??= crypto.randomUUID();
-    writeDraft(draftKey, { source, formData, alterationText, renderId: retryRenderId.current });
+    writeDraft(draftKey, { schema, source, formData, alterationText, renderId: retryRenderId.current });
     const response = await api.api.v1.dms.store
       .$post({
         json: {
@@ -359,7 +359,7 @@ function TemplateForm({
         return;
       }
       if (alfresco && isRecord(failure) && failure.partial === true) {
-        removeDraft(draftKey);
+        removeDraft(draftKey, formData);
         setWriteIssue(
           "Das PDF ist gespeichert. Prüfe die Metadaten und die Sperre in Alfresco, bevor du weiterarbeitest.",
         );
@@ -375,7 +375,7 @@ function TemplateForm({
       return;
     }
     const stored = await response.json();
-    removeDraft(draftKey);
+    removeDraft(draftKey, formData);
     const document = saveDocument({
       templateRepoId,
       templateId,
@@ -447,7 +447,7 @@ function TemplateForm({
         return;
       }
       const stored = await response.json();
-      removeDraft(draftKey);
+      removeDraft(draftKey, formData);
       const document = saveDocument({
         templateRepoId,
         templateId,

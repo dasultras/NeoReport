@@ -93,7 +93,7 @@ Für die Verwaltung brauchst du eine OIDC-Anmeldung und eine lokale Rolle mit de
 - **Textbausteine für Fachabteilungen:** Wahlweise Typst oder Markdown (gerendert via `cmarker`, nie `eval()`), nutzbar ohne Typst-Kenntnisse.
 - **KI-Agents (MCP):** Entwickler arbeiten direkt im Repo, alle anderen per MCP-Server (z. B. Claude Code, Cursor) auf eigenen Projekt-Branches — inkl. 1:1-Migration von Altlasten nach Typst und Vorschau über die Typst-CLI.
 - **Headless API & Web-UI:** `POST /api/v1/render` erzeugt aus `templateRepoId`, `templateId` und dem JSON-Payload ein PDF/A-3b. Das Frontend generiert Eingabemasken automatisch aus `schema.json` und startet leer, per API/Link vorausgefüllt oder per Drag & Drop eines bestehenden PDF/A-3.
-- **Entwurf im Browser:** Das Formular merkt sich Eingaben im `sessionStorage` des Tabs. Sie überstehen eine abgelaufene Sitzung und das Neuladen. NeoReport löscht den Entwurf, sobald das PDF erzeugt oder abgelegt ist, die Person sich abmeldet oder im selben Tab ein anderes Konto angemeldet ist. Der Browser löscht ihn beim Schließen des Tabs. Ändern sich inzwischen die Daten im DMS, gelten die neuen Daten und der Entwurf entfällt.
+- **Entwurf im Browser:** Das Formular merkt sich Eingaben im `sessionStorage` des Tabs. Sie überstehen eine abgelaufene Sitzung und das Neuladen. NeoReport löscht den Entwurf, sobald das PDF erzeugt oder abgelegt ist, die Person sich abmeldet oder im selben Tab ein anderes Konto angemeldet ist. Der Browser löscht ihn beim Schließen des Tabs. Ändern sich inzwischen das Formular der Vorlage oder die Daten im DMS, gilt der neue Stand und der Entwurf entfällt.
 
 ## 3. Rendering, Fonts & PDF/A-3-Envelope
 

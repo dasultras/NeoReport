@@ -1,7 +1,14 @@
+import type { RJSFSchema } from "@rjsf/utils";
 import { appBase } from "@/lib/api";
 
 type FormData = Record<string, unknown>;
-export type Draft = { source?: FormData; formData: FormData; alterationText?: string; renderId?: string };
+export type Draft = {
+  schema: RJSFSchema;
+  source?: FormData;
+  formData: FormData;
+  alterationText?: string;
+  renderId?: string;
+};
 
 const prefix = `${appBase}draft:`;
 const signOutKey = `${appBase}sign-out`;
@@ -29,21 +36,35 @@ export function writeDraft(key: string, draft: Draft) {
   }
 }
 
-export function removeDraft(key: string) {
+export function removeDraft(key: string, sent?: FormData) {
+  const draft = sent && readDraft(key);
+  // WHY: a slow request may finish after the person has reopened and changed the form
+  if (draft && JSON.stringify(draft.formData) !== JSON.stringify(sent)) return;
   sessionStorage.removeItem(key);
 }
 
-export function keepDrafts(userId?: string) {
-  if (userId) localStorage.setItem(accountKey, userId);
-  const own = scope(userId);
-  for (const key of Object.keys(sessionStorage)) {
-    if (key.startsWith(prefix) && !key.startsWith(own)) sessionStorage.removeItem(key);
+function tellTabs(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // WHY: a full storage must not take the app down
   }
 }
 
+function removeDrafts(kept?: string) {
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith(prefix) && !(kept && key.startsWith(kept))) sessionStorage.removeItem(key);
+  }
+}
+
+export function keepDrafts(userId?: string) {
+  if (userId) tellTabs(accountKey, userId);
+  removeDrafts(scope(userId));
+}
+
 export function endDrafts() {
-  localStorage.setItem(signOutKey, String(Date.now()));
-  keepDrafts();
+  tellTabs(signOutKey, String(Date.now()));
+  removeDrafts();
 }
 
 // WHY: other tabs and the back/forward cache still show the inputs of whoever was signed in before
