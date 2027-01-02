@@ -208,7 +208,8 @@ function dmsError(
   error: unknown,
   operation: "launch" | "envelope" | "prefill" | { phase: "store" | "lookup" | "replay"; renderId: string },
 ) {
-  if (error instanceof DmsSessionExpiredError) return c.body(null, 401);
+  // WHY: the NeoReport session is still valid, so the sign-in page would lead straight back here in a loop
+  if (error instanceof DmsSessionExpiredError) return c.body(null, 401, { "X-NeoReport-Login": "dms" });
   if (error instanceof DmsPermissionError) return c.body(null, 403);
   const missing = error instanceof DmsNotFoundError;
   if (operation === "launch") return c.body(null, missing ? 404 : 502);

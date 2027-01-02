@@ -18,6 +18,7 @@ export const actionErrors = {
   },
   dmsStore: {
     title: "Das PDF konnte nicht im DMS abgelegt werden.",
+    401: "Das DMS hat deine Anmeldung abgelehnt. Sichere deine Eingaben als PDF und melde dich neu an.",
     403: readOnly,
     404: "Kein DMS eingerichtet, oder die Vorlage gibt es nicht mehr.",
     409: "Im DMS hat sich inzwischen etwas geändert. Versuch es noch einmal, das PDF wird nicht doppelt abgelegt.",
