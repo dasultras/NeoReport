@@ -1,3 +1,4 @@
+import { isRecord } from "@neoreport/shared/migrate";
 import type { RJSFSchema } from "@rjsf/utils";
 import { appBase } from "@/lib/api";
 
@@ -26,17 +27,32 @@ export function draftKey(userId: string, form: unknown): string {
   return scope(userId) + JSON.stringify(form);
 }
 
+// WHY: JSON leaves out cleared fields, and the restored form would fill them with their default again
+const cleared = "\u0000cleared";
+
+function restoreCleared(value: unknown): unknown {
+  if (value === cleared) return undefined;
+  if (Array.isArray(value)) return value.map(restoreCleared);
+  return isRecord(value)
+    ? Object.fromEntries(Object.entries(value).map(([key, child]) => [key, restoreCleared(child)]))
+    : value;
+}
+
 export function readDraft(key: string): Draft | undefined {
   const saved = sessionStorage.getItem(key);
-  return saved ? JSON.parse(saved) : undefined;
+  return saved ? (restoreCleared(JSON.parse(saved)) as Draft) : undefined;
 }
 
 export function writeDraft(key: string, draft: Draft) {
   if (!shared) return;
   try {
-    sessionStorage.setItem(key, JSON.stringify(draft));
+    sessionStorage.setItem(
+      key,
+      JSON.stringify(draft, (_, value: unknown) => (value === undefined ? cleared : value)),
+    );
   } catch {
-    // WHY: a full storage must not take the open form down
+    // WHY: a full storage must not take the open form down, and an older draft is worse than none
+    sessionStorage.removeItem(key);
   }
 }
 

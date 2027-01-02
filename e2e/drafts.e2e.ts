@@ -56,6 +56,17 @@ test("restores the inputs after leaving and reloading the form until the draft i
   await expect(notice(page)).toBeHidden();
 });
 
+test("keeps a cleared field empty instead of restoring its default", async ({ page }) => {
+  await page.goto(`${form}?schritt=4`);
+  await signIn(page);
+  const days = page.getByLabel("Zahlungsziel in Tagen");
+  await expect(days).toHaveValue("14");
+  await days.fill("");
+  await page.reload();
+  await expect(notice(page)).toBeVisible();
+  await expect(days).toHaveValue("");
+});
+
 test("deletes the drafts of every tab on sign-out", async ({ context, page }) => {
   await page.goto(form);
   await signIn(page);
