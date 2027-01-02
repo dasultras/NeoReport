@@ -74,7 +74,8 @@ jobs:
           build-args: BUILDKIT_DOCKERFILE_CHECK=error=true
           outputs: type=cacheonly
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # WHY: PR cache writes cost up to ~68s and evict main's shared GHA cache
+          cache-to: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' && 'type=gha,mode=max' || '' }}
 
   e2e:
     runs-on: ubuntu-latest

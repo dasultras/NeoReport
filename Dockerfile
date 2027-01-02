@@ -1,5 +1,7 @@
 FROM oven/bun:1.5.0-slim AS base
 WORKDIR /app
+
+FROM base AS deps
 COPY package.json bun.lock ./
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
@@ -8,8 +10,8 @@ COPY packages/adapter-dvelop/package.json ./packages/adapter-dvelop/
 COPY packages/adapter-paperless/package.json ./packages/adapter-paperless/
 COPY packages/shared/package.json ./packages/shared/
 
-FROM base AS build
-RUN bun install --frozen-lockfile
+FROM deps AS build
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile
 COPY tsconfig.base.json ./
 COPY apps ./apps
 COPY packages ./packages
@@ -32,7 +34,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates git openssh-client poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=typst /usr/local/bin/typst /usr/local/bin/typst
-RUN bun install --frozen-lockfile --production
+COPY --from=deps /app/ ./
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile --production
 COPY LICENSE ./
 COPY packages/adapter-alfresco ./packages/adapter-alfresco
 COPY packages/adapter-dvelop ./packages/adapter-dvelop
