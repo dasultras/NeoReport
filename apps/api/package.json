@@ -13,11 +13,11 @@
     "test": "bun test --isolate"
   },
   "dependencies": {
-    "@better-auth/api-key": "1.7.31",
-    "@better-auth/cimd": "1.7.31",
-    "@better-auth/mcp": "1.7.31",
-    "@hono/bun": "1.0.2",
-    "@hono/zod-openapi": "^1.6.4",
+    "@better-auth/api-key": "1.7.32",
+    "@better-auth/cimd": "1.7.32",
+    "@better-auth/mcp": "1.7.32",
+    "@hono/bun": "1.0.3",
+    "@hono/zod-openapi": "^1.7.3",
     "@modelcontextprotocol/server": "2.6.0",
     "@neoreport/adapter-alfresco": "workspace:*",
     "@neoreport/adapter-dvelop": "workspace:*",
@@ -26,9 +26,9 @@
     "@rjsf/utils": "^6.11.1",
     "@rjsf/validator-ajv8": "^6.11.1",
     "@scalar/hono-api-reference": "^0.12.34",
-    "better-auth": "^1.7.31",
+    "better-auth": "^1.7.32",
     "drizzle-orm": "^0.45.4",
-    "hono": "^5.0.3",
+    "hono": "^5.0.7",
     "pg-boss": "^12.43.0",
     "rabbitmq-client": "5.2.0"
   }
