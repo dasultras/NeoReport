@@ -196,19 +196,49 @@ test("keeps newer inputs when an earlier PDF is finished late", async ({ page })
   expect(await storedInTab(page)).toContain("Muster AG");
 });
 
-test("opens the app although the browser storage is full", async ({ page }) => {
-  await page.addInitScript(() => {
-    const setItem = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (key, value) {
-      if (this === localStorage) throw new DOMException("full", "QuotaExceededError");
-      setItem.call(this, key, value);
-    };
-  });
+test("leaves no draft for the next account when the browser storage is full", async ({ context, page }) => {
+  await context.route("**/*.wasm", (route) => route.abort());
   await page.goto(form);
   await signIn(page);
-  await customer(page).fill("Hofmann Bau GmbH");
+  const other = await context.newPage();
+  await other.goto(form);
+  await customer(other).fill("Hofmann Bau GmbH");
+  await page.evaluate(() => {
+    for (let size = 5_000_000; size >= 1; size = Math.floor(size / 2)) {
+      try {
+        localStorage.setItem(`voll-${size}`, "x".repeat(size));
+      } catch {
+        // The next smaller block may still fit
+      }
+    }
+  });
+
   await page.getByRole("button", { name: /^Benutzermenü/ }).click();
   await page.getByRole("menuitem", { name: "Abmelden" }).click();
-  await expect(page.getByRole("button", { name: "Mit Single Sign-on anmelden" })).toBeVisible();
-  expect(await storedInTab(page)).not.toContain("Hofmann");
+  await context.route("**/api/v1/me", async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    return route.fulfill({ response, json: { ...(await response.json()), id: "bob".repeat(20), name: "Bob Example" } });
+  });
+  await signIn(page);
+  await expect(other.getByRole("banner").getByText("Bob Example")).toBeVisible();
+  await expect(customer(other)).toHaveValue("");
+
+  await page.goto(form);
+  await customer(page).fill("Muster AG");
+  await Promise.all([page, other].map(async (tab) => expect(await storedInTab(tab)).not.toMatch(/Hofmann|Muster/)));
+});
+
+test("starts over when a late reload brings a template without a filled field", async ({ page }) => {
+  await withoutPreview(page);
+  await page.goto(`${form}?schritt=2`);
+  await signIn(page);
+  await page.getByLabel("Kostenstelle").fill("4711");
+  await dropCostCenter(page);
+  await page.evaluate(() =>
+    (window as unknown as { __TSR_ROUTER__: { invalidate(): void } }).__TSR_ROUTER__.invalidate(),
+  );
+  await expect(page.getByLabel("Kostenstelle")).toBeHidden();
+  await page.getByLabel("Rechnungsnummer").fill("RE-2026-0001");
+  expect(await storedInTab(page)).not.toContain("4711");
 });

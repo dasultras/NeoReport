@@ -176,6 +176,8 @@ function TemplateForm({
     const defaults = schemaUtils.getDefaultFormState(schema, payload);
     return defaults && !Array.isArray(defaults) ? defaults : {};
   };
+  // WHY: a later reload of the route may bring newer DMS data, which these inputs do not contain
+  const [draftSource] = useState(source);
   const [initialFormData] = useState(() => withDefaults(source));
   const [formData, setFormData] = useState(() => (draft ? withDefaults(draft.formData) : initialFormData));
   const [restored] = useState(
@@ -214,9 +216,9 @@ function TemplateForm({
     const renderId = retryRenderId.current;
     // WHY: an imported PDF exists only in this tab, even its untouched inputs must survive a reload
     if (search.dokument || alterationText || renderId || !sameInputs(formData, initialFormData)) {
-      writeDraft(draftKey, { schema, source, formData, alterationText, renderId });
+      writeDraft(draftKey, { schema, source: draftSource, formData, alterationText, renderId });
     } else removeDraft(draftKey);
-  }, [draftKey, schema, source, formData, initialFormData, alterationText, search.dokument]);
+  }, [draftKey, schema, draftSource, formData, initialFormData, alterationText, search.dokument]);
 
   useEffect(() => {
     if (!prefillFailed) return;
@@ -327,7 +329,7 @@ function TemplateForm({
   async function store(dmsAdapter: string) {
     setStoring(true);
     retryRenderId.current ??= crypto.randomUUID();
-    writeDraft(draftKey, { schema, source, formData, alterationText, renderId: retryRenderId.current });
+    writeDraft(draftKey, { schema, source: draftSource, formData, alterationText, renderId: retryRenderId.current });
     const response = await api.api.v1.dms.store
       .$post({
         json: {
@@ -794,7 +796,8 @@ export function FormularPage() {
 
   return (
     <TemplateForm
-      key={`${draftKey}:${discarded}`}
+      // WHY: inputs of an older template may hold a field that the new one no longer shows or marks as internal
+      key={JSON.stringify([draftKey, discarded, template.schema])}
       templateRepoId={templateRepoId}
       templateId={templateId}
       {...template}

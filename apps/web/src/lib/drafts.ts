@@ -14,6 +14,9 @@ const prefix = `${appBase}draft:`;
 const signOutKey = `${appBase}sign-out`;
 const accountKey = `${appBase}account`;
 
+// INVARIANT: without the signal between tabs, a draft could outlive its person, so this tab keeps none
+let shared = true;
+
 // INVARIANT: drafts hold personal data; person and last sign-out are part of the key, so no other draft is ever found
 function scope(userId?: string) {
   return `${prefix}${localStorage.getItem(signOutKey) ?? ""}:${userId ? `${userId}:` : ""}`;
@@ -29,6 +32,7 @@ export function readDraft(key: string): Draft | undefined {
 }
 
 export function writeDraft(key: string, draft: Draft) {
+  if (!shared) return;
   try {
     sessionStorage.setItem(key, JSON.stringify(draft));
   } catch {
@@ -47,11 +51,13 @@ export function removeDraft(key: string, sent?: Pick<Draft, "formData" | "altera
   sessionStorage.removeItem(key);
 }
 
+// WHY: a full storage still allows removing, which tells the other tabs just as well
 function tellTabs(key: string, value: string) {
   try {
     localStorage.setItem(key, value);
   } catch {
-    // WHY: a full storage must not take the app down
+    localStorage.removeItem(key);
+    shared = false;
   }
 }
 
@@ -63,7 +69,7 @@ function removeDrafts(kept?: string) {
 
 export function keepDrafts(userId?: string) {
   if (userId) tellTabs(accountKey, userId);
-  removeDrafts(scope(userId));
+  removeDrafts(shared ? scope(userId) : undefined);
 }
 
 export function endDrafts() {
