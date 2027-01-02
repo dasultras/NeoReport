@@ -235,9 +235,8 @@ test("starts over when a late reload brings a template without a filled field", 
   await signIn(page);
   await page.getByLabel("Kostenstelle").fill("4711");
   await dropCostCenter(page);
-  await page.evaluate(() =>
-    (window as unknown as { __TSR_ROUTER__: { invalidate(): void } }).__TSR_ROUTER__.invalidate(),
-  );
+  // WHY: this is what actions such as publishing a template do once they finish, even after the person has moved on
+  await page.evaluate("window.__TSR_ROUTER__.invalidate()");
   await expect(page.getByLabel("Kostenstelle")).toBeHidden();
   await page.getByLabel("Rechnungsnummer").fill("RE-2026-0001");
   expect(await storedInTab(page)).not.toContain("4711");
