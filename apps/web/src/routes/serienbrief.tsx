@@ -1,10 +1,12 @@
 import { isRecord } from "@neoreport/shared/migrate";
 import { createColumnHelper } from "@tanstack/react-table";
 import { Link, useLoaderData, useNavigate, useRouter } from "@tanstack/react-router";
+import type { RJSFSchema } from "@rjsf/utils";
 import type { InferResponseType } from "hono/client";
 import { ChevronLeft, CircleAlert, ClipboardPaste, Download, FileText, FileUp, RotateCcw, Send } from "lucide-react";
 import { type FormEvent, use, useEffect, useMemo, useRef, useState } from "react";
 import { DataTable, type DataTableFeatures } from "@/components/data-table";
+import { fieldPath, transformErrors, validator } from "@/components/rjsf";
 import { page } from "@/components/route-fallbacks";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -37,7 +39,7 @@ import { formatDateTime, formatNumber, formatRelative } from "@/lib/format";
 
 type Batch = InferResponseType<typeof api.api.v1.batches.$get, 200>[number];
 type Target = Batch["target"];
-type Detail = InferResponseType<typeof api.api.v1.batches.$post, 422>["details"][number];
+type Detail = InferResponseType<typeof api.api.v1.batches.$post, 422>["details"][number] & { title?: string };
 type Item = InferResponseType<(typeof api.api.v1.batches)[":batchId"]["$get"], 200>["items"][number];
 
 function BatchStatusBadge({ batch }: { batch: Pick<Batch, "pending" | "failed" | "cancelled"> }) {
@@ -127,6 +129,24 @@ function parseRecipients(text: string): Record<string, unknown>[] | undefined {
   }
 }
 
+const maxRecipients = 200;
+
+function recipientErrors(payloads: Record<string, unknown>[], schema: RJSFSchema): Detail[] {
+  return payloads.flatMap((payload, index) =>
+    validator
+      .validateFormData(payload, schema, undefined, (errors) => transformErrors(errors, schema))
+      .errors.map((error) => ({
+        index,
+        title: error.title,
+        property: fieldPath(error),
+        message:
+          error.name === "type" && error.params.type === "string"
+            ? "Gib einen Text in Anführungszeichen ein."
+            : error.message,
+      })),
+  );
+}
+
 export function SerienbriefPage() {
   const { templates, dms, batches } = useLoaderData({ from: "/app/serienbrief" });
   const canWrite = use(me)?.role !== "reader";
@@ -140,6 +160,8 @@ export function SerienbriefPage() {
   const [recipientsError, setRecipientsError] = useState<string>();
   const [details, setDetails] = useState<Detail[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  // WHY: resending the same ID after a lost response returns the running batch instead of starting a second one
+  const attempt = useRef({ inputs: "", batchId: "" });
   const headingRef = useRef<HTMLHeadingElement>(null);
   useDocumentTitle("Serienbrief");
   useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
@@ -187,26 +209,43 @@ export function SerienbriefPage() {
     event.preventDefault();
     if (!canWrite) return;
     const payloads = parseRecipients(recipients);
-    setRecipientsError(payloads ? undefined : "Gib ein JSON-Array mit mindestens einem Objekt pro Empfänger an.");
+    const problem = !payloads
+      ? "Gib ein JSON-Array mit mindestens einem Objekt pro Empfänger an."
+      : payloads.length > maxRecipients
+        ? `Erlaubt sind höchstens ${maxRecipients} Empfänger, hier sind es ${formatNumber(payloads.length)}. Teile sie auf mehrere Serienbriefe auf.`
+        : undefined;
+    setRecipientsError(problem);
     setDetails([]);
-    if (!payloads) return;
+    if (!payloads || problem) return;
+    const inputs = JSON.stringify([templateRepoId, templateId, target, recipients]);
+    if (attempt.current.inputs !== inputs) attempt.current = { inputs, batchId: crypto.randomUUID() };
+    const { batchId } = attempt.current;
     setSubmitting(true);
     try {
+      const template = await api.api.v1.templates[":templateRepoId"][":templateId"].schema.$get({
+        param: { templateRepoId, templateId },
+      });
+      if (!template.ok) {
+        toast.add(errorToast("batchStart", template.status));
+        return;
+      }
+      const invalid = recipientErrors(payloads, (await template.json()) as RJSFSchema);
+      if (invalid.length > 0) {
+        setDetails(invalid);
+        return;
+      }
       const response = await api.api.v1.batches.$post({
-        json: { templateRepoId, templateId, target, items: payloads.map((payload) => ({ payload })) },
+        json: { batchId, templateRepoId, templateId, target, items: payloads.map((payload) => ({ payload })) },
       });
       if (response.status === 422) {
         setDetails((await response.json()).details);
-        setSubmitting(false);
         return;
       }
       if (response.status === 413) {
         setRecipientsError(actionErrors.batchStart[413]);
-        setSubmitting(false);
         return;
       }
       if (response.status !== 202) {
-        setSubmitting(false);
         toast.add(errorToast("batchStart", response.status));
         return;
       }
@@ -218,8 +257,9 @@ export function SerienbriefPage() {
       });
       await navigate({ to: "/serienbrief/$batchId", params: { batchId: batch.batchId } });
     } catch {
-      setSubmitting(false);
       toast.add(errorToast("batchStart"));
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -245,7 +285,7 @@ export function SerienbriefPage() {
                 ? "Für Serienbriefe brauchst du eine Freigabe über eine manuelle oder bestätigte OIDC-Mitgliedschaft."
                 : "Keine Vorlage für Serienbriefe freigegeben."
               : canWrite
-                ? "Bis zu 200 Empfänger pro Serienbrief."
+                ? `Bis zu ${maxRecipients} Empfänger pro Serienbrief.`
                 : "Mitglieder und Admins können Serienbriefe starten."}
           </CardDescription>
         </CardHeader>
@@ -369,7 +409,8 @@ export function SerienbriefPage() {
                       <ul className="flex flex-col gap-1">
                         {details.slice(0, 10).map((detail) => (
                           <li key={`${detail.index}${detail.property}${detail.message}`}>
-                            Empfänger {detail.index + 1}: <span className="font-mono">{detail.property}</span>{" "}
+                            Empfänger {detail.index + 1}: {detail.title}{" "}
+                            {detail.property ? <span className="font-mono">({detail.property}): </span> : null}
                             {detail.message}
                           </li>
                         ))}
@@ -494,7 +535,7 @@ export function SerienbriefBatchPage() {
   const columns = useMemo(() => (batchId && target ? itemColumns(batchId, target) : undefined), [batchId, target]);
 
   useEffect(() => {
-    if (!batch?.pending) return;
+    if (!batch?.pending && !batch?.outdated) return;
     const timer = setTimeout(() => void router.invalidate(), 1000);
     return () => clearTimeout(timer);
   }, [batch, router]);

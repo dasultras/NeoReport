@@ -54,6 +54,8 @@ export function fieldId(path: string): string {
   return `root_${path.replaceAll(".", "_")}`;
 }
 
+const checkValue = "Prüf diese Angabe.";
+const checkFormat = "Prüf das Format dieser Angabe.";
 const formats: Record<string, string> = {
   date: "Gib ein gültiges Datum ein.",
   email: "Gib eine gültige E-Mail-Adresse ein.",
@@ -66,24 +68,43 @@ function patternMessage({ title, schemaPath }: RJSFValidationError, root: RJSFSc
     .slice(1, -1)
     .reduce<unknown>((value, key) => (isRecord(value) ? value[key] : undefined), root);
   const example = isRecord(node) && Array.isArray(node.examples) ? node.examples[0] : undefined;
-  return title && example !== undefined
-    ? `Gib eine gültige ${title} ein, z. B. ${String(example)}.`
-    : "Prüf das Format dieser Angabe.";
+  return title && example !== undefined ? `Gib eine gültige ${title} ein, z. B. ${String(example)}.` : checkFormat;
 }
 
-function germanMessage(error: RJSFValidationError, root: RJSFSchema): string | undefined {
-  const { name, params, message } = error;
+const types: Record<string, string> = {
+  string: "Diese Angabe fehlt noch.",
+  number: "Gib eine Zahl ein.",
+  integer: "Gib eine ganze Zahl ein.",
+  boolean: "Erlaubt ist nur Ja oder Nein (true oder false).",
+  array: "Hier gehört eine Liste hin.",
+  object: "Hier gehört eine Gruppe von Angaben hin.",
+};
+
+function germanMessage(error: RJSFValidationError, root: RJSFSchema): string {
+  const { name, params } = error;
   switch (name) {
     case "required":
       return "Diese Angabe fehlt noch.";
     case "type":
-      return params.type === "string" ? "Diese Angabe fehlt noch." : "Gib eine Zahl ein.";
+      return types[params.type] ?? checkValue;
     case "format":
-      return formats[params.format] ?? message;
+      return formats[params.format] ?? checkFormat;
+    case "enum":
+      return `Erlaubt ist nur: ${params.allowedValues.join(", ")}.`;
+    case "const":
+      return `Erlaubt ist nur: ${params.allowedValue}.`;
     case "minimum":
       return `Der Wert darf nicht kleiner als ${params.limit} sein.`;
+    case "maximum":
+      return `Der Wert darf nicht größer als ${params.limit} sein.`;
+    case "exclusiveMinimum":
+      return `Der Wert muss größer als ${params.limit} sein.`;
+    case "exclusiveMaximum":
+      return `Der Wert muss kleiner als ${params.limit} sein.`;
     case "multipleOf":
-      return "Gib höchstens zwei Nachkommastellen ein.";
+      return params.multipleOf === 0.01
+        ? "Gib höchstens zwei Nachkommastellen ein."
+        : `Der Wert muss ein Vielfaches von ${params.multipleOf} sein.`;
     case "minLength":
       return params.limit === 1 ? "Diese Angabe fehlt noch." : `Mindestens ${params.limit} Zeichen.`;
     case "maxLength":
@@ -91,9 +112,17 @@ function germanMessage(error: RJSFValidationError, root: RJSFSchema): string | u
     case "pattern":
       return patternMessage(error, root);
     case "minItems":
-      return "Füge mindestens einen Eintrag hinzu.";
+      return params.limit === 1
+        ? "Füge mindestens einen Eintrag hinzu."
+        : `Füge mindestens ${params.limit} Einträge hinzu.`;
+    case "maxItems":
+      return `Höchstens ${params.limit} Einträge.`;
+    case "uniqueItems":
+      return "Jeder Eintrag darf nur einmal vorkommen.";
+    case "additionalProperties":
+      return `Die Vorlage kennt die Angabe „${params.additionalProperty}“ nicht.`;
     default:
-      return message;
+      return checkValue;
   }
 }
 
