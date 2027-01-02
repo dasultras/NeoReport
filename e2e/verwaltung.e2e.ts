@@ -152,12 +152,16 @@ test("lays out the template administration and searches from the first page", as
 });
 
 test("keeps focus while syncing and explains failed syncs", async ({ context, page }) => {
-  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: [repository] }));
+  let current: object = repository;
+  await openTemplateAdmin(page, context, (route) => route.fulfill({ json: [current] }));
   const held = Promise.withResolvers<void>();
   let abort = false;
   await page.route(adminApi + "/templates/demo/sync", async (route) => {
     if (abort) return route.abort();
     await held.promise;
+    const { id, name, locked, branch } = repository;
+    const error = "Unknown group personal in templates/vertraege/access.json";
+    current = { id, name, locked, branch, error, templates: [] };
     await route.fulfill({ status: 502, json: { error: "Git synchronization failed" } });
   });
 
@@ -166,8 +170,10 @@ test("keeps focus while syncing and explains failed syncs", async ({ context, pa
   held.resolve();
   await expect(page.getByText("Vorlagen konnten nicht synchronisiert werden")).toBeVisible();
   await expect(
-    page.getByText("Der Git-Host hat nicht geantwortet oder das Repository ist nicht lesbar."),
+    page.getByText("Das Repository ist nicht erreichbar oder enthält einen Fehler.", { exact: false }),
   ).toBeVisible();
+  await expect(page.getByText("Unknown group personal in templates/vertraege/access.json")).toBeVisible();
+  await capturePrMedia(page, "verwaltung-fehlergrund");
   await expect(page.getByRole("button", { name: "Synchronisieren" })).toBeFocused();
 
   await page.reload();
