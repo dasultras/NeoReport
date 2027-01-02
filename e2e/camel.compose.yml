@@ -1,0 +1,6 @@
+# WHY: Compose creates the default network even though Camel uses the host network, and Chromium aborts running
+# downloads with ERR_NETWORK_CHANGED when a network appears or disappears
+networks:
+  default:
+    name: host
+    external: true

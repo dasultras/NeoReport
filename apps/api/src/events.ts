@@ -33,5 +33,6 @@ export async function startRenderEvents(boss: PgBoss, url: string): Promise<Publ
       ),
     );
   });
-  return (event, db) => boss.send(queue, event, { db });
+  // WHY: the event may wait for the broker, so the time belongs to the status change and not to the delivery
+  return (event, db) => boss.send(queue, { ...event, occurredAt: new Date().toISOString() }, { db });
 }

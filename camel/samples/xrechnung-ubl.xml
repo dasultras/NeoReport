@@ -1,76 +1,80 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- KoSIT xrechnung-testsuite, src/test/business-cases/standard/01.01a-INVOICE_ubl.xml (Apache-2.0) -->
+<!-- KoSIT xrechnung-testsuite, src/test/business-cases/standard/01.01a-INVOICE_ubl.xml (Apache-2.0), changed to an invoice of the demo company -->
 <ubl:Invoice xmlns:ubl="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
              xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
              xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
     <cbc:CustomizationID>urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0</cbc:CustomizationID>
     <cbc:ProfileID>urn:fdc:peppol.eu:2017:poacc:billing:01:1.0</cbc:ProfileID>
-    <cbc:ID>123456XX</cbc:ID>
-    <cbc:IssueDate>2016-04-04</cbc:IssueDate>
+    <cbc:ID>RE-2026-0110</cbc:ID>
+    <cbc:IssueDate>2026-12-14</cbc:IssueDate>
+    <cbc:DueDate>2027-01-13</cbc:DueDate>
     <cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode>
-    <cbc:Note>#ADU#Es gelten unsere Allgem. Geschäftsbedingungen, die Sie unter […] finden.</cbc:Note>
+    <cbc:Note>#ADU#Es gelten unsere Allgemeinen Geschäftsbedingungen.</cbc:Note>
     <cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>
     <cbc:BuyerReference>04011000-12345-03</cbc:BuyerReference>
+    <cac:InvoicePeriod>
+        <cbc:StartDate>2026-01-01</cbc:StartDate>
+        <cbc:EndDate>2026-12-31</cbc:EndDate>
+    </cac:InvoicePeriod>
     <cac:AccountingSupplierParty>
         <cac:Party>
-            <cbc:EndpointID schemeID="EM">seller@email.de</cbc:EndpointID>
+            <cbc:EndpointID schemeID="EM">info@muster-gmbh.example</cbc:EndpointID>
             <cac:PartyName>
-                <cbc:Name>[Seller trading name]</cbc:Name>
+                <cbc:Name>Muster GmbH</cbc:Name>
             </cac:PartyName>
             <cac:PostalAddress>
-                <cbc:StreetName>[Seller address line 1]</cbc:StreetName>
-                <cbc:CityName>[Seller city]</cbc:CityName>
+                <cbc:StreetName>Musterstraße 1</cbc:StreetName>
+                <cbc:CityName>Musterstadt</cbc:CityName>
                 <cbc:PostalZone>12345</cbc:PostalZone>
                 <cac:Country>
                     <cbc:IdentificationCode>DE</cbc:IdentificationCode>
                 </cac:Country>
             </cac:PostalAddress>
             <cac:PartyTaxScheme>
-                <cbc:CompanyID>DE 123456789</cbc:CompanyID>
+                <cbc:CompanyID>DE123456789</cbc:CompanyID>
                 <cac:TaxScheme>
                     <cbc:ID>VAT</cbc:ID>
                 </cac:TaxScheme>
             </cac:PartyTaxScheme>
             <cac:PartyLegalEntity>
-                <cbc:RegistrationName>[Seller name]</cbc:RegistrationName>
-                <cbc:CompanyID>[HRA-Eintrag]</cbc:CompanyID>
-                <cbc:CompanyLegalForm>123/456/7890, HRA-Eintrag in […]</cbc:CompanyLegalForm>
+                <cbc:RegistrationName>Muster GmbH</cbc:RegistrationName>
+                <cbc:CompanyID>HRB 12345</cbc:CompanyID>
+                <cbc:CompanyLegalForm>Amtsgericht Musterstadt</cbc:CompanyLegalForm>
             </cac:PartyLegalEntity>
             <cac:Contact>
-                <cbc:Name>nicht vorhanden</cbc:Name>
-                <cbc:Telephone>+49 1234-5678</cbc:Telephone>
-                <cbc:ElectronicMail>seller@email.de</cbc:ElectronicMail>
+                <cbc:Name>Erika Mustermann</cbc:Name>
+                <cbc:Telephone>+49 123 456789-0</cbc:Telephone>
+                <cbc:ElectronicMail>info@muster-gmbh.example</cbc:ElectronicMail>
             </cac:Contact>
         </cac:Party>
     </cac:AccountingSupplierParty>
     <cac:AccountingCustomerParty>
         <cac:Party>
-            <cbc:EndpointID schemeID="EM">buyer@info.de</cbc:EndpointID>
+            <cbc:EndpointID schemeID="EM">rechnung@beispielstadt.example</cbc:EndpointID>
             <cac:PartyIdentification>
-                <cbc:ID>[Buyer identifier]</cbc:ID>
+                <cbc:ID>K-10871</cbc:ID>
             </cac:PartyIdentification>
             <cac:PostalAddress>
-                <cbc:StreetName>[Buyer address line 1]</cbc:StreetName>
-                <cbc:CityName>[Buyer city]</cbc:CityName>
+                <cbc:StreetName>Rathausplatz 1</cbc:StreetName>
+                <cbc:CityName>Beispielstadt</cbc:CityName>
                 <cbc:PostalZone>12345</cbc:PostalZone>
                 <cac:Country>
                     <cbc:IdentificationCode>DE</cbc:IdentificationCode>
                 </cac:Country>
             </cac:PostalAddress>
             <cac:PartyLegalEntity>
-                <cbc:RegistrationName>[Buyer name]</cbc:RegistrationName>
+                <cbc:RegistrationName>Stadt Beispielstadt</cbc:RegistrationName>
             </cac:PartyLegalEntity>
         </cac:Party>
     </cac:AccountingCustomerParty>
     <cac:PaymentMeans>
         <cbc:PaymentMeansCode>58</cbc:PaymentMeansCode>
         <cac:PayeeFinancialAccount>
-            <!-- dies ist eine nicht existerende aber valide IBAN als test dummy -->
-            <cbc:ID>DE79000000001234567890</cbc:ID>
+            <cbc:ID>DE89370400440532013000</cbc:ID>
         </cac:PayeeFinancialAccount>
     </cac:PaymentMeans>
     <cac:PaymentTerms>
-        <cbc:Note>Zahlbar sofort ohne Abzug.</cbc:Note>
+        <cbc:Note>Zahlbar innerhalb von 30 Tagen ohne Abzug.</cbc:Note>
     </cac:PaymentTerms>
     <cac:TaxTotal>
         <cbc:TaxAmount currencyID="EUR">22.04</cbc:TaxAmount>
@@ -93,20 +97,15 @@
         <cbc:PayableAmount currencyID="EUR">336.9</cbc:PayableAmount>
     </cac:LegalMonetaryTotal>
     <cac:InvoiceLine>
-        <cbc:ID>Zeitschrift [...]</cbc:ID>
-        <cbc:Note>Die letzte Lieferung im Rahmen des abgerechneten Abonnements erfolgt in 12/2016 Lieferung erfolgt / erfolgte direkt vom Verlag</cbc:Note>
+        <cbc:ID>1</cbc:ID>
         <cbc:InvoicedQuantity unitCode="XPP">1</cbc:InvoicedQuantity>
         <cbc:LineExtensionAmount currencyID="EUR">288.79</cbc:LineExtensionAmount>
-        <cac:InvoicePeriod>
-            <cbc:StartDate>2016-01-01</cbc:StartDate>
-            <cbc:EndDate>2016-12-31</cbc:EndDate>
-        </cac:InvoicePeriod>
         <cac:OrderLineReference>
             <cbc:LineID>6171175.1</cbc:LineID>
         </cac:OrderLineReference>
         <cac:Item>
-            <cbc:Description>Zeitschrift Inland</cbc:Description>
-            <cbc:Name>Zeitschrift [...]</cbc:Name>
+            <cbc:Description>Jahresabonnement 2026</cbc:Description>
+            <cbc:Name>Fachzeitschrift Raumlufttechnik</cbc:Name>
             <cac:SellersItemIdentification>
                 <cbc:ID>246</cbc:ID>
             </cac:SellersItemIdentification>
@@ -126,11 +125,11 @@
         </cac:Price>
     </cac:InvoiceLine>
     <cac:InvoiceLine>
-        <cbc:ID>Porto + Versandkosten</cbc:ID>
+        <cbc:ID>2</cbc:ID>
         <cbc:InvoicedQuantity unitCode="XPP">1</cbc:InvoicedQuantity>
         <cbc:LineExtensionAmount currencyID="EUR">26.07</cbc:LineExtensionAmount>
         <cac:Item>
-            <cbc:Name>Porto + Versandkosten</cbc:Name>
+            <cbc:Name>Porto und Versand</cbc:Name>
             <cac:ClassifiedTaxCategory>
                 <cbc:ID>S</cbc:ID>
                 <cbc:Percent>7</cbc:Percent>

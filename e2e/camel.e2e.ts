@@ -1,4 +1,5 @@
 import { copyFile, readFile, readdir, writeFile } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { pipeline } from "node:stream";
@@ -21,6 +22,11 @@ test("imports CSV, JSON and both XRechnung syntaxes through Apache Camel", async
   const folders = ["inbox", "inbox/done", "inbox/failed"];
   // Closed at first, so NeoReport is unreachable for Camel
   const gate = createServer((socket) => pipeline(socket, connect(Number(port), hostname), socket, () => undefined));
+  let unavailable = 0;
+  const starting = createHttpServer((_request, response) => {
+    unavailable++;
+    response.writeHead(503, { connection: "close" }).end();
+  });
   const gateUrl = `http://${hostname}:${gatePort}${pathname}`;
   const camel = await startCamel("neoreport.camel.yaml", secret, gateUrl, folders, `--port=${camelPort}`);
   const [inbox, done, failed] = folders.map((folder) => join(camel.data, folder)) as [string, string, string];
@@ -47,22 +53,44 @@ test("imports CSV, JSON and both XRechnung syntaxes through Apache Camel", async
     expect((await request.post(webhook, { headers: json, data: portal })).status()).toBe(500);
     // Camel picks the file up after about two seconds and has to survive the refused connection
     await page.waitForTimeout(4_000);
+    starting.listen(gatePort, hostname);
+    // The file import has to survive a NeoReport that is still starting, too
+    await expect.poll(() => unavailable, { timeout: 15_000 }).toBeGreaterThan(0);
+    expect((await request.post(webhook, { headers: json, data: portal })).status()).toBe(503);
+    await new Promise((resolve) => starting.close(resolve));
     gate.listen(gatePort, hostname);
 
     const accepted = await request.post(webhook, { headers: json, data: portal });
     expect(accepted.status()).toBe(202);
     const portalBatch: string = (await accepted.json()).batchId;
 
+    const iban = "DE89370400440532013000";
+    const foreignIban = "DE79000000001234567890";
+    const terms = "Zahlbar innerhalb von 30 Tagen ohne Abzug.";
+    const skonto = "#SKONTO#TAGE=7#PROZENT=2.00#";
     const allowance =
       '<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:Amount currencyID="EUR">88.79</cbc:Amount></cac:AllowanceCharge>';
     const broken: Record<string, [content: string, error: string]> = {
       "abgelehnt.csv": [csv.replaceAll("RE-2026-0101", "RE-2026-0102").replace(/;7$/m, ";16"), ".positionen.2.ust"],
-      "defekt.xml": [ubl.replace("2016-04-04", "04.04.2016"), "'04.04.2016' is not a valid value for 'date'"],
-      "gutschrift.xml": [cii.replace(">380<", ">381<"), "Found: type 381, currency EUR"],
+      "defekt.xml": [ubl.replace("2026-12-14", "14.12.2026"), "'14.12.2026' is not a valid value for 'date'"],
+      "faellig-cii.xml": [cii.replace(/<ram:DueDateDateTime>.*<\/ram:DueDateDateTime>/s, ""), "correctly: no due date"],
+      "faellig-ubl.xml": [ubl.replace(/<cbc:DueDate>.*<\/cbc:DueDate>/, ""), "correctly: no due date"],
+      "fremd-cii.xml": [cii.replace(iban, foreignIban), `correctly: foreign IBAN ${foreignIban}`],
+      "fremd-ubl.xml": [ubl.replace(iban, foreignIban), `correctly: foreign IBAN ${foreignIban}`],
+      "gutschrift.xml": [cii.replace(">380<", ">381<"), "correctly: invoice type 381"],
       "mehrdeutig.csv": [csv.replace("480,00", "480.00"), "Cannot read '480.00' as a number"],
-      "rabatt.xml": [ubl.replace("<cac:Item>", allowance + "<cac:Item>"), "currency EUR, AllowanceCharge"],
+      "rabatt.xml": [ubl.replace("<cac:Item>", allowance + "<cac:Item>"), "correctly: AllowanceCharge false 88.79"],
+      "reverse-charge-cii.xml": [cii.replaceAll("CategoryCode>S<", "CategoryCode>AE<"), "ApplicableTradeTax VAT AE 7"],
+      "reverse-charge-ubl.xml": [ubl.replaceAll("<cbc:ID>S<", "<cbc:ID>AE<"), "ClassifiedTaxCategory AE 7 VAT"],
+      "skonto-cii.xml": [cii.replace(terms, skonto), skonto],
+      "skonto-ubl.xml": [ubl.replace(terms, skonto), skonto],
       "spalte.csv": [csv.replace(";Menge;", ";Anzahl;"), "menge"],
-      "waehrung.xml": [ubl.replace("Code>EUR<", "Code>USD<"), "Found: type 380, currency USD"],
+      "summe-cii.xml": [
+        cii.replace("DuePayableAmount>336.9<", "DuePayableAmount>336.91<"),
+        "total 336.9 instead of 336.91",
+      ],
+      "summe-ubl.xml": [ubl.replace(/(PayableAmount [^>]*>336.9)</, "$11<"), "total 336.9 instead of 336.91"],
+      "waehrung.xml": [ubl.replace("Code>EUR<", "Code>USD<"), "correctly: currency USD"],
     };
     await Promise.all([
       ...Object.entries(broken).map(([file, [content]]) => writeFile(join(inbox, file), content)),
@@ -129,16 +157,22 @@ test("imports CSV, JSON and both XRechnung syntaxes through Apache Camel", async
       }),
     );
     expect(payloads.map((payload) => payload.rechnung.nummer).toSorted()).toEqual([
-      "123456XX",
-      "123456XX",
-      "123456XX",
       "RE-2026-0101",
       "RE-2026-0103",
+      "RE-2026-0110",
+      "RE-2026-0110",
+      "RE-2026-0110",
       "WEB-2026-0815",
     ]);
-    const [xrechnung, ...others] = payloads.filter((payload) => payload.rechnung.nummer === "123456XX");
+    const [xrechnung, ...others] = payloads.filter((payload) => payload.rechnung.nummer === "RE-2026-0110");
     expect(others).toEqual([xrechnung, xrechnung]);
-    expect(xrechnung).toMatchObject({ rechnung: { nummer: "123456XX", datum: "2016-04-04" } });
+    expect(xrechnung).toMatchObject({
+      rechnung: { datum: "2026-12-14", leistung_von: "2026-01-01", leistung_bis: "2026-12-31" },
+      konditionen: {
+        zahlungsziel_tage: 30,
+        bemerkung: `Es gelten unsere Allgemeinen Geschäftsbedingungen.\n\n${terms}`,
+      },
+    });
     const fromExcel = payloads.find((payload) => payload.rechnung.nummer === "RE-2026-0103");
     expect(fromExcel?.positionen.map(({ einzelpreis }) => einzelpreis)).toEqual([1480, 78.5, 39.9]);
     expect(camel.log()).toContain("source=erp-csv file=erp-erneut.csv result=duplicate");
@@ -151,6 +185,7 @@ test("imports CSV, JSON and both XRechnung syntaxes through Apache Camel", async
     await expect(row).toContainText("API");
     await capturePrMedia(page, "camel-protokoll");
   } finally {
+    starting.close();
     gate.close();
     await camel.remove();
   }

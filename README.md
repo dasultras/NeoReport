@@ -37,26 +37,30 @@ Add HTTPS repositories in **Verwaltung → Vorlagen & Repositories** or provisio
 
 ## Rechnungsimport mit Apache Camel
 
-An optional [Apache Camel](https://camel.apache.org/) process in `camel/` turns CSV, JSON and XRechnung files into batches of the `rechnung` template. A second one stores the finished PDFs that NeoReport announces through RabbitMQ. Camel brings the adapters for files, HTTP and AMQP and keeps the routes in YAML, which the visual editor [Kaoto](https://kaoto.io/) opens. It runs next to NeoReport instead of a central ESB ([ADR 0016](docs/decisions/0016-rechnungsimport-mit-camel.md)).
+An optional [Apache Camel](https://camel.apache.org/) process in `camel/` turns CSV, JSON and XRechnung files into batches of the `rechnung` template and stores the finished PDFs that NeoReport announces through RabbitMQ. Camel brings the adapters for files, HTTP and AMQP and keeps the routes in YAML, which the visual editor [Kaoto](https://kaoto.io/) opens. It runs next to NeoReport instead of a central ESB ([ADR 0016](docs/decisions/0016-rechnungsimport-mit-camel.md)).
 
-1. Install Java 21, [JBang](https://www.jbang.dev/) and the Camel CLI with `jbang app install camel@apache/camel` (tested with Camel 4.24.0). Kaoto is an optional VS Code extension.
-2. Start NeoReport with RabbitMQ. Without the events, `bun run dev` is enough.
+1. Start NeoReport with RabbitMQ:
 
    ```sh
    COMPOSE_PROFILES=events RABBITMQ_URL=amqp://guest:guest@127.0.0.1:5672 bun run dev
    ```
 
-3. Create an API key in **Verwaltung → Zugänge** that may **Dokumente erzeugen und Download-Aufträge starten** (scope `batch`). Both processes need the same key, because only the key that ordered a PDF can download it.
-4. Start each process in `camel/` in its own terminal. Start the events before the first import, because RabbitMQ drops them until the queues exist. [`application.properties`](camel/application.properties) lists the other settings.
+2. Create an API key in **Verwaltung → Zugänge** that may **Dokumente erzeugen und Download-Aufträge starten** (scope `batch`).
+3. Start the import and the event consumers in a second terminal:
 
    ```sh
-   NEOREPORT_API_KEY=<key> camel run events.camel.yaml
-   NEOREPORT_API_KEY=<key> camel run neoreport.camel.yaml --port=18080
+   NEOREPORT_API_KEY=<key> docker compose -f compose.dev.yml up camel
    ```
 
-Drop CSV and XML files into `camel/data/inbox/`, for example from `camel/samples/`, and send JSON with `POST http://127.0.0.1:18080/rechnungen`. Accepted files move to `inbox/done/`, rejected ones to `inbox/failed/` next to an `.error.txt` with the reason. The webhook answers with the status of NeoReport. If NeoReport is unreachable, the file import retries for 30 seconds. Finished PDFs arrive in `camel/data/outbox/`.
+The commands are for a POSIX shell, on Windows for example Git Bash. The container shares the network of the host, because the API only listens on `127.0.0.1`. Linux supports this directly. Docker Desktop on macOS and Windows needs version 4.34 or later, a signed-in account and **Settings → Resources → Network → Enable host networking** turned on once.
 
-The import only accepts XRechnung invoices of type 380 in EUR without allowances, charges, prepayments or rounding amounts, because the template cannot show them.
+The first start downloads the Camel components, later ones work offline. [`application.properties`](camel/application.properties) lists the settings.
+
+Drop CSV and XML files into `camel/data/inbox/`, for example from `camel/samples/`, and send JSON with `POST http://127.0.0.1:18080/rechnungen`. Accepted files move to `inbox/done/`, rejected ones to `inbox/failed/` next to an `.error.txt` with the reason. The webhook answers with the status of NeoReport. If NeoReport is unreachable or still starting, the file import retries for 30 seconds. Finished PDFs arrive in `camel/data/outbox/`. Camel skips content it has already accepted. To import the samples again, stop it and empty `camel/data/`.
+
+The invoice template always prints the account of its own company. The import therefore only accepts XRechnung invoices to the IBAN in `import.iban`, of type 380, in EUR, with a due date and the standard VAT category. It rejects what the PDF would show wrong, such as a different total or payment reference, reverse charge, structured Skonto, direct debits, allowances, charges, prepayments, rounding amounts and periods of single lines. Document notes and payment terms are printed as text.
+
+[`docs/asyncapi.yaml`](docs/asyncapi.yaml) describes the events with their exchange, routing keys and fields. Messages that are not a render event end up in the queue `neoreport.invalid`.
 
 ## Betrieb
 
