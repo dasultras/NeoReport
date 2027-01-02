@@ -1,14 +1,22 @@
+import "./check-env";
 import { join } from "node:path";
 import { createDatabase, migrateDatabase } from "@neoreport/shared/db";
 import { parseEnv } from "@neoreport/shared/env";
 
 const env = parseEnv(process.env);
-if (
-  process.env.NODE_ENV !== "production" &&
-  !process.env.DATABASE_URL &&
-  !env.OIDC_LOCKED &&
-  process.env.TEMPLATE_REPOSITORIES === undefined
-) {
+const configured = [
+  "DATABASE_URL",
+  "OIDC_ISSUER",
+  "OIDC_DISCOVERY_URL",
+  "OIDC_CLIENT_ID",
+  "OIDC_CLIENT_SECRET",
+  "TEMPLATE_REPOSITORIES",
+].filter((name) => process.env[name]);
+if (configured.length > 0) {
+  console.log(
+    `No demo data: ${configured.join(", ")} set. For the demo, start without them and without the .env from init-env.`,
+  );
+} else if (process.env.NODE_ENV !== "production") {
   const owner = createDatabase(env.DATABASE_URL);
   const url = new URL(env.DATABASE_URL);
   const name = "neoreport_dev";

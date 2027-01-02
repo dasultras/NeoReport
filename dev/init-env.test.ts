@@ -36,7 +36,7 @@ describe("renderEnvTemplate", () => {
     const seen: Array<[string, number]> = [];
     const rendered = await renderEnvTemplate("SECRET=<required:SECRET>\n", {
       env: { SECRET: "s3cret" },
-      onRequiredSet: (name, length) => seen.push([name, length]),
+      onSet: (name, length) => seen.push([name, length]),
     });
     expect(rendered).toBe("SECRET=s3cret\n");
     expect(seen).toEqual([["SECRET", 6]]);
@@ -45,7 +45,7 @@ describe("renderEnvTemplate", () => {
   it("prompts for required values missing from the environment", async () => {
     const rendered = await renderEnvTemplate("SECRET=<required:SECRET>", {
       env: { SECRET: "<required:SECRET>" },
-      promptRequired: async (name) => `typed-${name}`,
+      prompt: async (name) => `typed-${name}`,
     });
     expect(rendered).toBe("SECRET=typed-SECRET");
   });
@@ -53,10 +53,22 @@ describe("renderEnvTemplate", () => {
   it("rejects missing, empty and multi-line required values", async () => {
     const template = "SECRET=<required:SECRET>";
     await expect(renderEnvTemplate(template)).rejects.toThrow("SECRET is required: export SECRET or run in a terminal");
-    await expect(renderEnvTemplate(template, { promptRequired: async () => "" })).rejects.toThrow("SECRET is required");
+    await expect(renderEnvTemplate(template, { prompt: async () => "" })).rejects.toThrow("SECRET is required");
     await expect(renderEnvTemplate(template, { env: { SECRET: "a\nb" } })).rejects.toThrow(
       "SECRET must be a single line",
     );
+  });
+
+  it("quotes values that Compose would change", async () => {
+    const rendered = await renderEnvTemplate("SECRET=<required:SECRET>", { env: { SECRET: `a$b'c #d"e\\` } });
+    expect(rendered).toBe(String.raw`SECRET="a\$b'c #d\"e\\"`);
+  });
+
+  it("leaves an optional value empty when it is missing or skipped", async () => {
+    const template = "SECRET=<optional:SECRET>";
+    expect(await renderEnvTemplate(template)).toBe("SECRET=");
+    expect(await renderEnvTemplate(template, { prompt: async () => "" })).toBe("SECRET=");
+    expect(await renderEnvTemplate(template, { env: { SECRET: "s3cret" } })).toBe("SECRET=s3cret");
   });
 
   it("rejects unsupported placeholders", async () => {
@@ -68,9 +80,21 @@ describe("renderEnvTemplate", () => {
     );
   });
 
-  it("renders .env.example into a valid configuration", async () => {
-    const env = parseDotenv(await renderEnvTemplate(exampleTemplate, { env: { OIDC_CLIENT_SECRET: "client-secret" } }));
-    expect(env.OIDC_CLIENT_SECRET).toBe("client-secret");
+  it("asks for the public URL and the provider and renders .env.example into a valid configuration", async () => {
+    const answers: Record<string, string> = {
+      BETTER_AUTH_URL: "https://neoreport.example.com",
+      OIDC_ISSUER: "https://login.example.com",
+      OIDC_CLIENT_ID: "neoreport",
+      OIDC_CLIENT_SECRET: "",
+    };
+    const asked: string[] = [];
+    const prompt = async (name: string) => {
+      asked.push(name);
+      return answers[name]!;
+    };
+    const env = parseDotenv(await renderEnvTemplate(exampleTemplate, { prompt }));
+    expect(asked).toEqual(Object.keys(answers));
+    expect(env).toMatchObject(answers);
     expect(env.POSTGRES_PASSWORD).toMatch(/^[0-9a-f]{64}$/);
     expect(parseEnv(env).BETTER_AUTH_SECRET?.length).toBeGreaterThanOrEqual(32);
   });

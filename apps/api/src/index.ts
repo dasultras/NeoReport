@@ -1,3 +1,4 @@
+import "./check-env";
 import { migrateDatabase } from "@neoreport/shared/db";
 import { parseEnv } from "@neoreport/shared/env";
 import { pruneAudit } from "./audit";
@@ -11,6 +12,10 @@ import { pruneGroupProofs } from "./oidc-groups";
 import { database } from "./db";
 
 const env = parseEnv(process.env);
+// WHY: a misspelled variable is ignored, here the missing feature becomes visible
+console.log(
+  `Settings: DMS ${env.DMS_ADAPTER ?? "off"}, events ${env.RABBITMQ_URL ? "on" : "off"}, sign-in from ${env.OIDC_LOCKED ? "environment" : "administration"}, template repositories from environment ${env.TEMPLATE_REPOSITORIES.length}, PDFs kept ${env.PDF_RETENTION_DAYS} days`,
+);
 boss.on("error", console.error);
 
 await migrateDatabase(database);

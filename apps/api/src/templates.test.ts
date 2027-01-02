@@ -1,4 +1,4 @@
-import { demoSource } from "./test-source";
+import { cloneDemo, demoSource } from "./test-source";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,6 +15,7 @@ import {
 } from "./templates";
 
 let workDir: string;
+let source: typeof demoSource;
 let repo: TemplateRepo;
 
 function template(id: string) {
@@ -25,7 +26,8 @@ function template(id: string) {
 
 beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), "neoreport-templates-"));
-  repo = await loadTemplateRepo(demoSource, join(workDir, "repo"));
+  source = await cloneDemo(join(workDir, "source"));
+  repo = await loadTemplateRepo(source, join(workDir, "repo"));
 }, 60_000);
 
 afterAll(() => rm(workDir, { recursive: true, force: true }));
@@ -44,8 +46,17 @@ describe("template repository", () => {
   test("rejects payloads that violate the schema", () => {
     expect(validatePayload(template("rechnung"), { kunde: {} }, repo.validator)).toContainEqual({
       property: ".kunde.name",
-      message: "must have required property 'Firma oder Name'",
+      message: "must have required property 'name'",
     });
+  });
+
+  test("names a field missing under a condition by key, without the condition itself", async () => {
+    const example = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();
+    delete example.kunde.ust_id;
+    example.konditionen.reverse_charge = true;
+    expect(validatePayload(template("rechnung"), example, repo.validator)).toEqual([
+      { property: ".kunde.ust_id", message: "must have required property 'ust_id'" },
+    ]);
   });
 
   test.each([{}, { "x-template-id": "brief#2" }, { "x-template-id": "brief?2" }, { "x-template-id": "brief%20neu" }])(
@@ -124,7 +135,7 @@ describe("template repository", () => {
   }, 120_000);
 
   test("a reload swaps in a fresh clone and keeps the previous one for running renders", async () => {
-    const reloaded = await loadTemplateRepo(demoSource, join(workDir, "repo"));
+    const reloaded = await loadTemplateRepo(source, join(workDir, "repo"));
 
     expect(templateRepos.get(demoSource.id)).toBe(reloaded);
     expect(reloaded.dir).not.toBe(repo.dir);

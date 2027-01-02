@@ -1002,7 +1002,9 @@ test("keeps focus when revoking MCP access and refreshes missing grants", async 
     revoked = true;
     return route.fulfill({ status: state === "missing" ? 404 : 204 });
   });
-  const revoke = page.getByRole("button", { name: "Zugriff entziehen", exact: true });
+  const revoke = page
+    .getByRole("table", { name: "MCP-Freigaben" })
+    .getByRole("button", { name: "Zugriff entziehen", exact: true });
   const dialog = page.getByRole("alertdialog", { name: "MCP-Zugriff für Alice Example entziehen?" });
   await revoke.click();
   const cancel = dialog.getByRole("button", { name: "Zurück" });

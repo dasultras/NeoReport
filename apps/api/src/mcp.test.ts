@@ -1,4 +1,4 @@
-import { demoSource } from "./test-source";
+import { cloneDemo, demoSource } from "./test-source";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -64,7 +64,8 @@ async function callError(name: string, args: Record<string, unknown>, user = ali
 beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), "neoreport-mcp-"));
   remote = join(workDir, "remote.git");
-  await $`git clone --quiet --bare ${demoSource.url} ${remote}`;
+  const { url } = await cloneDemo(join(workDir, "source"));
+  await $`git clone --quiet --bare ${url} ${remote}`;
 
   repo = await loadTemplateRepo({ ...demoSource, url: remote }, join(workDir, "repo"));
   repo.access.clear();
@@ -361,9 +362,7 @@ describe("MCP tools", () => {
     });
     expect(await callJson("validate_payload", { templateId: "rechnung", payload: { kunde: {} } })).toMatchObject({
       valid: false,
-      errors: expect.arrayContaining([
-        { property: ".kunde.name", message: "must have required property 'Firma oder Name'" },
-      ]),
+      errors: expect.arrayContaining([{ property: ".kunde.name", message: "must have required property 'name'" }]),
     });
   });
 
@@ -391,11 +390,38 @@ describe("MCP tools", () => {
 
     expect(result.isError).toBeFalsy();
     expect(result.content.map(({ type }) => type)).toEqual(["text", "text", "image"]);
-    expect(result.content[0]!.text).toContain("PDF/A-3b: ok");
+    expect(result.content[0]!.text).toBe("1 page(s)\nPDF/A-3b: ok\nPDF/UA-1: ok");
     expect(result.content[1]!.text).toStartWith("[page 1/1]\n");
     expect(result.content[1]!.text).toContain("Gesamtbetrag");
     expect(result.content[2]).toMatchObject({ type: "image", mimeType: "image/png" });
     expect(Buffer.from(result.content[2]!.data!, "base64").subarray(0, 8)).toEqual(pngMagic);
+  }, 60_000);
+
+  test("preview_template applies overrides to the example and names what PDF/UA-1 misses", async () => {
+    const branch = "mcp/variante";
+    await callJson("create_project_branch", { branch });
+    const path = "templates/rechnung/main.typ";
+    const content = '#sys.inputs.payload\n#image("/packages/corp/design/0.1.0/logo.svg")\n';
+    await callJson("write_template_file", { branch, path, content });
+    const args = { branch, templateId: "rechnung", pdfStandardCheck: true };
+    const { kunde } = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();
+
+    const overrides = { kunde: { name: "Variante AG", kundennummer: null } };
+    const result = await call("preview_template", { ...args, overrides });
+
+    expect(result.isError).toBeFalsy();
+    expect(result.content[0]!.text).toContain("PDF/A-3b: ok\nPDF/UA-1: typst compile failed for rechnung: error:");
+    expect(result.content[0]!.text).toContain("missing alt text");
+    const text = result.content[1]!.text!;
+    expect(text).toContain("Variante AG");
+    expect(text).toContain(kunde.ort);
+    expect(kunde.kundennummer).toBeString();
+    expect(text).not.toContain("kundennummer");
+
+    const invalid = await callError("preview_template", { ...args, overrides: { kunde: { name: null } } });
+    expect(JSON.parse(invalid).errors).toEqual([
+      { property: ".kunde.name", message: "must have required property 'name'" },
+    ]);
   }, 60_000);
 
   test("preview_template returns text before the image of each page", async () => {
@@ -430,6 +456,7 @@ describe("MCP tools", () => {
 
     expect(error).toContain("unexpected argument");
     expect(error).toContain(" templates/rechnung/main.typ:1:");
+    expect(error).not.toContain("<stdin>");
     expect(error).not.toContain(basename(workDir));
     expect(error).not.toContain(alice.userId);
 

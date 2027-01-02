@@ -35,6 +35,8 @@ const envelope = `
 #pdf.attach("manifest.json", bytes(sys.inputs.manifest), relationship: "source", mime-type: "application/json", description: "Herkunft")
 #include template + "/main.typ"
 `;
+// The last help block of an error in main.typ only points at the include above
+const wrapperTrace = /help: [^\n]*\n +┌─ <stdin>:[\s\S]*?\n\n/g;
 
 export const templatesDir = join(tmpdir(), "neoreport-templates", crypto.randomUUID());
 export const templateRepos = new Map<string, TemplateRepo>();
@@ -222,9 +224,14 @@ export function validatePayload(
   payload: unknown,
   validator: TemplateRepo["validator"],
 ): { property?: string; message?: string }[] {
-  return validator
-    .validateFormData(payload, template.schema)
-    .errors.map(({ property, message }) => ({ property, message }));
+  const { errors } = validator.validateFormData(payload, template.schema);
+  // WHY: a failing if/then also reports the concrete error inside "then", and RJSF names a missing field by its title, but callers send keys
+  return errors
+    .filter(({ name }) => name !== "if")
+    .map(({ name, property, message, params }) => ({
+      property,
+      message: name === "required" ? `must have required property '${params.missingProperty}'` : message,
+    }));
 }
 
 function withoutInternal(value: unknown, schema: RJSFSchema, root: RJSFSchema): unknown {
@@ -294,8 +301,11 @@ async function compile(
     new Response(typst.stderr).text(),
     typst.exited,
   ]);
-  // WHY: diagnostics reach MCP clients, so server paths and user ids must not appear; Typst prints them relative to cwd or absolute under --root
-  if (exitCode !== 0) throw new Error(`typst compile failed for ${template.id}: ${errors.replaceAll(repo.dir, "")}`);
+  if (exitCode !== 0) {
+    // WHY: diagnostics reach MCP clients, so server paths and user ids must not appear; Typst prints them relative to cwd or absolute under --root
+    const diagnostics = errors.replaceAll(repo.dir, "").replace(wrapperTrace, "");
+    throw new Error(`typst compile failed for ${template.id}: ${diagnostics}`);
+  }
   return stdout;
 }
 
@@ -329,10 +339,15 @@ async function isolate(repo: TemplateRepo, template: Template, dir: string): Pro
   return { ...repo, dir: root };
 }
 
-export async function render(repo: TemplateRepo, template: Template, payload: unknown): Promise<ArrayBuffer> {
+export async function render(
+  repo: TemplateRepo,
+  template: Template,
+  payload: unknown,
+  pdfStandard: "a-3b" | "ua-1" = "a-3b",
+): Promise<ArrayBuffer> {
   const dir = await mkdtemp(join(tmpdir(), "neoreport-render-"));
   try {
-    return await compile(await isolate(repo, template, dir), template, payload, ["--pdf-standard", "a-3b"], "-");
+    return await compile(await isolate(repo, template, dir), template, payload, ["--pdf-standard", pdfStandard], "-");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

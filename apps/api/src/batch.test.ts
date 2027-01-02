@@ -1,4 +1,4 @@
-import { demoSource } from "./test-source";
+import { cloneDemo } from "./test-source";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,7 +28,7 @@ let pdfs: PdfStore;
 beforeAll(async () => {
   workDir = await mkdtemp(join(tmpdir(), "neoreport-batch-"));
   pdfs = createPdfStore({ PDF_STORAGE_DIR: join(workDir, "pdfs"), PDF_RETENTION_DAYS: 7, PDF_MAX_MIB: 1 });
-  repo = await loadTemplateRepo(demoSource, join(workDir, "repo"));
+  repo = await loadTemplateRepo(await cloneDemo(join(workDir, "source")), join(workDir, "repo"));
   repo.access.clear();
   repo.access.set("access.json", { hr: ["use"] });
   example = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();
@@ -188,7 +188,7 @@ describe("POST /api/v1/batches validates every item before anything is stored", 
     expect(body.details).toContainEqual({
       index: 1,
       property: ".kunde.name",
-      message: "must have required property 'Firma oder Name'",
+      message: "must have required property 'name'",
     });
     expect(body.details.every(({ index }) => index === 1)).toBe(true);
   });
