@@ -36,10 +36,14 @@ export function writeDraft(key: string, draft: Draft) {
   }
 }
 
-export function removeDraft(key: string, sent?: FormData) {
+export function removeDraft(key: string, sent?: Pick<Draft, "formData" | "alterationText">) {
   const draft = sent && readDraft(key);
   // WHY: a slow request may finish after the person has reopened and changed the form
-  if (draft && JSON.stringify(draft.formData) !== JSON.stringify(sent)) return;
+  if (
+    draft &&
+    JSON.stringify([draft.formData, draft.alterationText]) !== JSON.stringify([sent.formData, sent.alterationText])
+  )
+    return;
   sessionStorage.removeItem(key);
 }
 

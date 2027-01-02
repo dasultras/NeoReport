@@ -311,7 +311,7 @@ function TemplateForm({
       .catch(() => undefined);
     const renderId = response?.ok ? response.headers.get("X-Render-Id") : null;
     if (renderId) {
-      removeDraft(draftKey, formData);
+      removeDraft(draftKey, { formData, alterationText });
       await navigate({ to: "/fertig/$documentId", params: { documentId: renderId } });
       return;
     }
@@ -359,7 +359,7 @@ function TemplateForm({
         return;
       }
       if (alfresco && isRecord(failure) && failure.partial === true) {
-        removeDraft(draftKey, formData);
+        removeDraft(draftKey, { formData, alterationText });
         setWriteIssue(
           "Das PDF ist gespeichert. Prüfe die Metadaten und die Sperre in Alfresco, bevor du weiterarbeitest.",
         );
@@ -375,7 +375,7 @@ function TemplateForm({
       return;
     }
     const stored = await response.json();
-    removeDraft(draftKey, formData);
+    removeDraft(draftKey, { formData, alterationText });
     const document = saveDocument({
       templateRepoId,
       templateId,
@@ -447,7 +447,7 @@ function TemplateForm({
         return;
       }
       const stored = await response.json();
-      removeDraft(draftKey, formData);
+      removeDraft(draftKey, { formData, alterationText });
       const document = saveDocument({
         templateRepoId,
         templateId,

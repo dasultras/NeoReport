@@ -105,33 +105,65 @@ test("never shows a draft to another account, in the same tab or in one left ope
   );
 });
 
-test("never carries a field into the PDF that the template has dropped since", async ({ page }) => {
-  await page.goto(`${form}?schritt=2`);
-  await signIn(page);
-  await page.getByLabel("Kostenstelle").fill("4711");
-  await page.reload();
-  await expect(page.getByLabel("Kostenstelle")).toHaveValue("4711");
+// WHY: Chromium can hang on a page change when Playwright intercepts requests while the compiler loads packages synchronously
+const withoutPreview = (page: Page) => page.route("**/*.wasm", (route) => route.abort());
 
+// WHY: a field that the template has dropped is invisible in the form, but would still end up in the PDF
+async function dropCostCenter(page: Page) {
   await page.route("**/api/v1/templates/demo/rechnung", async (route) => {
     const response = await route.fetch();
     const template = await response.json();
     delete template.schema.properties.rechnung.properties.kostenstelle;
     await route.fulfill({ response, json: template });
   });
+}
+
+test("forgets a dropped field, whether the template changes before a reload or while filling in", async ({ page }) => {
+  await withoutPreview(page);
+  await page.goto(`${form}?schritt=2`);
+  await signIn(page);
+  await page.getByLabel("Kostenstelle").fill("4711");
   await page.reload();
+  await expect(page.getByLabel("Kostenstelle")).toHaveValue("4711");
+
+  await dropCostCenter(page);
+  // WHY: the router loads a page again when its current address is opened once more
+  await page.getByRole("button", { name: "Welche Rechnung ist das?" }).click();
+  await page.waitForLoadState("networkidle");
+  await page.getByLabel("Rechnungsnummer").fill("RE-2026-0001");
+  await page.goto(`${form}?schritt=2`);
   await expect(page.getByLabel("Rechnungsnummer")).toBeVisible();
+  await expect(page.getByLabel("Kostenstelle")).toBeHidden();
   await expect(notice(page)).toBeHidden();
   expect(await storedInTab(page)).not.toContain("4711");
 });
 
-test("keeps the inputs of two documents apart while the DMS is down", async ({ page }) => {
-  await page.route("**/prefill?*", (route) => route.fulfill({ status: 502, json: { error: "down" } }));
+test("does not fall back to older DMS data of a changed template while the DMS is down", async ({ page }) => {
+  await withoutPreview(page);
+  const payload = { kunde: { name: "Example GmbH" }, rechnung: { kostenstelle: "4711" } };
+  await page.route("**/prefill?*", (route) => route.fulfill({ json: { context: { objectId: "42" }, payload } }));
   await page.goto(`${form}?dmsObjectId=42`);
   await signIn(page);
+  await expect(customer(page)).toHaveValue("Example GmbH");
   await customer(page).fill("Hofmann Bau GmbH");
-  await page.goto(`${form}?dmsObjectId=43`);
+
+  await dropCostCenter(page);
+  await page.route("**/prefill?*", (route) => route.fulfill({ status: 502, json: { error: "down" } }));
+  await page.reload();
+  await expect(page.getByText("Die Angaben aus dem DMS konnten nicht geladen werden.")).toBeVisible();
   await expect(customer(page)).toHaveValue("");
-  await page.goto(`${form}?dmsObjectId=42`);
+  expect(await storedInTab(page)).not.toContain("4711");
+});
+
+test("keeps the inputs of two documents apart while their DMS data cannot be loaded", async ({ page }) => {
+  const [first, second] = ["999998", "999999"].map((id) => `${form}?dmsObjectId=${id}`) as [string, string];
+  await page.goto(first);
+  await signIn(page);
+  await customer(page).fill("Hofmann Bau GmbH");
+  await page.goto(second);
+  await expect(page.getByText("Die Angaben aus dem DMS konnten nicht geladen werden.")).toBeVisible();
+  await expect(customer(page)).toHaveValue("");
+  await page.goto(first);
   await expect(customer(page)).toHaveValue("Hofmann Bau GmbH");
 });
 

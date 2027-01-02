@@ -171,6 +171,8 @@ const formularRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "vorlagen/$templateRepoId/$templateId",
   gcTime: 0,
+  // WHY: clicking the current step again reloads the route, which would swap the template under inputs of an older one
+  staleTime: Infinity,
   validateSearch: (
     search: Record<string, unknown>,
   ): { schritt?: number; dokument?: string; dmsObjectId?: string } & DvelopSearch => ({
@@ -204,7 +206,10 @@ const formularRoute = createRoute({
     ]);
     if (template?.status === 404) return undefined;
     if (!template?.ok || !dms?.ok) throw new Error("Die Vorlage konnte nicht geladen werden.");
-    if (dokument && typeof document !== "object" && !saved) {
+    const { path, schema, example } = await template.json();
+    // WHY: a draft made with an older template could put a field dropped since into the PDF
+    const draft = JSON.stringify(saved?.schema) === JSON.stringify(schema) ? saved : undefined;
+    if (dokument && typeof document !== "object" && !draft) {
       throw redirect({ to: "/fertig/$documentId", params: { documentId: dokument } });
     }
     const dmsStatus = await dms.json();
@@ -223,25 +228,21 @@ const formularRoute = createRoute({
         : undefined;
     if (dmsObjectId && dmsStatus.adapter === "alfresco" && !prefill?.ok)
       throw new Error("Das Dokument oder der Ordner konnte nicht aus Alfresco geladen werden.");
-    const { path, schema, example } = await template.json();
     const dmsPrefill = prefill?.ok ? await prefill.json() : undefined;
     const source =
       typeof document === "object" && document.templateRepoId === templateRepoId && document.templateId === templateId
         ? document.payload
         : (dmsPrefill?.payload ?? (dvelop?.kind === "ready" ? dvelop.payload : undefined));
-    // WHY: a draft would silently bring back older DMS data, or put a field the template has dropped into the PDF
-    const outdated =
-      (source && JSON.stringify(saved?.source) !== JSON.stringify(source)) ||
-      JSON.stringify(saved?.schema) !== JSON.stringify(schema);
-    const draft = outdated ? undefined : saved;
+    // WHY: a draft based on older DMS data would silently bring that data back
+    const outdated = source && draft && JSON.stringify(draft.source) !== JSON.stringify(source);
     return {
       templatePath: path,
       schema: schema as RJSFSchema,
       example,
       // WHY: inputs of an imported PDF exist only in this tab and the DMS may be down, then the draft still has them
-      source: source ?? saved?.source,
+      source: source ?? draft?.source,
       draftKey: key,
-      draft,
+      draft: outdated ? undefined : draft,
       dms: dmsStatus,
       prefill: dmsPrefill,
       prefillFailed: Boolean(dmsObjectId && dmsStatus.enabled && !prefill?.ok && !draft),
