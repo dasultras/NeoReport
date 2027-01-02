@@ -12,8 +12,8 @@
   "devDependencies": {
     "@base-ui/react": "^1.10.0",
     "@embedpdf/viewer-react": "3.11.0",
-    "@fontsource-variable/jetbrains-mono": "^5.3.1",
-    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^6.0.2",
+    "@fontsource-variable/plus-jakarta-sans": "^6.0.2",
     "@myriaddreamin/typst-ts-web-compiler": "0.7.0",
     "@myriaddreamin/typst.ts": "0.7.0",
     "@neoreport/api": "workspace:*",
