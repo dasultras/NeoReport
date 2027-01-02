@@ -10,7 +10,7 @@
     "dev": "bun --watch src/dev.ts",
     "start": "bun src/index.ts",
     "typecheck": "bun check",
-    "test": "bun test --isolate"
+    "test": "bun test --parallel"
   },
   "dependencies": {
     "@better-auth/api-key": "1.7.32",

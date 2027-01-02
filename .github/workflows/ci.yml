@@ -19,38 +19,52 @@ env:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    # WHY: apps/api/src/dvelop.test.ts migrates a throwaway database per run
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_USER: neoreport
-          POSTGRES_PASSWORD: neoreport
-          POSTGRES_DB: neoreport
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U neoreport"
-          --health-interval 1s
-          --health-timeout 2s
-          --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
+      # WHY: overlap postgres, veraPDF image pull and poppler-utils with toolchain setup, lint and build
+      - name: Start unit test services in background
+        run: |
+          (
+            set +e
+            status=1
+            if docker run -d --rm --name verify-postgres -p 5432:5432 \
+              -e POSTGRES_USER=neoreport -e POSTGRES_PASSWORD=neoreport -e POSTGRES_DB=neoreport \
+              postgres:18-alpine; then
+              for _ in $(seq 60); do
+                if docker exec verify-postgres pg_isready -U neoreport >/dev/null 2>&1; then
+                  status=0
+                  break
+                fi
+                sleep 0.5
+              done
+            fi
+            echo "$status" > "$RUNNER_TEMP/postgres.status"
+          ) > "$RUNNER_TEMP/postgres.log" 2>&1 < /dev/null &
+          (
+            set +e
+            docker pull --quiet verapdf/cli:v1.30.4
+            echo "$?" > "$RUNNER_TEMP/verapdf.status"
+          ) > "$RUNNER_TEMP/verapdf.log" 2>&1 < /dev/null &
+          (
+            set +e
+            update() {
+              sudo apt-get update -o Acquire::Languages=none \
+                -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+                -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+            }
+            { update || { sleep 5 && update; }; } &&
+              sudo apt-get install -y --no-install-recommends poppler-utils
+            echo "$?" > "$RUNNER_TEMP/apt.status"
+          ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
       - uses: typst-community/setup-typst@fbac17edf51dfb2f55acc53e0519c58fc4c9f597 # v5.3.3
         with:
           typst-version: ${{ env.TYPST_VERSION }}
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - run: bun install --frozen-lockfile
       - name: Quality
         run: bun run verify
-      - name: Unit tests
-        run: bun run test
       - name: Xential fixture tooling
         working-directory: scripts/xential
         run: |
@@ -59,6 +73,22 @@ jobs:
           bun --no-env-file run test
       - name: Build
         run: bun run build
+      - name: Wait for unit test services
+        timeout-minutes: 5
+        run: |
+          failed=0
+          for name in postgres verapdf apt; do
+            for _ in $(seq 240); do test -s "$RUNNER_TEMP/$name.status" && break; sleep 0.5; done
+            status=$(cat "$RUNNER_TEMP/$name.status" 2>/dev/null || echo 1)
+            if [ "$status" -ne 0 ]; then
+              echo "::error::Background setup '$name' failed (exit $status)"
+              cat "$RUNNER_TEMP/$name.log"
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Unit tests
+        run: bun run test
 
   docker:
     runs-on: ubuntu-latest
