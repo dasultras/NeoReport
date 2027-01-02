@@ -113,33 +113,29 @@ describe("template repository", () => {
       { $defs: { Akte: internalNote }, properties: { akte: { $ref: "#/$defs/Akte", properties: {} } } },
       "#/properties/akte/properties/vermerk",
     ],
-    [
-      {
-        $id: "https://example.org/akte",
-        $defs: { Vermerk: internal },
-        anyOf: [{ $ref: "https://example.org/akte#/$defs/Vermerk" }],
-      },
-      "#/anyOf/0",
-    ],
   ])("rejects x-internal where it would reach the PDF: %j", async (schema, location) => {
     await expect(scanSchema(schema)).rejects.toThrow(
       `Invalid templates/brief/schema.json: x-internal is only supported in properties and items, not at ${location}`,
     );
   });
 
+  test("rejects references the form and the PDF filter cannot follow", async () => {
+    const schema = {
+      $id: "https://example.org/akte",
+      $defs: { Text: { type: "object" } },
+      anyOf: [{ $ref: "https://example.org/akte#/$defs/Text" }],
+    };
+    await expect(scanSchema(schema)).rejects.toThrow(
+      "Invalid templates/brief/schema.json: $ref must start with # at #/anyOf/0",
+    );
+  });
+
   test("accepts conditions without x-internal next to filtered fields", async () => {
     const { templates } = await scanSchema({
-      $id: "https://example.org/akte#",
       "x-quelle": { $ref: "kein Schema" },
-      $defs: {
-        Knoten: { properties: { vermerk: internal, kinder: { items: { $ref: "#/$defs/Knoten" } } } },
-        Text: { type: "object" },
-      },
+      $defs: { Knoten: { properties: { vermerk: internal, kinder: { items: { $ref: "#/$defs/Knoten" } } } } },
       properties: { art: { type: "string", examples: [{ $ref: "kein Schema" }] }, akte: { $ref: "#/$defs/Knoten" } },
-      allOf: [
-        { if: { properties: { art: { const: "a" } } }, else: { properties: { text: { type: "string" } } } },
-        { anyOf: [{ $ref: "https://example.org/akte#/$defs/Text" }] },
-      ],
+      allOf: [{ if: { properties: { art: { const: "a" } } }, else: { properties: { text: { type: "string" } } } }],
     });
     expect([...templates.keys()]).toEqual(["brief"]);
   });

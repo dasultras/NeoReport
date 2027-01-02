@@ -138,11 +138,6 @@ async function readJson(dir: string, path: string) {
 const schemaMaps = new Set(["properties", "patternProperties", "dependencies", "dependentSchemas"]);
 const withoutSchemas = new Set(["$defs", "definitions", "default", "examples", "const", "enum"]);
 
-// WHY: a schema may also spell out its own $id in a reference, which the validator follows but findSchemaDefinition does not
-function definitionOf($ref: string, root: RJSFSchema): RJSFSchema {
-  return findSchemaDefinition($ref.replace(root.$id?.replace(/#$/, "") ?? "", "") || "#", root);
-}
-
 // INVARIANT: withoutInternal follows only properties, single-schema items and $ref, so x-internal anywhere else would reach the PDF
 function rejectUnfilteredInternal(root: RJSFSchema): void {
   const visited = { filtered: new Set<unknown>(), unfiltered: new Set<unknown>() };
@@ -151,7 +146,9 @@ function rejectUnfilteredInternal(root: RJSFSchema): void {
     if (!value || typeof value !== "object" || visited[mode].has(value)) return;
     visited[mode].add(value);
     const { $ref, ...siblings }: RJSFSchema = value;
-    const target = $ref ? definitionOf($ref, root) : {};
+    // WHY: the validator also follows a spelled-out $id, but the form and withoutInternal do not
+    if ($ref && !$ref.startsWith("#")) throw new Error(`$ref must start with # at ${path}`);
+    const target = $ref ? findSchemaDefinition($ref, root) : {};
     const node: RJSFSchema = { ...target, ...siblings };
     if (node["x-internal"] === true) {
       if (mode === "filtered") return;
@@ -260,7 +257,7 @@ export function validatePayload(
 
 function withoutInternal(value: unknown, schema: RJSFSchema, root: RJSFSchema): unknown {
   const { $ref, ...siblings } = schema;
-  const node = $ref ? { ...definitionOf($ref, root), ...siblings } : schema;
+  const node = $ref ? { ...findSchemaDefinition($ref, root), ...siblings } : schema;
   if (node["x-internal"] === true) return undefined;
   if (Array.isArray(value)) {
     const items = node.items;
