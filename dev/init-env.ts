@@ -56,7 +56,7 @@ export async function renderEnvTemplate(template: string, options: RenderOptions
       if (/[\r\n]/.test(value)) throw new Error(`${name} must be a single line`);
       if (value) options.onSet?.(name, value.length);
       // WHY: unquoted, Compose replaces $name and cuts off after " #"
-      const quoted = /[$#'"\\\s]/.test(value) ? `'${value.replaceAll("'", "\\'")}'` : value;
+      const quoted = /[$#'"\\\s]/.test(value) ? `"${value.replace(/[\\"$]/g, "\\$&")}"` : value;
       line = before + quoted + after;
     } else if (ANY_PLACEHOLDER_RE.test(line)) {
       throw new Error(UNSUPPORTED);

@@ -60,8 +60,8 @@ describe("renderEnvTemplate", () => {
   });
 
   it("quotes values that Compose would change", async () => {
-    const rendered = await renderEnvTemplate("SECRET=<required:SECRET>", { env: { SECRET: "a$b'c #d" } });
-    expect(rendered).toBe("SECRET='a$b\\'c #d'");
+    const rendered = await renderEnvTemplate("SECRET=<required:SECRET>", { env: { SECRET: `a$b'c #d"e\\` } });
+    expect(rendered).toBe(String.raw`SECRET="a\$b'c #d\"e\\"`);
   });
 
   it("leaves an optional value empty when it is missing or skipped", async () => {

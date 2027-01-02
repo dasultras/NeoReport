@@ -289,7 +289,7 @@ export function mcpHandler(audit?: typeof recordAudit) {
         const repo = await repoFor(args.templateRepoId, args.branch);
         const template = templateOf(repo, args.templateId);
         const base = args.payload ?? JSON.parse(await readText(repo, `${template.path}/example.json`));
-        const data = mergePatch(base, args.overrides ?? {});
+        const data = args.overrides ? mergePatch(base, args.overrides) : base;
         const errors = validatePayload(template, data, repo.validator);
         if (errors.length > 0) return { ...json({ valid: false, errors }), isError: true };
         const pages = await preview(repo, template, data, args.pdfStandardCheck ?? false);
