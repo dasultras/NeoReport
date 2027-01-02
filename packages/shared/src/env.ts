@@ -50,23 +50,27 @@ const repositories = z
       ),
   );
 
-const dmsSchema = z.union([
-  z.object({ DMS_ADAPTER: z.undefined().optional() }),
-  z.object({ DMS_ADAPTER: z.literal("alfresco"), ALFRESCO_URL: httpUrlSchema, ALFRESCO_APP_URL: httpUrlSchema }),
-  z.object({ DMS_ADAPTER: z.literal("paperless"), PAPERLESS_URL: httpUrlSchema, PAPERLESS_TOKEN: z.string().min(1) }),
-  z.object({
-    DMS_ADAPTER: z.literal("dvelop"),
-    DVELOP_BASE_URL: httpUrlSchema,
-    DVELOP_REQUIRE_OIDC: z
-      .enum(["true", "false"])
-      .transform((value) => value === "true")
-      .optional(),
-    DVELOP_APP_PATH: z
-      .string()
-      .regex(/^\/(?!\.{1,2}$)[\w.~-]+$/)
-      .default("/neoreport"),
-  }),
-]);
+const dmsSchema = z.discriminatedUnion(
+  "DMS_ADAPTER",
+  [
+    z.object({ DMS_ADAPTER: z.undefined().optional() }),
+    z.object({ DMS_ADAPTER: z.literal("alfresco"), ALFRESCO_URL: httpUrlSchema, ALFRESCO_APP_URL: httpUrlSchema }),
+    z.object({ DMS_ADAPTER: z.literal("paperless"), PAPERLESS_URL: httpUrlSchema, PAPERLESS_TOKEN: z.string().min(1) }),
+    z.object({
+      DMS_ADAPTER: z.literal("dvelop"),
+      DVELOP_BASE_URL: httpUrlSchema,
+      DVELOP_REQUIRE_OIDC: z
+        .enum(["true", "false"])
+        .transform((value) => value === "true")
+        .optional(),
+      DVELOP_APP_PATH: z
+        .string()
+        .regex(/^\/(?!\.{1,2}$)[\w.~-]+$/)
+        .default("/neoreport"),
+    }),
+  ],
+  { error: "expected alfresco, paperless or dvelop" },
+);
 
 export function oidcDiscoveryUrl(issuer: string) {
   return issuer.replace(/\/+$/, "") + "/.well-known/openid-configuration";
@@ -110,8 +114,19 @@ const envSchema = z
 
 export type Environment = z.infer<typeof envSchema> & { OIDC_LOCKED: boolean };
 
-export function parseEnv(source: Record<string, string | undefined>): Environment {
-  const env = envSchema.parse(source);
+export function parseEnv(variables: Record<string, string | undefined>): Environment {
+  // WHY: .env files and Compose write an unset variable as an empty one
+  const source = Object.fromEntries(Object.entries(variables).filter(([, value]) => value !== ""));
+  const { data: env, error } = envSchema.safeParse(source);
+  if (error) {
+    const problems = error.issues.map(({ path, message }) => {
+      const name = path.join(".");
+      return path.length === 1 && source[name] === undefined
+        ? `${name} is missing (required by DMS_ADAPTER=${source.DMS_ADAPTER})`
+        : `${name}: ${message}`;
+    });
+    throw new Error(`Invalid configuration: ${problems.join("; ")}`);
+  }
   if (env.BOOTSTRAP_ADMIN_SUBJECT && !source.OIDC_ISSUER)
     throw new Error("BOOTSTRAP_ADMIN_SUBJECT requires an explicit OIDC_ISSUER");
   if (

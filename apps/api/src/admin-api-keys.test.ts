@@ -1,4 +1,4 @@
-import { demoSource } from "./test-source";
+import { cloneDemo, demoSource } from "./test-source";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -45,7 +45,7 @@ beforeAll(async () => {
   ({ boss, pdfs } = await import("./services"));
   ({ auth } = await import("./auth"));
   const { loadTemplateRepo } = await import("./templates");
-  const repo = await loadTemplateRepo(demoSource, join(workDir, "repo"));
+  const repo = await loadTemplateRepo(await cloneDemo(join(workDir, "source")), join(workDir, "repo"));
   repo.access.clear();
   payload = await Bun.file(join(repo.dir, "templates/rechnung/example.json")).json();
   await boss.start();

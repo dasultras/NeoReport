@@ -130,14 +130,11 @@ describe("environment", () => {
     { PORT: "65536" },
     { PORT: "not-a-port" },
     { DATABASE_URL: "mysql://app@db/neoreport" },
-    { DATABASE_URL: "" },
     { BETTER_AUTH_SECRET: "too-short" },
     { BETTER_AUTH_URL: "file:///tmp/app" },
     { OIDC_ISSUER: "ftp://login.example.com" },
-    { OIDC_CLIENT_ID: "" },
     { TEMPLATE_REPOSITORIES: "malformed" },
     { TEMPLATE_REPOSITORIES: '[{"id":"../unsafe","url":"https://example.test/a","name":"Unsafe"}]' },
-    { PDF_STORAGE_DIR: "" },
     { PDF_RETENTION_DAYS: "0" },
     { PDF_RETENTION_DAYS: "1.5" },
     { PDF_MAX_MIB: "-1" },
@@ -156,5 +153,21 @@ describe("environment", () => {
     { DMS_ADAPTER: "paperless", PAPERLESS_URL: "http://127.0.0.1:8000", PAPERLESS_TOKEN: "" },
   ])("rejects invalid configuration: %j", (source) => {
     expect(() => parseEnv(source)).toThrow();
+  });
+
+  test("treats empty values as not set", () => {
+    const names = ["RABBITMQ_URL", "DMS_ADAPTER", "OIDC_ISSUER", "OIDC_CLIENT_SECRET", "OIDC_NEXT_ISSUER", "PORT"];
+    expect(parseEnv(Object.fromEntries(names.map((name) => [name, ""])))).toEqual(parseEnv({}));
+  });
+
+  test.each([
+    [
+      { DMS_ADAPTER: "paperless", PAPERLESS_URL: "http://127.0.0.1:8000" },
+      "PAPERLESS_TOKEN is missing (required by DMS_ADAPTER=paperless)",
+    ],
+    [{ DMS_ADAPTER: "paperles" }, "DMS_ADAPTER: expected alfresco, paperless or dvelop"],
+    [{ PORT: "0", RABBITMQ_URL: "localhost" }, "PORT: Too small: expected number to be >=1; RABBITMQ_URL: Invalid URL"],
+  ])("names the wrong variables in one line: %j", (source, problems) => {
+    expect(() => parseEnv(source)).toThrow(new Error(`Invalid configuration: ${problems}`));
   });
 });

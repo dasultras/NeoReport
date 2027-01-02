@@ -1,4 +1,4 @@
-import { demoSource } from "./test-source";
+import { cloneDemo, demoSource } from "./test-source";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -121,7 +121,7 @@ beforeAll(async () => {
   ({ auth } = await import("./auth"));
   workDir = await mkdtemp(join(tmpdir(), "neoreport-dvelop-"));
   const source = join(workDir, "source");
-  await $`git clone --quiet --depth 1 ${demoSource.url} ${source}`;
+  await cloneDemo(source);
   await mkdir(join(source, invoiceParent), { recursive: true });
   await rename(join(source, "templates/rechnung"), join(source, invoicePath));
   await Bun.write(join(source, invoicePath, "dms-bindings.json"), JSON.stringify(fakeBindings));
