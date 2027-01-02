@@ -204,7 +204,7 @@ jobs:
           mkdir -p "$HOME/.cache/camel-m2"
           chmod 777 "$HOME/.cache/camel-m2"
           docker run --rm -v "$HOME/.cache/camel-m2:/cache" --entrypoint sh apache/camel-jbang:4.24.0 \
-            -c 'cp -r /home/ubuntu/.m2/. /cache/ && chmod -R a+rwX /cache'
+            -c 'cp -r /home/ubuntu/.m2/. /cache/'
           docker run --rm -v "$PWD/camel:/camel:ro" -v "$HOME/.cache/camel-m2:/home/ubuntu/.m2" -w /camel \
             apache/camel-jbang:4.24.0 dependency list neoreport.camel.yaml events.camel.yaml >/dev/null
       - name: Save Camel Maven cache
