@@ -48,6 +48,13 @@ runs:
         if ldd "$browser" | grep '=> not found'; then
           bun x --no-install playwright install-deps chromium
         fi
-    - name: Build web app
+    - name: Build web app and template fixtures
       shell: bash
-      run: bun run --cwd apps/web build
+      run: |
+        template_repo=$(bun -e 'import { tmpdir } from "node:os"; import { join } from "node:path"; console.log(join(tmpdir(), "neoreport-e2e-templates"))')
+        bun run --cwd apps/web build &
+        p1=$!
+        bun e2e/templates.ts "$template_repo" &
+        p2=$!
+        wait "$p1"
+        wait "$p2"

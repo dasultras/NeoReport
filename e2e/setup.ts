@@ -25,6 +25,10 @@ export default async function setup(config: FullConfig) {
   } finally {
     await db.$client.end();
   }
+  if (process.env.E2E_DVELOP === "0") {
+    await browser.close();
+    return;
+  }
 
   const client = await request.newContext({ baseURL: fakeDvelopUrl + dvelopAppPath + "/api/v1/" });
   try {
