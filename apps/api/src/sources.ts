@@ -22,9 +22,9 @@ export function templateCatalog(repo: TemplateRepo, groups: ReadonlySet<string>)
     .toSorted((a, b) => a.title.localeCompare(b.title, "de"));
 }
 
-export async function syncSource(source: TemplateSource) {
+export async function syncSource(source: TemplateSource, groups?: ReadonlySet<string>) {
   try {
-    const repo = await loadTemplateRepo(source, templatesDir, await localGroupKeys(database));
+    const repo = await loadTemplateRepo(source, templatesDir, groups ?? (await localGroupKeys(database)));
     await reconcilePublished(database, repo);
     return repo;
   } catch (error) {
@@ -34,12 +34,14 @@ export async function syncSource(source: TemplateSource) {
 }
 
 export async function loadMissingSources() {
+  const groups = await localGroupKeys(database);
   const missing = [...(await configuredSources(database)).values()].filter(
     ({ id }) => !templateRepos.has(id) && !isLoading(id),
   );
   await Promise.allSettled(
     missing.map(async (source) => {
-      const repo = await syncSource(source);
+      // WHY: waiting here could queue this source behind a newer one that an admin saves meanwhile
+      const repo = await syncSource(source, groups);
       console.log(`Templates ${source.id} at ${repo.commitSha}`);
     }),
   );

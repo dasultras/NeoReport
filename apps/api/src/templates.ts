@@ -138,6 +138,11 @@ async function readJson(dir: string, path: string) {
 const schemaMaps = new Set(["properties", "patternProperties", "dependencies", "dependentSchemas"]);
 const withoutSchemas = new Set(["$defs", "definitions", "default", "examples", "const", "enum"]);
 
+// WHY: a schema may also spell out its own $id in a reference, which the validator follows but findSchemaDefinition does not
+function definitionOf($ref: string, root: RJSFSchema): RJSFSchema {
+  return findSchemaDefinition($ref.replace(root.$id?.replace(/#$/, "") ?? "", "") || "#", root);
+}
+
 // INVARIANT: withoutInternal follows only properties, single-schema items and $ref, so x-internal anywhere else would reach the PDF
 function rejectUnfilteredInternal(root: RJSFSchema): void {
   const visited = { filtered: new Set<unknown>(), unfiltered: new Set<unknown>() };
@@ -146,7 +151,7 @@ function rejectUnfilteredInternal(root: RJSFSchema): void {
     if (!value || typeof value !== "object" || visited[mode].has(value)) return;
     visited[mode].add(value);
     const { $ref, ...siblings }: RJSFSchema = value;
-    const target = $ref ? findSchemaDefinition($ref, root) : {};
+    const target = $ref ? definitionOf($ref, root) : {};
     const node: RJSFSchema = { ...target, ...siblings };
     if (node["x-internal"] === true) {
       if (mode === "filtered") return;
@@ -158,7 +163,7 @@ function rejectUnfilteredInternal(root: RJSFSchema): void {
   }
   function visitKeywords(node: RJSFSchema, path: string, mode: Mode) {
     for (const [key, child] of Object.entries(node)) {
-      if (withoutSchemas.has(key)) continue;
+      if (withoutSchemas.has(key) || key.startsWith("x-")) continue;
       if (schemaMaps.has(key)) {
         const childMode = key === "properties" ? mode : "unfiltered";
         for (const [name, schema] of Object.entries(child ?? {})) visit(schema, `${path}/${key}/${name}`, childMode);
@@ -255,7 +260,7 @@ export function validatePayload(
 
 function withoutInternal(value: unknown, schema: RJSFSchema, root: RJSFSchema): unknown {
   const { $ref, ...siblings } = schema;
-  const node = $ref ? { ...findSchemaDefinition($ref, root), ...siblings } : schema;
+  const node = $ref ? { ...definitionOf($ref, root), ...siblings } : schema;
   if (node["x-internal"] === true) return undefined;
   if (Array.isArray(value)) {
     const items = node.items;

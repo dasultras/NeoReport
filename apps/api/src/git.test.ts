@@ -70,6 +70,10 @@ test("removes tokens, addresses and key paths from messages but keeps the cause"
   expect(redact('Load key "/run/secrets/hr key": invalid, copy: /tmp/hr/deploy-key', secrets)).toBe(
     'Load key "<hidden>": invalid, copy: <hidden>',
   );
+  const tokenUser = { ...source, url: "https://t0ken%2Fuser:x-oauth-basic@git.example/hr.git" };
+  expect(redact("remote: Access denied for user 't0ken/user'", tokenUser)).toBe(
+    "remote: Access denied for user '<hidden>'",
+  );
   const cause = "Unknown group hr in templates/vertraege/access.json";
   expect(redact(cause, secrets)).toBe(cause);
 });

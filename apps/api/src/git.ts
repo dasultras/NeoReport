@@ -1,5 +1,6 @@
 import { chmod, copyFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { unescape } from "node:querystring";
 import type { TemplateSource } from "@neoreport/shared/env";
 
 const progress = /^(remote: )?([A-Z][a-z ]+: +\d|Total \d|Cloning into )/;
@@ -59,7 +60,13 @@ export async function remoteGit(source: TemplateSource, baseDir: string, silence
 
 // INVARIANT: Git and ssh quote remotes with embedded tokens and key paths, and these messages reach logs, admins and MCP clients
 export function redact(text: string, { url, pushUrl, sshKeyFile, knownHostsFile }: TemplateSource): string {
-  return [url, pushUrl, sshKeyFile, knownHostsFile]
+  // WHY: servers quote the user name alone, and some hosts take the token there
+  const logins = [url, pushUrl].flatMap((remote) => {
+    const parsed = URL.parse(remote ?? "");
+    if (!parsed?.protocol.startsWith("http")) return [];
+    return [parsed.username, parsed.password].filter(Boolean).flatMap((part) => [part, unescape(part)]);
+  });
+  return [url, pushUrl, sshKeyFile, knownHostsFile, ...logins]
     .filter((value) => value !== undefined)
     .toSorted((a, b) => b.length - a.length)
     .reduce((result, value) => result.replaceAll(value, "<hidden>"), text)

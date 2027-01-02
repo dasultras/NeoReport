@@ -22,7 +22,7 @@ if (env.AUDIT_RETENTION_DAYS > 0) {
   setInterval(() => pruneAudit(database, env.AUDIT_RETENTION_DAYS).catch(console.error), 60 * 60 * 1000).unref();
 }
 await boss.start();
-const templatesReady = loadMissingSources();
+const templatesReady = loadMissingSources().catch(console.error);
 setInterval(() => loadMissingSources().catch(console.error), 60_000).unref();
 await pdfs.prune();
 setInterval(() => pdfs.prune().catch(console.error), 60 * 60 * 1000);
