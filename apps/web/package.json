@@ -11,7 +11,7 @@
   },
   "devDependencies": {
     "@base-ui/react": "^1.10.0",
-    "@embedpdf/viewer-react": "3.8.0",
+    "@embedpdf/viewer-react": "3.11.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "@myriaddreamin/typst-ts-web-compiler": "0.7.0",
@@ -22,20 +22,20 @@
     "@rjsf/utils": "^6.11.1",
     "@rjsf/validator-ajv8": "^6.11.1",
     "@tailwindcss/vite": "^4.3.5",
-    "@tanstack/react-router": "^1.171.0",
-    "@tanstack/react-table": "^9.3.1",
+    "@tanstack/react-router": "^1.172.1",
+    "@tanstack/react-table": "^9.3.8",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
-    "better-auth": "^1.7.31",
+    "@vitejs/plugin-react": "^6.4.0",
+    "better-auth": "^1.7.32",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
-    "hono": "^5.0.3",
-    "lucide-react": "^1.94.0",
+    "hono": "^5.0.7",
+    "lucide-react": "^1.97.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "shadcn": "^4.24.1",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.4.4"
+    "vite": "^8.4.6"
   }
 }
