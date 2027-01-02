@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 import { extractEnvelope } from "../packages/shared/src/envelope";
 import { capturePrMedia } from "./pr-media";
 
+test.describe.configure({ mode: "parallel" });
+
 test("fills an invoice with live preview, downloads the PDF and edits it again", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Mit Single Sign-on anmelden" }).click();

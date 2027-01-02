@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { readFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
-import { type APIRequestContext, type Page, expect, test } from "@playwright/test";
+import { type Page, expect, test } from "@playwright/test";
 import { createDatabase } from "../packages/shared/src/db";
 import { parseEnv } from "../packages/shared/src/env";
 import { extractEnvelope } from "../packages/shared/src/envelope";
 import { invoice } from "./fixtures";
-import { paperlessToken, paperlessUrl } from "./paperless";
 import { pdfStorageDir } from "./playwright.config";
 import { capturePrMedia } from "./pr-media";
+
+test.describe.configure({ mode: "parallel" });
 
 function recipient(name: string, nummer: string) {
   return { ...invoice, kunde: { ...invoice.kunde, name }, rechnung: { ...invoice.rechnung, nummer } };
@@ -116,13 +117,6 @@ async function routeBatchDetail(page: Page, fixture: () => ReturnType<typeof det
     return route.fulfill({ json: fixture() });
   });
   return () => requests;
-}
-
-async function waitUntilSettled(request: APIRequestContext, batchId: string) {
-  await expect
-    .poll(async () => (await (await request.get(`/api/v1/batches/${batchId}`)).json()).pending, { timeout: 60_000 })
-    .toBe(0);
-  return (await request.get(`/api/v1/batches/${batchId}`)).json();
 }
 
 test("renders a serial letter as PDF files and restores each recipient from its PDF", async ({ page }) => {
@@ -413,62 +407,6 @@ test.describe("mobile", () => {
     await sort.selectOption({ label: "Datei, Z–A" });
     await expect(rows.first()).toContainText("rechnung-40.pdf");
   });
-});
-
-test("stores a serial letter in Paperless-ngx with one document per recipient", async ({ page }) => {
-  const run = Date.now();
-  const numbers = [`RE-SB-DMS-${run}-1`, `RE-SB-DMS-${run}-2`];
-  await signIn(page);
-
-  const response = await page.request.post("/api/v1/batches", {
-    data: {
-      templateRepoId: "demo",
-      templateId: "rechnung",
-      target: "create",
-      items: [
-        { payload: recipient("Hofmann Bau GmbH", numbers[0]!) },
-        { payload: recipient("Keller Haustechnik KG", numbers[1]!) },
-      ],
-    },
-  });
-  expect(response.status()).toBe(202);
-  const { batchId, items } = await response.json();
-  expect(items).toHaveLength(2);
-
-  const batch = await waitUntilSettled(page.request, batchId);
-  expect(batch).toMatchObject({ target: "create", dms: "paperless", total: 2, succeeded: 2, failed: 0 });
-
-  const token = await paperlessToken();
-  const titles = await Promise.all(
-    batch.items.map(async ({ id, dmsObjectId }: { id: string; dmsObjectId: string }) => {
-      const byTag = await page.request.get(
-        `${paperlessUrl}/api/documents/?tags__name__iexact=${encodeURIComponent(`neoreport:${id}`)}`,
-        { headers: { Authorization: `Token ${token}` } },
-      );
-      const { count, results } = await byTag.json();
-      expect(count).toBe(1);
-      expect(String(results[0].id)).toBe(dmsObjectId);
-      return results[0].title;
-    }),
-  );
-  expect(titles).toEqual(numbers);
-
-  const retry = await page.request.post(`/api/v1/batches/${batchId}/retry`, { data: {} });
-  expect(retry.status()).toBe(202);
-  expect(await retry.json()).toEqual({ batchId, retried: 0 });
-
-  const singleRetry = await page.request.post("/api/v1/dms/store", {
-    data: {
-      templateRepoId: "demo",
-      templateId: "rechnung",
-      payload: recipient("Hofmann Bau GmbH", numbers[0]!),
-      renderId: items[0].id,
-    },
-  });
-  expect(singleRetry.status()).toBe(404);
-
-  await page.goto(`/serienbrief/${batchId}`);
-  await expect(page.getByRole("table", { name: "Empfänger" }).getByText("Im DMS")).toHaveCount(2);
 });
 
 test("hides other users' batches", async ({ page }) => {

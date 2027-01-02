@@ -76,31 +76,166 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  e2e:
+  e2e-core:
+    name: e2e-core (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-      - uses: typst-community/setup-typst@fbac17edf51dfb2f55acc53e0519c58fc4c9f597 # v5.3.3
+      # WHY: overlap postgres and OIDC startup with Bun, Chromium restore and web build
+      - name: Start PostgreSQL and Dev-OIDC in background
+        run: |
+          (
+            set +e
+            docker compose -f compose.dev.yml up -d --wait postgres oidc
+            echo "$?" > "$RUNNER_TEMP/compose.status"
+          ) > "$RUNNER_TEMP/compose.log" 2>&1 < /dev/null &
+      - uses: ./.github/actions/setup-e2e
         with:
           typst-version: ${{ env.TYPST_VERSION }}
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
-      - run: bun install --frozen-lockfile
-      - name: Install Chromium
-        run: bun x --no-install playwright install --with-deps chromium
-      - name: Start PostgreSQL, Dev-OIDC, Paperless-ngx and RabbitMQ
-        run: docker compose -f compose.dev.yml --profile events up -d --wait
+          save-cache: ${{ matrix.shard == 1 }}
+      - name: Wait for PostgreSQL and Dev-OIDC
+        timeout-minutes: 5
+        run: |
+          for _ in $(seq 300); do test -s "$RUNNER_TEMP/compose.status" && break; sleep 0.5; done
+          status=$(cat "$RUNNER_TEMP/compose.status" 2>/dev/null || echo 1)
+          if [ "$status" -ne 0 ]; then
+            cat "$RUNNER_TEMP/compose.log"
+            exit "$status"
+          fi
       - name: Playwright E2E tests
         id: e2e
-        run: bun run test:e2e
+        env:
+          E2E_DMS: none
+          E2E_EVENTS: "0"
+          E2E_PREBUILT: "1"
+          E2E_WORKERS: "3"
+        run: bun run test:e2e -- --shard=${{ matrix.shard }}/3
       - name: Upload Playwright report
         if: failure() && steps.e2e.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-core-${{ matrix.shard }}
           path: playwright-report/
+
+  e2e-paperless:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start PostgreSQL, Dev-OIDC and Paperless-ngx in background
+        run: |
+          (
+            set +e
+            docker compose -f compose.dev.yml up -d --wait postgres oidc redis paperless
+            echo "$?" > "$RUNNER_TEMP/compose.status"
+          ) > "$RUNNER_TEMP/compose.log" 2>&1 < /dev/null &
+      - uses: ./.github/actions/setup-e2e
+        with:
+          typst-version: ${{ env.TYPST_VERSION }}
+      - name: Wait for Paperless-ngx stack
+        timeout-minutes: 5
+        run: |
+          for _ in $(seq 400); do test -s "$RUNNER_TEMP/compose.status" && break; sleep 0.5; done
+          status=$(cat "$RUNNER_TEMP/compose.status" 2>/dev/null || echo 1)
+          if [ "$status" -ne 0 ]; then
+            cat "$RUNNER_TEMP/compose.log"
+            exit "$status"
+          fi
+      - name: Playwright Paperless E2E tests
+        id: e2e
+        env:
+          E2E_DVELOP: "0"
+          E2E_EVENTS: "0"
+          E2E_PREBUILT: "1"
+          E2E_WORKERS: "3"
+        run: bun run test:e2e -- e2e/dms-paperless.e2e.ts
+      - name: Upload Playwright report
+        if: failure() && steps.e2e.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-paperless
+          path: playwright-report/
+
+  e2e-camel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start RabbitMQ stack and pull Camel image in background
+        run: |
+          (
+            set +e
+            docker compose -f compose.dev.yml --profile events up -d --wait postgres oidc rabbitmq
+            echo "$?" > "$RUNNER_TEMP/compose.status"
+          ) > "$RUNNER_TEMP/compose.log" 2>&1 < /dev/null &
+          (
+            set +e
+            docker pull --quiet apache/camel-jbang:4.24.0
+            echo "$?" > "$RUNNER_TEMP/camel-pull.status"
+          ) > "$RUNNER_TEMP/camel-pull.log" 2>&1 < /dev/null &
+      - uses: ./.github/actions/setup-e2e
+        with:
+          typst-version: ${{ env.TYPST_VERSION }}
+      - name: Restore Camel Maven cache
+        id: camel_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/camel-m2
+          key: camel-m2-${{ hashFiles('e2e/camel.ts', 'camel/neoreport.camel.yaml', 'camel/events.camel.yaml') }}
+      - name: Wait for RabbitMQ stack and Camel image
+        timeout-minutes: 5
+        run: |
+          failed=0
+          for name in compose camel-pull; do
+            for _ in $(seq 300); do test -s "$RUNNER_TEMP/$name.status" && break; sleep 0.5; done
+            status=$(cat "$RUNNER_TEMP/$name.status" 2>/dev/null || echo 1)
+            if [ "$status" -ne 0 ]; then
+              echo "::error::Background setup '$name' failed (exit $status)"
+              cat "$RUNNER_TEMP/$name.log"
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Warm Camel Maven cache
+        if: steps.camel_cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/.cache/camel-m2"
+          chmod 777 "$HOME/.cache/camel-m2"
+          docker run --rm -v "$HOME/.cache/camel-m2:/cache" --entrypoint sh apache/camel-jbang:4.24.0 \
+            -c 'cp -r /home/ubuntu/.m2/. /cache/'
+          docker run --rm -v "$PWD/camel:/camel:ro" -v "$HOME/.cache/camel-m2:/home/ubuntu/.m2" -w /tmp \
+            apache/camel-jbang:4.24.0 dependency list /camel/neoreport.camel.yaml /camel/events.camel.yaml >/dev/null
+      - name: Save Camel Maven cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.camel_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/camel-m2
+          key: ${{ steps.camel_cache.outputs.cache-primary-key }}
+      - name: Playwright Camel and Events E2E tests
+        id: e2e
+        env:
+          E2E_DMS: none
+          E2E_PREBUILT: "1"
+          E2E_WORKERS: "2"
+        run: CAMEL_MAVEN_CACHE="$HOME/.cache/camel-m2" bun run test:e2e -- e2e/camel.e2e.ts e2e/events.e2e.ts
+      - name: Upload Playwright report
+        if: failure() && steps.e2e.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-camel
+          path: playwright-report/
+
+  # WHY: the main branch ruleset requires a single check named `e2e`
+  e2e:
+    if: ${{ always() }}
+    needs: [e2e-core, e2e-paperless, e2e-camel]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all E2E suites to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(to_entries[]; .value.result == "success")' > /dev/null
